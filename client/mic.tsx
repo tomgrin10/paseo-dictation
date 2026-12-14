@@ -44,7 +44,7 @@ function RecordingDot({ theme, level }: { theme: Theme; level: number }) {
 
 function Bar({ theme, children, tone }: { theme: Theme; children: React.ReactNode; tone?: string }) {
   const c = theme.colors;
-  return <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 28, paddingLeft: 8, paddingRight: 2, borderRadius: 8, backgroundColor: tone ? withAlpha(tone, 0.1) : c.surface1, borderWidth: 1, borderColor: tone ? withAlpha(tone, 0.28) : c.border, flexShrink: 1, minWidth: 0, maxWidth: 560 }}>
+  return <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 28, paddingLeft: 8, paddingRight: 2, borderRadius: 8, backgroundColor: tone ? withAlpha(tone, 0.1) : c.surface1, borderWidth: 1, borderColor: tone ? withAlpha(tone, 0.28) : c.border, flexShrink: 1, minWidth: 0, maxWidth: "100%" }}>
     {children}
   </View>;
 }
@@ -154,7 +154,7 @@ export function MicFooter({ theme, host, layout, agentId }: PluginChatFooterItem
   }, { enabled: canRecord() && Boolean(composer) });
   useActionHandler(CANCEL_ACTION, () => { void session.cancel(); }, { scope, enabled: live });
   if (!canRecord() || view.phase === "idle") return null;
-  return <View style={{ paddingHorizontal: layout.compact ? 8 : 0, paddingBottom: 6, alignItems: "flex-start" }}><SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} /></View>;
+  return <View style={{ paddingHorizontal: layout.compact ? 8 : 0, paddingBottom: 6, alignItems: "flex-start", width: "100%", maxWidth: 560 }}><SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} /></View>;
 }
 
 function SessionBar({ entry, view, wav, theme, layout }: { entry: Shared; view: SessionView; wav: (input: { id: string }) => Promise<{ wav: string; name: string }>; theme: Theme; layout: PluginComposerItemProps["layout"] }) {
