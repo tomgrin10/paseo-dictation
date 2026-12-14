@@ -120,7 +120,7 @@ export function MicItem({ theme, host, layout }: PluginComposerItemProps) {
   const { entry, view, wav } = useShared(host.id);
   const session = entry.session;
   // In an agent chat the live bar sits above the message box (MicFooter), which stays on screen even when
-  // Paseo moves this item into the agent settings sheet on a narrow window. Draft boxes have no footer,
+  // Paseo moves this item into the agent settings sheet when the toolbar is narrow. Draft boxes have no footer,
   // so the bar replaces the mic in the toolbar there.
   const inChat = composer.context === "agent";
   const start = () => { entry.target.current = composer; void session.start(); };

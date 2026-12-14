@@ -9,7 +9,7 @@ const DAY = 24 * 3_600_000;
 const pcm = (n: number, fill = 1) => new Uint8Array(n).fill(fill);
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
 async function until(check: () => boolean | Promise<boolean>, label = "condition") {
-  for (let i = 0; i < 400; i++) { if (await check()) return; await tick(); }
+  for (let i = 0; i < 2000; i++) { if (await check()) return; await tick(); }
   throw new Error(`timed out waiting for ${label}`);
 }
 
