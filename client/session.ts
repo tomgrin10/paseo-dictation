@@ -1,0 +1,221 @@
+// One dictation from mic to text, without React or the DOM: the composer item drives it.
+import { ChunkCutter, bytesToBase64, floatToPcm16, resampleTo16k } from "../shared/audio.ts";
+import type { DictationEventInfo, RecordingSummary } from "../shared/contracts.ts";
+
+export type Phase = "idle" | "starting" | "recording" | "transcribing" | "done" | "failed" | "error";
+
+export interface SessionView {
+  phase: Phase;
+  id: string | null;
+  /** Text so far (live while recording). */
+  text: string;
+  /** Seconds recorded. */
+  seconds: number;
+  level: number;
+  /** Parts still waiting: uploads plus the engine's queue. */
+  pending: number;
+  /** Plain words for "failed" and "error". */
+  message: string | null;
+  /** True once every chunk is on the server's disk. */
+  saved: boolean;
+}
+
+export interface SessionApi {
+  start(input: { id: string }): Promise<RecordingSummary>;
+  chunk(input: { id: string; seq: number; pcm: string }): Promise<{ seq: number }>;
+  finish(input: { id: string; total: number }): Promise<RecordingSummary>;
+  cancel(input: { id: string }): Promise<RecordingSummary>;
+  retry(input: { id: string }): Promise<RecordingSummary>;
+  inserted(input: { id: string }): Promise<RecordingSummary>;
+  warm(input: Record<string, never>): Promise<{ ok: boolean; problem: string | null }>;
+}
+
+export interface Mic {
+  stop(): void;
+}
+
+export interface SessionDeps {
+  api: SessionApi;
+  /** Opens the mic: audio at any rate, and a 0–1 level. Throws plain words when it can't. */
+  openMic(onAudio: (samples: Float32Array, rate: number) => void, onLevel: (level: number) => void): Promise<Mic>;
+  mirror: { put(chunk: { host: string; id: string; seq: number; pcm: Uint8Array; final: boolean }): Promise<void>; drop(chunk: { host: string; id: string; seq: number }): Promise<void> };
+  host: string;
+  /** Puts the final text in the text box. Returns false when the box is gone. */
+  insert(text: string): boolean;
+  newId?: () => string;
+  /** Wait before upload retry number `attempt`. */
+  uploadBackoffMs?: (attempt: number) => number;
+  now?: () => number;
+}
+
+const IDLE: SessionView = { phase: "idle", id: null, text: "", seconds: 0, level: 0, pending: 0, message: null, saved: true };
+
+export function randomId(): string {
+  const bytes = new Uint8Array(12);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export class DictationSession {
+  private view: SessionView = IDLE;
+  private readonly listeners = new Set<() => void>();
+  private mic: Mic | null = null;
+  private cutter = new ChunkCutter();
+  private seq = 0;
+  private samples = 0;
+  private uploads: Promise<void> = Promise.resolve();
+  private uploading = 0;
+  private serverPending = 0;
+  private finished = false;
+  private generation = 0;
+
+  private readonly deps: SessionDeps;
+  constructor(deps: SessionDeps) { this.deps = deps; }
+
+  get state(): SessionView { return this.view; }
+  subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
+  private set(patch: Partial<SessionView>) {
+    this.view = { ...this.view, ...patch, pending: patch.pending ?? this.uploading + this.serverPending, saved: this.uploading === 0 };
+    for (const listener of this.listeners) listener();
+  }
+
+  get busy(): boolean { return this.view.phase === "starting" || this.view.phase === "recording" || this.view.phase === "transcribing"; }
+
+  async start(): Promise<void> {
+    if (this.busy) return;
+    const generation = ++this.generation;
+    const id = (this.deps.newId ?? randomId)();
+    this.cutter = new ChunkCutter();
+    this.seq = 0;
+    this.samples = 0;
+    this.uploading = 0;
+    this.serverPending = 0;
+    this.finished = false;
+    this.uploads = Promise.resolve();
+    this.set({ ...IDLE, phase: "starting", id });
+    void this.deps.api.warm({}).then((warm) => {
+      if (!warm.ok && generation === this.generation && this.busy) this.set({ message: warm.problem });
+    }).catch(() => undefined);
+    try {
+      await this.deps.api.start({ id });
+      const mic = await this.deps.openMic((samples, rate) => this.onAudio(generation, samples, rate), (level) => { if (generation === this.generation) this.set({ level }); });
+      if (generation !== this.generation) { mic.stop(); return; }
+      this.mic = mic;
+      this.set({ phase: "recording" });
+    } catch (error) {
+      if (generation !== this.generation) return;
+      this.set({ phase: "error", message: error instanceof Error ? error.message : String(error) });
+      void this.deps.api.cancel({ id }).catch(() => undefined);
+    }
+  }
+
+  private onAudio(generation: number, samples: Float32Array, rate: number) {
+    if (generation !== this.generation || this.view.phase !== "recording") return;
+    const audio = resampleTo16k(samples, rate);
+    this.samples += audio.length;
+    for (const chunk of this.cutter.push(audio)) this.send(chunk, false);
+    const seconds = Math.floor(this.samples / 16_000);
+    if (seconds !== this.view.seconds) this.set({ seconds });
+  }
+
+  private send(samples: Float32Array, final: boolean) {
+    const id = this.view.id!;
+    const seq = this.seq++;
+    const pcm16 = floatToPcm16(samples);
+    const pcm = new Uint8Array(pcm16.buffer, pcm16.byteOffset, pcm16.byteLength);
+    const chunk = { host: this.deps.host, id, seq, pcm, final };
+    this.uploading++;
+    this.set({});
+    const backoff = this.deps.uploadBackoffMs ?? ((attempt: number) => Math.min(30_000, 500 * 2 ** attempt));
+    // The browser copy first; uploads go one at a time, in order, and retry until the server has it.
+    this.uploads = this.uploads.then(async () => {
+      await this.deps.mirror.put(chunk);
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await this.deps.api.chunk({ id, seq, pcm: bytesToBase64(pcm) });
+          break;
+        } catch {
+          if (this.view.id !== id || this.view.phase === "idle") return;
+          await new Promise((resolve) => setTimeout(resolve, backoff(attempt)));
+        }
+      }
+      await this.deps.mirror.drop(chunk);
+      this.uploading--;
+      this.set({});
+    });
+  }
+
+  /** Stop recording; the text goes in the box when the last part is transcribed. */
+  async stop(): Promise<void> {
+    if (this.view.phase === "starting") { await this.cancel(); return; }
+    if (this.view.phase !== "recording") return;
+    this.mic?.stop();
+    this.mic = null;
+    const rest = this.cutter.flush();
+    if (rest && rest.length > 1600) this.send(rest, true);
+    const id = this.view.id!;
+    const total = this.seq;
+    this.set({ phase: "transcribing", level: 0 });
+    await this.uploads;
+    if (this.view.id !== id) return;
+    try {
+      this.finished = true;
+      const summary = await this.deps.api.finish({ id, total });
+      this.apply({ id, state: summary.state, text: summary.text, pending: summary.pending, ...(summary.error ? { error: summary.error } : {}) });
+    } catch (error) {
+      this.set({ phase: "failed", message: `${error instanceof Error ? error.message : String(error)} Your recording is saved.` });
+    }
+  }
+
+  async cancel(): Promise<void> {
+    const id = this.view.id;
+    this.generation++;
+    this.mic?.stop();
+    this.mic = null;
+    this.set({ ...IDLE });
+    if (id) await this.deps.api.cancel({ id }).catch(() => undefined);
+  }
+
+  async retry(): Promise<void> {
+    const id = this.view.id;
+    if (!id) return;
+    this.set({ phase: "transcribing", message: null });
+    try {
+      const summary = await this.deps.api.retry({ id });
+      this.finished = true;
+      this.apply({ id, state: summary.state, text: summary.text, pending: summary.pending, ...(summary.error ? { error: summary.error } : {}) });
+    } catch (error) {
+      this.set({ phase: "failed", message: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  dismiss(): void {
+    if (this.busy) return;
+    this.generation++;
+    this.set({ ...IDLE });
+  }
+
+  /** An event from the server's watch subscription (or a summary). */
+  apply(event: DictationEventInfo): void {
+    if (event.id !== this.view.id) return;
+    this.serverPending = event.pending;
+    if (event.state === "cancelled") return;
+    if (event.state === "failed" && this.finished) {
+      this.set({ phase: "failed", text: event.text, message: event.error ?? "The engine couldn't transcribe it." });
+      return;
+    }
+    if (event.state === "done" && this.finished && this.view.phase === "transcribing") {
+      const text = event.text.trim();
+      const id = event.id;
+      if (!text) { this.set({ ...IDLE }); void this.deps.api.inserted({ id }).catch(() => undefined); return; }
+      if (this.deps.insert(text)) {
+        void this.deps.api.inserted({ id }).catch(() => undefined);
+        this.set({ ...IDLE });
+      } else {
+        this.set({ phase: "done", text, message: "The text box closed before the text was ready. It's in Settings → Dictation." });
+      }
+      return;
+    }
+    this.set({ text: event.text });
+  }
+}

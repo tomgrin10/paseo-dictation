@@ -1,0 +1,100 @@
+import { useRpc, type PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { copyText, Icon, SettingsRow, SettingsSection } from "@getpaseo/plugin/client/ui";
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { Text, View } from "react-native";
+import { base64ToBytes } from "../shared/audio.ts";
+import { listRpc, removeRpc, retryRpc, statusRpc, wavRpc, type EngineStatusInfo, type RecordingSummary } from "../shared/contracts.ts";
+import { canRecord } from "./capture";
+import { Button, errorText, text } from "./kit";
+import { raised, tabular, type Theme } from "./theme";
+import { downloadFile, isWeb } from "./web";
+
+const STATE: Record<RecordingSummary["state"], { label: string; icon: string; tone: "muted" | "warning" | "danger" | "fg" }> = {
+  recording: { label: "Interrupted", icon: "CirclePause", tone: "warning" },
+  transcribing: { label: "Transcribing", icon: "Loader", tone: "muted" },
+  done: { label: "Transcribed", icon: "Check", tone: "muted" },
+  failed: { label: "Couldn't transcribe", icon: "TriangleAlert", tone: "warning" },
+  cancelled: { label: "Cancelled", icon: "X", tone: "muted" },
+};
+
+function when(at: number): string {
+  const date = new Date(at);
+  const today = new Date();
+  const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return date.toDateString() === today.toDateString() ? time : `${date.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
+}
+const length = (seconds: number) => (seconds >= 60 ? `${Math.floor(seconds / 60)} min ${seconds % 60} s` : `${seconds} s`);
+const mb = (bytes: number | null) => (bytes ? `${Math.round(bytes / 1_048_576)} MB` : "");
+
+export function engineLine(status: EngineStatusInfo | undefined): string {
+  if (!status) return "Loading…";
+  if (status.problem) return status.problem;
+  const model = status.model ?? "The model";
+  switch (status.state) {
+    case "ready": return `${model} is loaded (${mb(status.rssBytes)}). It's unloaded after 10 minutes without dictation.`;
+    case "loading": return `Loading ${model}…`;
+    default: return `${model}, from Paseo's dictation setting. It loads when you press the mic.`;
+  }
+}
+
+function Row({ rec, theme, onChange }: { rec: RecordingSummary; theme: Theme; onChange: () => void }) {
+  const c = theme.colors;
+  const t = text(c);
+  const retry = useRpc(retryRpc);
+  const remove = useRpc(removeRpc);
+  const wav = useRpc(wavRpc);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  const state = STATE[rec.state];
+  const tone = state.tone === "warning" ? c.statusWarning : state.tone === "danger" ? c.statusDanger : c.foregroundMuted;
+  const act = (name: string, run: () => Promise<unknown>) => async () => {
+    setBusy(name);
+    setError(null);
+    try { await run(); onChange(); } catch (failure) { setError(errorText(failure)); } finally { setBusy(null); }
+  };
+  const kept = rec.deletesAt ? `Deleted ${when(rec.deletesAt)}` : "Kept until you delete it";
+  return <View style={{ ...raised(c), backgroundColor: c.surface1, borderRadius: 8, padding: 12, gap: 8 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+      <Icon name={state.icon} size={14} color={tone} />
+      <Text style={{ ...t.label }}>{state.label}</Text>
+      <Text style={{ ...t.meta, ...tabular }}>{when(rec.createdAt)} · {length(rec.seconds)}{rec.insertedAt ? " · text used" : ""}</Text>
+    </View>
+    {rec.text ? <Text selectable numberOfLines={3} style={t.body}>{rec.text}</Text> : null}
+    {rec.state === "failed" && rec.error ? <Text style={{ ...t.meta, color: c.statusWarning }}>{rec.error}</Text> : null}
+    {error ? <Text style={{ ...t.meta, color: c.statusDanger }}>{error}</Text> : null}
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+      {rec.state === "failed" || rec.state === "recording" || rec.state === "cancelled" ? <Button title={rec.state === "failed" ? "Retry" : "Transcribe"} icon="RotateCw" small loading={busy === "retry"} onPress={act("retry", () => retry({ id: rec.id }))} theme={theme} /> : null}
+      {rec.text ? <Button title="Copy text" icon="Copy" small kind="ghost" onPress={act("copy", () => copyText(rec.text))} theme={theme} /> : null}
+      {isWeb ? <Button title="Download" icon="Download" small kind="ghost" loading={busy === "download"} accessibilityLabel="Download the recording (.wav)" onPress={act("download", async () => { const file = await wav({ id: rec.id }); downloadFile(base64ToBytes(file.wav), file.name); })} theme={theme} /> : null}
+      <View style={{ flexGrow: 1 }} />
+      <Text style={{ ...t.small }}>{kept}</Text>
+      {confirm
+        ? <Button title="Delete for good" icon="Trash2" small loading={busy === "delete"} onPress={act("delete", () => remove({ id: rec.id }))} theme={theme} />
+        : <Button title="Delete" small kind="ghost" onPress={() => setConfirm(true)} theme={theme} accessibilityLabel="Delete this recording and its audio" />}
+    </View>
+  </View>;
+}
+
+export function SettingsScreen({ theme }: PluginSurfaceProps) {
+  const t = text(theme.colors);
+  const list = useRpc(listRpc);
+  const status = useRpc(statusRpc);
+  const recordings = useQuery({ queryKey: ["dictation", "list"], queryFn: () => list({}), refetchInterval: 5_000 });
+  const engine = useQuery({ queryKey: ["dictation", "status"], queryFn: () => status({}), refetchInterval: 5_000 });
+  const items = recordings.data?.recordings ?? [];
+  const refresh = () => { void recordings.refetch(); void engine.refetch(); };
+  return <View style={{ gap: 20 }}>
+    <SettingsSection title="Engine">
+      <SettingsRow label={engine.data?.model ?? "Local speech model"} hint={engine.error ? errorText(engine.error) : engineLine(engine.data)} />
+      <SettingsRow label="On this device" hint={canRecord() ? "The mic is in the message box. Press it, or Cmd+D (Ctrl+D), to dictate; Esc cancels." : "This app doesn't give plugins the microphone yet. Your keyboard's own dictation works in every text box."} />
+    </SettingsSection>
+    <SettingsSection title="Recent recordings">
+      <Text style={t.meta}>Every recording is saved on this host before it's transcribed. It's deleted 24 hours after its text is used; anything else stays until you delete it.</Text>
+      {recordings.error ? <Text style={{ ...t.meta, color: theme.colors.statusDanger }}>{errorText(recordings.error)}</Text> : null}
+      {recordings.isLoading ? <Text style={t.meta}>Loading…</Text> : items.length === 0 ? <Text style={t.meta}>No recordings yet.</Text> : null}
+      <View style={{ gap: 8 }}>{items.map((rec) => <Row key={rec.id} rec={rec} theme={theme} onChange={refresh} />)}</View>
+    </SettingsSection>
+  </View>;
+}

@@ -1,0 +1,96 @@
+import { strict as assert } from "node:assert";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, test } from "node:test";
+import { DictationService, parseLaunch, summarize } from "../server/service.ts";
+import { describeRecording } from "../server/tools.ts";
+import { tail } from "../client/text.ts";
+
+const root = new URL("..", import.meta.url).pathname;
+const read = (path: string) => readFile(join(root, path), "utf8");
+async function files(dir: string): Promise<string[]> {
+  const out: string[] = [];
+  for (const entry of await readdir(join(root, dir), { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...(await files(path)));
+    else if (/\.tsx?$/.test(entry.name)) out.push(path);
+  }
+  return out;
+}
+
+describe("plugin", () => {
+  test("manifest and package agree, and every listed image exists", async () => {
+    const manifest = JSON.parse(await read("paseo-plugin.json"));
+    const pkg = JSON.parse(await read("package.json"));
+    assert.equal(manifest.id, "dictation");
+    assert.equal(pkg.name, "paseo-dictation");
+    for (const media of manifest.media) await readFile(join(root, media));
+    await readFile(join(root, manifest.icon));
+  });
+
+  test("the core imports only node: modules and its own files, never Paseo", async () => {
+    for (const file of await files("server/dictation-core")) {
+      const source = await read(file);
+      for (const [, spec] of source.matchAll(/from "([^"]+)"/g)) assert.ok(spec.startsWith("node:") || spec.startsWith("./") || spec === "../../shared/audio.ts", `${file} imports ${spec}`);
+    }
+  });
+
+  test("DOM access stays in client/web.ts", async () => {
+    for (const file of await files("client")) {
+      if (file.endsWith("web.ts")) continue;
+      const source = await read(file);
+      assert.doesNotMatch(source, /\b(document|window|navigator|indexedDB)\./, file);
+    }
+  });
+
+  test("no network calls with audio: no fetch, http or sockets beyond the local one", async () => {
+    for (const file of [...(await files("server")), ...(await files("client")), ...(await files("shared"))]) {
+      const source = await read(file);
+      assert.doesNotMatch(source, /\bfetch\(|node:https?"|XMLHttpRequest|WebSocket\(/, file);
+    }
+  });
+
+  test("summaries say when a recording is deleted, and only then", () => {
+    const base = { id: "abcdef12", createdAt: 0, updatedAt: 0, total: 1, chunks: [{ seq: 0, bytes: 64_000, state: "done" as const, text: "hi", attempts: 1 }], text: "hi", source: "composer" };
+    assert.equal(summarize({ ...base, state: "done" }).deletesAt, undefined);
+    assert.equal(summarize({ ...base, state: "done", insertedAt: 1000 }).deletesAt, 1000 + 24 * 3_600_000);
+    assert.equal(summarize({ ...base, state: "done" }).seconds, 2);
+  });
+
+  test("agent tool text is plain and short", () => {
+    const line = describeRecording({ id: "abcdef12", createdAt: Date.UTC(2026, 0, 2, 3, 4), state: "failed", text: "", seconds: 12, pending: 0, source: "composer", error: "The speech engine stopped." });
+    assert.equal(line, "- abcdef12 · 2026-01-02 03:04 UTC · 12s · couldn't be transcribed (audio saved) (The speech engine stopped.)");
+  });
+
+  test("the live line keeps the newest words", () => {
+    assert.equal(tail("short"), "short");
+    const long = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen";
+    const shown = tail(long, 30);
+    assert.ok(shown.startsWith("…") && shown.endsWith("fifteen") && shown.length <= 30);
+  });
+
+  test("the launch prefix takes JSON or words", () => {
+    assert.equal(parseLaunch(""), undefined);
+    assert.deepEqual(parseLaunch("nice -n 5"), ["nice", "-n", "5"]);
+    assert.deepEqual(parseLaunch('["systemd-run","--user","--scope"]'), ["systemd-run", "--user", "--scope"]);
+    assert.throws(() => parseLaunch("[1]"));
+  });
+
+  test("the service runs end to end with a stand-in engine, and its status names the problem when there's no model", async () => {
+    const home = await mkdtemp(join(tmpdir(), "dictation-service-"));
+    const service = new DictationService({ home, serveSocket: true, engine: { transcribe: async () => "hello" } });
+    await service.start();
+    const rec = await service.core.start({ id: "abcdef1234" });
+    await service.core.addChunk(rec.id, 0, new Uint8Array(32));
+    await service.core.finish(rec.id, 1);
+    for (let i = 0; i < 200 && service.core.get(rec.id)?.state !== "done"; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.equal(service.require(rec.id).text, "hello");
+    const status = await service.status();
+    assert.match(status.problem ?? "", /No local speech model/);
+    assert.ok(status.socket?.endsWith("engine.sock"));
+    assert.ok((await service.exportWav(rec.id)).endsWith(".wav"));
+    await service.stop();
+    await rm(home, { recursive: true, force: true });
+  });
+});
