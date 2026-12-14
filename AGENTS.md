@@ -20,8 +20,8 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   `client/capture.ts` feature-detects `recordAudio(onPcm, signal)` on the client context by that exact name (proposed in
   getpaseo/paseo#13375: 16 kHz PCM16, rejects `{reason: "busy"}` while Paseo's dictation has the mic). Never depend on
   it: without it the mic just doesn't show on a phone. The shape may change in review; keep the adapter in one place.
-- Shortcut: `Mod+D` (Paseo's own dictation keys), Escape cancels while recording. Users can change both in Settings →
-  Shortcuts.
+- Shortcut: `Mod+Alt+D`, Escape cancels while recording. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
+  it over; the harness checked); users can swap them in Settings → Shortcuts.
 - Every action a person has (Retry, Download, Delete, status) is also an agent tool (`server/tools.ts`).
 - Client code: React Native primitives only; DOM access only in `client/web.ts`.
 - `docs/socket.md` is the socket's contract for other plugins (Follow-up). Change it with the code, and bump

@@ -1,6 +1,6 @@
 Dictation adds a mic to Paseo's message box that transcribes with a local model and never loses a recording.
 
-Press the mic, or Cmd+D (Ctrl+D), and talk. The words appear as you go; press Done and the text lands at the cursor. The audio is cut into short parts at pauses, and each part is saved on your host before it's transcribed, so when you stop only the last few seconds are left to do.
+Press the mic, or Cmd+Alt+D (Ctrl+Alt+D), and talk. The words appear as you go; press Done and the text lands at the cursor. The audio is cut into short parts at pauses, and each part is saved on your host before it's transcribed, so when you stop only the last few seconds are left to do.
 
 ## Never lose a recording
 

@@ -2,8 +2,11 @@ import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 
 export const PLUGIN_ID = "dictation";
-/** Same keys as Paseo's own dictation (Cmd+D on a Mac, Ctrl+D elsewhere). */
-export const SHORTCUT = "Mod+D";
+/**
+ * Cmd+Alt+D (Ctrl+Alt+D off a Mac). Paseo's own dictation keeps Cmd/Ctrl+D and a plugin can't take it over;
+ * to use Cmd/Ctrl+D here, unbind Paseo's "Start/stop dictation" and rebind this in Settings → Shortcuts.
+ */
+export const SHORTCUT = "Mod+Alt+D";
 /** Recording ids are made by the client, so a chunk can be kept in IndexedDB before the server answers. */
 export const recordingId = z.string().regex(/^[A-Za-z0-9_-]{6,64}$/);
 

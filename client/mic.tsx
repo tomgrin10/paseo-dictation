@@ -119,39 +119,42 @@ export function MicItem({ theme, host, layout }: PluginComposerItemProps) {
   const composer = useComposer();
   const { entry, view, wav } = useShared(host.id);
   const session = entry.session;
+  // In an agent chat the live bar sits above the message box (MicFooter), which stays on screen even when
+  // Paseo moves this item into the agent settings sheet on a narrow window. Draft boxes have no footer,
+  // so the bar replaces the mic in the toolbar there.
+  const inChat = composer.context === "agent";
   const start = () => { entry.target.current = composer; void session.start(); };
-  // In compact layouts the item sits in a sheet, where Escape closes the sheet: it must not cancel the recording.
-  const scope = useActionScope(RECORDING_SCOPE, { active: !layout.compact && (view.phase === "recording" || view.phase === "starting") });
-  useActionHandler(TOGGLE_ACTION, () => { if (session.busy) void session.stop(); else start(); }, { enabled: canRecord() });
-  useActionHandler(CANCEL_ACTION, () => { void session.cancel(); }, { scope, enabled: view.phase === "recording" || view.phase === "starting" });
+  const live = view.phase === "recording" || view.phase === "starting";
+  const scope = useActionScope(RECORDING_SCOPE, { active: !inChat && live });
+  useActionHandler(TOGGLE_ACTION, () => { if (session.busy) void session.stop(); else start(); }, { enabled: !inChat && canRecord() });
+  useActionHandler(CANCEL_ACTION, () => { void session.cancel(); }, { scope, enabled: !inChat && live });
   if (!canRecord()) return null;
-  if (layout.compact) {
-    // Compact layouts put composer items in Paseo's features sheet; the live bar shows in the chat footer.
-    if (view.phase !== "idle") return <SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} />;
-    return <Button title="Dictate" icon="Mic" compact grow onPress={start} theme={theme} accessibilityLabel="Dictate" />;
-  }
-  if (view.phase === "idle") {
+  if (inChat || view.phase === "idle") {
+    const icon = live ? "Square" : view.phase === "transcribing" ? "Loader" : "Mic";
     return <View style={{ flexDirection: "row", alignItems: "center" }}>
-      <IconButton icon="Mic" label="Dictate" onPress={start} theme={theme} />
+      <IconButton icon={icon} label={live ? "Stop and insert the text" : "Dictate"} on={live || undefined} color={live ? theme.colors.statusDanger : undefined}
+        disabled={view.phase === "transcribing"} onPress={() => { if (live) void session.stop(); else if (!session.busy) start(); }} theme={theme} compact={layout.compact} />
     </View>;
   }
   return <SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} />;
 }
 
-/** In compact layouts the toolbar mic lives in a sheet, so the live bar sits above the message box. */
+/** The live bar above an agent chat's message box: always on screen while you dictate. */
 export function MicFooter({ theme, host, layout, agentId }: PluginChatFooterItemProps) {
   const [composer] = useComposers({ agentId });
   const { entry, view, wav } = useShared(host.id);
   entry.fallback.current = composer ?? entry.fallback.current;
   const session = entry.session;
-  // The sheet's mic is mounted only while the sheet is open, so in compact layouts the keys live here.
+  const live = view.phase === "recording" || view.phase === "starting";
+  const scope = useActionScope(RECORDING_SCOPE, { active: live });
   useActionHandler(TOGGLE_ACTION, () => {
     if (session.busy) { void session.stop(); return; }
     entry.target.current = composer ?? null;
     void session.start();
-  }, { enabled: layout.compact && canRecord() && Boolean(composer) });
-  if (!layout.compact || view.phase === "idle") return null;
-  return <View style={{ paddingHorizontal: 12, paddingBottom: 6 }}><SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} /></View>;
+  }, { enabled: canRecord() && Boolean(composer) });
+  useActionHandler(CANCEL_ACTION, () => { void session.cancel(); }, { scope, enabled: live });
+  if (!canRecord() || view.phase === "idle") return null;
+  return <View style={{ paddingHorizontal: layout.compact ? 8 : 0, paddingBottom: 6, alignItems: "flex-start" }}><SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} /></View>;
 }
 
 function SessionBar({ entry, view, wav, theme, layout }: { entry: Shared; view: SessionView; wav: (input: { id: string }) => Promise<{ wav: string; name: string }>; theme: Theme; layout: PluginComposerItemProps["layout"] }) {

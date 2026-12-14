@@ -4,7 +4,7 @@ Dictate into Paseo with a local model, and never lose a recording.
 
 ![Recording: the live text so far, the time, Done and Cancel](docs/media/dictation-recording.png)
 
-Press the mic in the message box (or Cmd+D, Ctrl+D on Linux and Windows) and talk. The words show up as you go. Press
+Press the mic in the message box (or Cmd+Alt+D, Ctrl+Alt+D on Linux and Windows) and talk. The words show up as you go. Press
 **Done** and the text lands in the box a few seconds later. Every few seconds of audio is saved on your host before
 it's transcribed, so a busy machine or a crash means "still transcribing", not "lost".
 
@@ -42,9 +42,13 @@ until you delete them.
 
 ![Settings: the engine, and recent recordings with Retry, Download and Delete](docs/media/dictation-settings.png)
 
+The keys: Paseo's own dictation keeps Cmd+D (Ctrl+D), so this mic uses Cmd+Alt+D. To give it Cmd+D, unbind Paseo's
+"Start/stop dictation" and rebind "Start/stop local dictation" in Settings → Shortcuts. Esc cancels a recording.
+
 ## Where it works
 
-- **Paseo's desktop app and the web app:** yes.
+- **Paseo's desktop app and the web app:** yes. On a narrow window Paseo moves plugin buttons into the agent settings
+  sheet (tap the model name); the live bar still shows above the message box.
 - **The phone apps:** not yet. Paseo doesn't give plugins the microphone on iOS or Android, so the mic doesn't show
   there. Your keyboard's own dictation works in every text box meanwhile. When Paseo adds a microphone for plugins,
   the mic shows up on phones with no update needed.
