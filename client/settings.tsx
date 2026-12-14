@@ -21,7 +21,7 @@ const STATE: Record<RecordingSummary["state"], { label: string; icon: string; to
 function when(at: number): string {
   const date = new Date(at);
   const today = new Date();
-  const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const time = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   return date.toDateString() === today.toDateString() ? time : `${date.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
 }
 const length = (seconds: number) => (seconds >= 60 ? `${Math.floor(seconds / 60)} min ${seconds % 60} s` : `${seconds} s`);
@@ -54,7 +54,7 @@ function Row({ rec, theme, onChange }: { rec: RecordingSummary; theme: Theme; on
     setError(null);
     try { await run(); onChange(); } catch (failure) { setError(errorText(failure)); } finally { setBusy(null); }
   };
-  const kept = rec.deletesAt ? `Deleted ${when(rec.deletesAt)}` : "Kept until you delete it";
+  const kept = rec.deletesAt ? `Deletes ${when(rec.deletesAt)}` : "Kept until you delete it";
   return <View style={{ ...raised(c), backgroundColor: c.surface1, borderRadius: 8, padding: 12, gap: 8 }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
       <Icon name={state.icon} size={14} color={tone} />
