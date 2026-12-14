@@ -17,8 +17,9 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   This plugin never downloads models and never writes Paseo's config. 4 threads, loaded on first use, unloaded after
   10 idle minutes. `PASEO_DICTATION_LAUNCH` (a command prefix) can start it in its own cgroup; see README.
 - **The mic**: web mic in `client/web.ts` (desktop app and browsers). Phones get no mic for plugins yet:
-  `client/capture.ts` looks for a host `recordAudio` on `@getpaseo/plugin/client` and uses it when Paseo adds one, with
-  no other change. Until then the mic doesn't show on a phone.
+  `client/capture.ts` feature-detects `recordAudio(onPcm, signal)` on the client context by that exact name (proposed in
+  getpaseo/paseo#13375: 16 kHz PCM16, rejects `{reason: "busy"}` while Paseo's dictation has the mic). Never depend on
+  it: without it the mic just doesn't show on a phone. The shape may change in review; keep the adapter in one place.
 - Shortcut: `Mod+D` (Paseo's own dictation keys), Escape cancels while recording. Users can change both in Settings →
   Shortcuts.
 - Every action a person has (Retry, Download, Delete, status) is also an agent tool (`server/tools.ts`).

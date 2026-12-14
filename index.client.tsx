@@ -1,9 +1,12 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
+import { detectHostRecorder } from "./client/capture";
 import { CANCEL_ACTION, MicItem, RECORDING_SCOPE, TOGGLE_ACTION } from "./client/mic";
 import { SettingsScreen } from "./client/settings";
 import { SHORTCUT } from "./shared/contracts.ts";
 
 export default function contribute(client: PluginClientContext) {
+  // A phone mic for plugins, if this Paseo has one (feature-detected by name; never required).
+  detectHostRecorder(client);
   const removers = [
     client.addComposerItem({ id: "mic", Component: MicItem }),
     client.addAction({ id: TOGGLE_ACTION, title: "Start/stop local dictation", icon: "Mic", context: "global" }),
