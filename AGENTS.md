@@ -51,6 +51,37 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   `client/capture.ts` feature-detects `recordAudio(onPcm, signal)` on the client context by that exact name (proposed in
   getpaseo/paseo#13375: 16 kHz PCM16, rejects `{reason: "busy"}` while Paseo's dictation has the mic). Never depend on
   it: without it the mic just doesn't show on a phone. The shape may change in review; keep the adapter in one place.
+- **Transcribing on this device** ("This Mac", `client/devices.ts`, `client/route.ts`). It relies on Paseo evaluating
+  every connected host's copy of this plugin in **one renderer realm** (app `plugins/registry.ts`, `evaluate.ts`'s
+  `globalThis.eval`), each with an `rpc` bound to its own host. Every copy registers its engine on
+  `globalThis[Symbol.for("paseo-dictation.rendezvous")]` and unregisters on cleanup. The handshake is
+  `RENDEZVOUS_VERSION`: bump it on any change to `DeviceEngine` or `RegisteredCopy`; copies with another number never
+  see each other, and that means "not available" (the host transcribes), never an error. The container's own shape
+  (`shape: 1`, `copies`, `listeners`) never changes. "This device" = the copy's `dictation.device` (home + machine
+  name or parent pid) matches the desktop app's built-in host (`desktop_daemon_status`, read only in `client/web.ts`).
+  `findThisDevice` is the one lookup, so it can move to an upstream `hosts()` + `rpc({ host })` later. If Paseo ever
+  isolates plugin realms the registry stays empty and everything runs on the host with the bar saying so;
+  `tests/devices.test.ts` checks that, two fake copies, and the Mac copy vanishing mid-recording and mid-transcribing.
+  **Never lose audio across copies**: a recording stays on the copy it started on; while it's on this device the
+  client keeps every part, and if that copy goes away or stops answering, every part is sent to the host and it
+  finishes there. Retry, Download and Delete go to the copy that holds the recording; Settings merges both lists.
+  "Transcribe on" (`auto` | `this-device` | `host`) lives in `<PASEO_HOME>/dictation/settings.json` on the message
+  box's host: `dictation.transcribe_on.get/set` and the `dictation_transcribe_on` agent tool. In the UI the host is
+  always named by its Paseo label (`dev-box`), never the word "Host"; `host` is only the stored value. Without the desktop
+  app (phones, browsers) nothing ever mentions a Mac: every setting runs on the host with no note. In the desktop app
+  a note shows only when the person chose This Mac or the Mac's copy left mid-recording; Auto falls back silently. A recording that moved
+  leaves its first parts on the Mac: Settings cancels that leftover once the host's copy is done (`movedLeftovers`),
+  so the 24 h cleanup deletes it.
+- **Settings file**: every plugin setting goes through `server/settings-file.ts` (`SettingsFile.read()`,
+  `update(patch)`): it keeps keys it doesn't know, serializes writes, writes atomically (tmp, fsync, rename) and keeps
+  an unreadable file aside instead of overwriting it.
+- **On screen the host has a name**: its Paseo label ("dev-box") or "this Mac", never the word "host". `host` is only the
+  stored `Transcribe on` value and code. `tests/plugin.test.ts` scans `client/` for it.
+- **Every RPC call passes its input** (`{}` for an empty one), and `useRpc` results are never cast: Paseo parses each
+  input against its contract and refuses `undefined`. A cast once hid a no-input read of Transcribe on, so every
+  setting read as Auto (`savedSetting`, `tests/plugin.test.ts`, `tests/devices.test.ts`).
+- **44 px touch targets on phones**: every `Button` and `IconButton` takes the layout's `compact` (44 px tall there);
+  `tests/plugin.test.ts` checks it. Errors on screen are one line (`firstLine` in the engine), never a stack.
 - Shortcut: `Mod+Alt+D`, Escape cancels while recording. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
   it over; the harness checked); users can swap them in Settings → Shortcuts.
 - **The live bar never lives in the composer item.** Paseo measures composer items and moves them out of the toolbar

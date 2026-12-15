@@ -2,7 +2,7 @@
   "id": "dictation",
   "name": "Dictation",
   "icon": "assets/icon.png",
-  "description": "Local dictation that never loses a recording. A mic in the message box records in short parts, saves each one on your host and transcribes it while you talk, with the speech model Paseo already downloaded. If transcription fails, Retry and Download are right there.",
+  "description": "Local dictation that never loses a recording. A mic in the message box records in short parts, saves each one and transcribes it while you talk, with the speech model Paseo already downloaded. If transcription fails, Retry and Download are right there.",
   "media": [
     "docs/media/dictation-recording.png",
     "docs/media/dictation-failed.png",
