@@ -7,13 +7,14 @@ import { createDictationCore, RETENTION_MS, type DictationCore, type Engine, typ
 import { createWorkerEngine, type EngineTarget, type WorkerEngine } from "./dictation-core/engine.ts";
 import { findSherpa, paseoHome, resolveModel } from "./dictation-core/model.ts";
 import { serveSocket, type SocketServer } from "./dictation-core/socket.ts";
+import { secondsOf } from "./dictation-core/queue.ts";
 import { SettingsFile } from "./settings-file.ts";
 
 const SWEEP_MS = 30 * 60_000;
 /** A recording with no new chunk for this long is treated as abandoned for keeping the engine warm. */
 const ACTIVE_MS = 2 * 60_000;
 
-export const secondsOf = (rec: Recording) => Math.round(rec.chunks.reduce((n, chunk) => n + chunk.bytes, 0) / 32_000);
+export { secondsOf };
 
 export function summarize(rec: Recording, retentionMs = RETENTION_MS): RecordingSummary {
   const since = rec.insertedAt ?? (rec.state === "cancelled" ? rec.cancelledAt : undefined);
@@ -99,7 +100,7 @@ export class DictationService {
     this.sweepTimer = setInterval(() => void this.sweep(), SWEEP_MS);
     this.sweepTimer.unref?.();
     if (this.options.serveSocket !== false) {
-      this.socket = await serveSocket(join(this.root, "engine.sock"), this.core, { status: () => this.status() }, this.log).catch((error) => {
+      this.socket = await serveSocket(join(this.root, "engine.sock"), this.core, { status: () => this.status(), warm: () => this.warm() }, this.log).catch((error) => {
         this.log(`socket: ${error.message}`);
         return null;
       });
@@ -145,6 +146,7 @@ export class DictationService {
       lastMs: engine?.lastMs ?? null,
       problem: engine?.problem ?? resolved.problem ?? null,
       queued: this.core.queued(),
+      line: this.core.queue(),
       root: this.root,
       socket: this.socket?.path ?? null,
     };

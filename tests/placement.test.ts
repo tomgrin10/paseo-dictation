@@ -1,0 +1,54 @@
+import { strict as assert } from "node:assert";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, test } from "node:test";
+
+// Paseo measures plugin composer items and moves them out of the toolbar (hidden, or into a closed
+// sheet) when they no longer fit. A live bar that grows the item vanishes mid-recording: that was the
+// New workspace bug. These checks hold the class, not the one screen.
+const root = new URL("..", import.meta.url).pathname;
+const read = (path: string) => readFile(join(root, path), "utf8");
+
+/** The body of `function <name>(` in a source file, up to the next top-level function. */
+function body(source: string, name: string): string {
+  const start = source.search(new RegExp(`^export function ${name}\\(|^function ${name}\\(`, "m"));
+  assert.ok(start >= 0, `${name} not found`);
+  const rest = source.slice(start + 1);
+  const end = rest.search(/^(export )?function /m);
+  return end < 0 ? rest : rest.slice(0, end);
+}
+
+describe("where the live bar lives", () => {
+  test("the composer item never renders the live bar, so its width never changes", async () => {
+    const mic = body(await read("client/mic.tsx"), "MicItem");
+    assert.doesNotMatch(mic, /<SessionBar\b|<Bar\b/, "MicItem must stay one icon button in every phase");
+  });
+
+  test("every composer with a surface of its own gets the live bar there", async () => {
+    const entry = await read("index.client.tsx");
+    // Agent chats: the chat footer above the message box.
+    assert.match(entry, /addChatFooterItem\(\{[^}]*MicFooter/);
+    // New workspace: a New workspace item, drawn with the setup fields right above the composer.
+    assert.match(entry, /addNewWorkspaceItem\(\{[^}]*MicNewWorkspace/);
+  });
+
+  test("transcription finishes even when no bar is on screen", async () => {
+    // The watch subscription delivers the text; it must not live only inside the bar.
+    const mic = body(await read("client/mic.tsx"), "MicItem");
+    assert.match(mic, /<(Session)?Watch\b/);
+  });
+
+  test("the mic button has one icon per phase and a press for each", async () => {
+    const { micButton, COMPOSER_CONTEXTS, LIVE_BAR } = await import("../client/placement.ts");
+    const phases = ["idle", "starting", "recording", "transcribing", "failed", "error", "done"] as const;
+    for (const phase of phases) {
+      const button = micButton({ phase, message: "The mic is busy." });
+      assert.ok(button.icon && button.label, phase);
+    }
+    assert.equal(micButton({ phase: "idle", message: null }).press, "start");
+    assert.equal(micButton({ phase: "recording", message: null }).press, "stop");
+    assert.equal(micButton({ phase: "transcribing", message: null }).press, null);
+    assert.equal(micButton({ phase: "failed", message: null }).press, "retry");
+    for (const context of COMPOSER_CONTEXTS) assert.ok(context in LIVE_BAR, context);
+  });
+});

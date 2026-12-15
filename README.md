@@ -75,7 +75,9 @@ The keys: Paseo's own dictation keeps Cmd+D (Ctrl+D), so this mic uses Cmd+Alt+D
 ## Where it works
 
 - **Paseo's desktop app and the web app:** yes. On a narrow window Paseo moves plugin buttons into the agent settings
-  sheet (tap the model name); the live bar still shows above the message box.
+  sheet (tap the model name); the live bar still shows above the message box. On the New workspace screen it shows
+  with the project and branch fields, right above the message box. In a new agent tab that hasn't started yet, the mic
+  button itself shows the state: a stop square while you talk, a spinner while it transcribes, a warning to retry.
 - **The phone apps:** not yet. Paseo doesn't give plugins the microphone on iOS or Android, so the mic doesn't show
   there. Your keyboard's own dictation works in every text box meanwhile. When Paseo adds a microphone for plugins,
   the mic shows up on phones with no update needed.
@@ -101,7 +103,8 @@ The keys: Paseo's own dictation keeps Cmd+D (Ctrl+D), so this mic uses Cmd+Alt+D
 - `dictation_retry`: transcribe a saved recording again.
 - `dictation_export_audio`: save a recording as a `.wav` and return its path.
 - `dictation_delete`: delete a recording and its audio.
-- `dictation_status`: the engine's model, memory, queue and any problem.
+- `dictation_dismiss`: take a recording out of the queue without sending it (it stays in Settings).
+- `dictation_status`: the engine's model, memory and any problem, and the recording queue in order.
 - `dictation_transcribe_on`: show or change where dictation is transcribed (auto, this-device or host).
 
 ## For other plugins

@@ -44,6 +44,8 @@ interface Pinned {
   /** Parts as sent (base64), kept while it's on this computer so the host can take over. */
   parts: Map<number, string>;
   total: number | null;
+  /** finish's full input (Send or Edit, and where to), so a moved recording is finished the same way on the host. */
+  finishInput: Parameters<SessionApi["finish"]>[0] | null;
   /** The host's answer to finish, when the move already finished it. */
   finished: RecordingSummary | null;
   poll: ReturnType<typeof setInterval> | null;
@@ -106,7 +108,7 @@ export class Router implements SessionApi {
     const choice = this.choice ?? this.deps.choose();
     this.choice = null;
     const chosen = await choice.catch((): Choice => ({ where: "host", copy: null, note: null }));
-    const rec: Pinned = { id: input.id, copy: chosen.copy, moving: null, needsMove: false, note: chosen.note, parts: new Map(), total: null, finished: null, poll: null, closed: false };
+    const rec: Pinned = { id: input.id, copy: chosen.copy, moving: null, needsMove: false, note: chosen.note, parts: new Map(), total: null, finishInput: null, finished: null, poll: null, closed: false };
     this.pinned.set(input.id, rec);
     this.changed();
     const summary = await this.call(rec, (api) => api.start(input));
@@ -121,10 +123,11 @@ export class Router implements SessionApi {
     return this.call(rec, (api) => api.chunk(input));
   }
 
-  async finish(input: { id: string; total: number }): Promise<RecordingSummary> {
+  async finish(input: Parameters<SessionApi["finish"]>[0]): Promise<RecordingSummary> {
     const rec = this.pinned.get(input.id);
     if (!rec) return this.host().finish(input);
     rec.total = input.total;
+    rec.finishInput = input;
     const summary = await this.call(rec, (api) => api.finish(input));
     return rec.finished ?? summary;
   }
@@ -197,7 +200,7 @@ export class Router implements SessionApi {
         await host.start({ id: rec.id });
         for (const seq of [...rec.parts.keys()].sort((a, b) => a - b)) await host.chunk({ id: rec.id, seq, pcm: rec.parts.get(seq)! });
         if (rec.total !== null) {
-          rec.finished = await host.finish({ id: rec.id, total: rec.total });
+          rec.finished = await host.finish(rec.finishInput ?? { id: rec.id, total: rec.total });
           this.deps.emit(eventOf(rec.finished));
         }
         rec.needsMove = false;

@@ -44,7 +44,8 @@ class FakeHost implements DeviceEngine {
   }
   async start({ id }: { id: string }) { this.check("start"); if (!this.recs.has(id)) this.recs.set(id, { parts: new Map(), total: null, state: "recording", inserted: false }); return this.summary(id); }
   async chunk({ id, seq, pcm }: { id: string; seq: number; pcm: string }) { this.check(`chunk ${seq}`); this.recs.get(id)!.parts.set(seq, pcm); this.settle(id); return { seq }; }
-  async finish({ id, total }: { id: string; total: number }) { this.check(`finish ${total}`); const rec = this.recs.get(id)!; rec.total = total; rec.state = "transcribing"; this.settle(id); return this.summary(id); }
+  readonly finishes: object[] = [];
+  async finish(input: { id: string; total: number; intent?: "send" | "edit"; target?: string }) { const { id, total } = input; this.finishes.push(input); this.check(`finish ${total}`); const rec = this.recs.get(id)!; rec.total = total; rec.state = "transcribing"; this.settle(id); return this.summary(id); }
   async cancel({ id }: { id: string }) { this.check("cancel"); this.recs.get(id)!.state = "cancelled"; return this.summary(id); }
   async retry({ id }: { id: string }) { this.check("retry"); this.recs.get(id)!.state = "transcribing"; this.settle(id); return this.summary(id); }
   async inserted({ id }: { id: string }) { this.check("inserted"); this.recs.get(id)!.inserted = true; return this.summary(id); }
@@ -243,6 +244,20 @@ describe("transcribing on this device", () => {
     const r = rig({ setting: "auto", withMac: false });
     await r.session.start();
     assert.equal(r.router.where("rec123456").note, null);
+    await r.session.cancel();
+  });
+
+  test("a moved recording is finished on the host with the same Send or Edit and target", async () => {
+    const r = rig();
+    r.mac.hold = true;
+    await r.session.start();
+    r.speak(3);
+    await until(() => r.mac.calls.includes("start"), "started on the Mac");
+    await r.router.finish({ id: "rec123456", total: 0, intent: "send", target: "agent-7" });
+    r.mac.down = true;
+    r.leave();
+    await until(() => r.box.finishes.length === 1, "finished on the host");
+    assert.deepEqual(r.box.finishes[0], { id: "rec123456", total: 0, intent: "send", target: "agent-7" });
     await r.session.cancel();
   });
 

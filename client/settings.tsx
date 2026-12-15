@@ -9,7 +9,7 @@ import { canRecord } from "./capture";
 import { deviceName, findThisDevice, movedLeftovers, onCopiesChange, type DeviceEngine, type RegisteredCopy } from "./devices";
 import { Button, errorText, text } from "./kit";
 import { raised, tabular, type Theme } from "./theme";
-import { desktopHost, downloadFile, isWeb } from "./web";
+import { canSaveFiles, desktopHost, downloadFile } from "./web";
 
 const STATE: Record<RecordingSummary["state"], { label: string; icon: string; tone: "muted" | "warning" | "danger" | "fg" }> = {
   recording: { label: "Interrupted", icon: "CirclePause", tone: "warning" },
@@ -69,7 +69,7 @@ function Row({ rec, api, where, theme, compact, onChange }: { rec: RecordingSumm
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
       {rec.state === "failed" || rec.state === "recording" || rec.state === "cancelled" ? <Button title={rec.state === "failed" ? "Retry" : "Transcribe"} icon="RotateCw" small compact={compact} loading={busy === "retry"} onPress={act("retry", () => retry({ id: rec.id }))} theme={theme} /> : null}
       {rec.text ? <Button title="Copy text" icon="Copy" small compact={compact} kind="ghost" onPress={act("copy", () => copyText(rec.text))} theme={theme} /> : null}
-      {isWeb ? <Button title="Download" icon="Download" small compact={compact} kind="ghost" loading={busy === "download"} accessibilityLabel="Download the recording (.wav)" onPress={act("download", async () => { const file = await wav({ id: rec.id }); downloadFile(base64ToBytes(file.wav), file.name); })} theme={theme} /> : null}
+      {canSaveFiles() ? <Button title="Download" icon="Download" small compact={compact} kind="ghost" loading={busy === "download"} accessibilityLabel="Download the recording (.wav)" onPress={act("download", async () => { const file = await wav({ id: rec.id }); downloadFile(base64ToBytes(file.wav), file.name); })} theme={theme} /> : null}
       <View style={{ flexGrow: 1 }} />
       <Text style={{ ...t.small }}>{kept}</Text>
       {confirm

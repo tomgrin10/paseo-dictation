@@ -9,6 +9,23 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   timeout: slow is "transcribing", never "failed". Recordings are deleted only 24 h after their text was inserted (or
   24 h after cancel); failed, interrupted and never-used ones stay until a person or agent deletes them. The client
   keeps each part in IndexedDB until the server acknowledges it. Keep the tests in `tests/core.test.ts` for all of this.
+- **The recording queue.** Starting a recording never waits for earlier ones (`DictationSession` with `queue: true`;
+  only a live recording blocks a start). Each stopped recording joins the line (`server/dictation-core/queue.ts`,
+  one pure function for state, position and `deliverable`): saved first, transcribed in line order (`queuedAt`: start
+  or last Retry), delivered in line order per target. `claim` is the only gate for delivering (ready, nothing earlier
+  for the same target, no live claim); a claim ends on disconnect or after `LEASE_MS` (30 s), so a closed window never
+  blocks the line. Nothing leaves the line except `inserted`, `park` or `cancel`; parked items stay in Settings.
+  Every queue action has an agent tool (`dictation_status` lists the line, `dictation_dismiss` parks, retry/delete take
+  any id). Guarded by `tests/queue.test.ts`.
+- **Events trail the state.** `core.get()` changes the moment a recording settles; its event goes out only after
+  `meta.json` is saved, so a poller can read `done` before the `done` event arrives (the 12-15 macOS CI race in
+  `tests/core.test.ts`). Anything that asserts on events subscribes first and awaits the event itself (`watch` in
+  `tests/core.test.ts`, `lineWhere` in `tests/socket.test.ts`), never polls `get()` or sleeps. Events always carry the
+  live state, so the last event is always the final one.
+- **RPC and subscription names pass the SDK's check.** Paseo validates every `defineRpc`/`defineSubscription` name
+  (lowercase letters, digits, `.`, `_`, `-`) and refuses the whole plugin at install on a bad one
+  (`dictation.queueWatch`, 2026-12-15). `tests/plugin.test.ts` loads `shared/contracts.ts` and runs each contract back
+  through the SDK; name new ones `dictation.kebab-case`.
 - **Local only.** No cloud speech provider, no network call with audio, ever (Tom's ruling). `tests/plugin.test.ts`
   fails on `fetch`, `node:http(s)`, `XMLHttpRequest` or `WebSocket` in plugin code.
 - **The engine** is one shared worker process per Paseo home (`server/dictation-core/engine.ts`), never per agent. It
@@ -53,7 +70,17 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   `tests/plugin.test.ts` checks it. Errors on screen are one line (`firstLine` in the engine), never a stack.
 - Shortcut: `Mod+Alt+D`, Escape cancels while recording. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
   it over; the harness checked); users can swap them in Settings → Shortcuts.
+- **The live bar never lives in the composer item.** Paseo measures composer items and moves them out of the toolbar
+  (hidden, or into a closed sheet) when they don't fit, so an item that grows vanishes mid-recording (the New workspace
+  bug, 2026-12-15). `MicItem` is one icon button of one size in every phase (`client/placement.ts`); the bar shows in a
+  surface that's always on screen beside the composer: the chat footer (agent chats) and a New workspace item. A
+  composer with no such surface (a draft agent tab) gets the button's states only. The watch subscription is mounted
+  by `MicItem` too, so text arrives with no bar on screen. A new composer context in Paseo gets a row in `LIVE_BAR`;
+  `tests/placement.test.ts` holds this.
 - Every action a person has (Retry, Download, Delete, status) is also an agent tool (`server/tools.ts`).
+- Offer an action only where it works: Paseo's phone app can't save a file from a plugin, so Download shows only when
+  `canSaveFiles()` (client/web.ts) says so; the recording stays in Settings → Dictation and `dictation_wav` serves
+  agents. `tests/plugin.test.ts` fails on a `downloadFile(` call site that doesn't ask.
 - Client code: React Native primitives only; DOM access only in `client/web.ts`.
 - `docs/socket.md` is the socket's contract for other plugins (Follow-up). Change it with the code, and bump
   `SOCKET_VERSION` on a breaking change.
