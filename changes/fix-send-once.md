@@ -1,0 +1,1 @@
+- Send no longer leaves a copy of what you said in the message box.
