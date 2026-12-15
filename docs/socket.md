@@ -13,7 +13,7 @@ One JSON object per line, both ways. Requests carry an `id` you pick; the reply 
 
 ```
 → {"id":1,"op":"hello"}
-← {"id":1,"ok":true,"result":{"version":1}}
+← {"id":1,"ok":true,"result":{"version":2}}
 → {"id":2,"op":"nope"}
 ← {"id":2,"ok":false,"error":"Unknown op \"nope\""}
 ```
@@ -24,8 +24,9 @@ queued, so a part the socket acknowledged is never lost.
 
 | op | fields | result |
 | --- | --- | --- |
-| `hello` | | `{version}` |
-| `start` | `source` (your plugin's name, shown in Settings) | the recording, with its `id` |
+| `hello` | | `{version}`: 2 today. Check it before you show a mic. |
+| `start` | `source` (your plugin's name, shown in Settings), `recording` (optional: your own id, 6–64 letters, digits, `-` or `_`, so you can keep each part before the engine answers; starting the same id again is harmless) | the recording, with its `id` |
+| `warm` | | `{ok, problem}`. Loads the model now; call it when the mic is pressed so the first part doesn't wait for it. |
 | `chunk` | `recording`, `seq` (0, 1, 2…), `pcm` | `{seq}` once it's on disk. Sending a `seq` twice is harmless. |
 | `finish` | `recording`, `total` (how many parts) | the recording |
 | `cancel` | `recording` | the recording (audio kept 24 h) |
@@ -45,6 +46,12 @@ An event line has no `id`:
 
 `state` is `recording`, `transcribing`, `done`, `failed` or `cancelled`. `text` is everything transcribed so far, in
 order, so it's the live text while recording and the final text when `state` is `done`.
+
+Version 2 added `recording` on `start` and the `warm` op. A caller that needs them checks `hello` first and shows no mic
+on an older engine.
+
+A recording comes back as the engine keeps it: `id`, `state`, `text`, `source`, `createdAt`, `error` when it failed, and
+`chunks` (each with its `seq` and `state`; a part still waiting is `pending`).
 
 ## Rules the engine keeps
 
