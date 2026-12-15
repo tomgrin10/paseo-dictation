@@ -90,7 +90,7 @@ export function targetKey(ref: QueueTargetRef): string {
 
 export const queueRpc = defineRpc({ name: "dictation.queue", input: z.object({}), output: z.object({ items: z.array(queueItem) }) });
 /** The whole line on every change, host-wide: a reloaded or second window sees items it didn't start. */
-export const queueSubscription = defineSubscription({ name: "dictation.queueWatch", input: z.object({}), event: z.object({ items: z.array(queueItem) }) });
+export const queueSubscription = defineSubscription({ name: "dictation.queue-watch", input: z.object({}), event: z.object({ items: z.array(queueItem) }) });
 /** The one gate for delivering in order; the claim lasts 30 s (claim again to renew), then the item is free again. */
 export const claimRpc = defineRpc({
   name: "dictation.claim",
