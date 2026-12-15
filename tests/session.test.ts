@@ -7,7 +7,7 @@ const summary = (id: string, patch: Partial<RecordingSummary> = {}): RecordingSu
 const wait = () => new Promise((resolve) => setTimeout(resolve, 5));
 async function until(check: () => boolean) { for (let i = 0; i < 300; i++) { if (check()) return; await wait(); } throw new Error("timed out"); }
 
-function harness(options: { chunkFailures?: number; micError?: Error; insert?: boolean; silentAfterMs?: number; now?: () => number } = {}) {
+function harness(options: { chunkFailures?: number; micError?: Error; insert?: boolean; silentAfterMs?: number; now?: () => number; queue?: boolean; ids?: string[] } = {}) {
   const calls: string[] = [];
   const sent: number[] = [];
   const mirrored = new Set<string>();
@@ -19,7 +19,7 @@ function harness(options: { chunkFailures?: number; micError?: Error; insert?: b
   const api: SessionApi = {
     async start({ id }) { calls.push("start"); return summary(id); },
     async chunk({ seq }) { if (failures > 0) { failures--; throw new Error("offline"); } sent.push(seq); calls.push(`chunk ${seq}`); return { seq }; },
-    async finish({ id, total }) { calls.push(`finish ${total}`); return summary(id, { state: "transcribing", pending: 1 }); },
+    async finish({ id, total, intent, target }) { calls.push(`finish ${total}${intent ? ` ${intent} ${target}` : ""}${options.queue ? ` ${id}` : ""}`); return summary(id, { state: "transcribing", pending: 1 }); },
     async cancel({ id }) { calls.push("cancel"); return summary(id, { state: "cancelled" }); },
     async retry({ id }) { calls.push("retry"); return summary(id, { state: "transcribing" }); },
     async inserted({ id }) { calls.push("inserted"); return summary(id, { state: "done" }); },
@@ -28,7 +28,8 @@ function harness(options: { chunkFailures?: number; micError?: Error; insert?: b
   const session = new DictationSession({
     api,
     host: "dev-box",
-    newId: () => "rec123456",
+    newId: () => options.ids?.shift() ?? "rec123456",
+    queue: options.queue,
     uploadBackoffMs: () => 1,
     ...(options.silentAfterMs ? { silentAfterMs: options.silentAfterMs } : {}),
     ...(options.now ? { now: options.now } : {}),
@@ -51,6 +52,23 @@ function harness(options: { chunkFailures?: number; micError?: Error; insert?: b
 }
 
 describe("dictation session", () => {
+  test("queue mode: stop hands the recording to the line and the next one starts at once", async () => {
+    const h = harness({ queue: true, ids: ["recA00001", "recB00001"], chunkFailures: 2 });
+    await h.session.start();
+    h.speak(12);
+    const stopped = h.session.stop({ intent: "send", target: "agent:dev-box:a1" });
+    assert.equal(h.session.state.phase, "idle", "free for the next recording before the first is transcribed");
+    await h.session.start();
+    assert.equal(h.session.state.phase, "recording");
+    assert.equal(h.session.state.id, "recB00001");
+    await stopped;
+    assert.ok(h.calls.includes("finish 2 send agent:dev-box:a1 recA00001"), "where the text goes is fixed at stop");
+    assert.deepEqual(h.sent, [0, 1], "the first's parts kept retrying until the host had them");
+    assert.equal(h.mirrored.size, 0);
+    assert.deepEqual(h.inserted, [], "the line delivers it (claim), not the session");
+  });
+
+
   test("record, stop, text in the box", async () => {
     const h = harness();
     await h.session.start();
@@ -237,6 +255,19 @@ describe("dictation session", () => {
       assert.equal(h.session.state.phase, "recording");
       assert.equal(h.session.state.ended, null);
       assert.ok(h.session.state.seconds >= 59);
+      await h.session.cancel();
+    });
+
+    test("queue mode: the session is free at once, and the note stays until the next start", async () => {
+      const h = harness({ queue: true, ids: ["recA00001", "recB00001"] });
+      await h.session.start();
+      h.speak(3);
+      h.endMic("The recording stopped when the screen locked or another app took the mic. What you said is kept.");
+      await until(() => h.calls.some((call) => call.startsWith("finish")));
+      assert.equal(h.session.state.phase, "idle");
+      assert.match(h.session.state.ended ?? "", /screen locked/);
+      await h.session.start();
+      assert.equal(h.session.state.ended, null);
       await h.session.cancel();
     });
   });

@@ -123,6 +123,11 @@ export const mirror = {
   },
 };
 
+/** Can this app save a file for the person? Paseo's phone app can't from a plugin: no Download button there. */
+export function canSaveFiles(): boolean {
+  return isWeb && Boolean(g.document?.createElement) && typeof g.URL?.createObjectURL === "function";
+}
+
 export function downloadFile(bytes: Uint8Array, name: string, type = "audio/wav"): boolean {
   if (!isWeb || !g.document) return false;
   const url = g.URL.createObjectURL(new g.Blob([bytes], { type }));
