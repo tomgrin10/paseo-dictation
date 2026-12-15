@@ -212,7 +212,7 @@ function SessionBar({ entry, view, where, wav, theme, layout }: { entry: Shared;
       <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
         <IconButton icon="X" label="Cancel dictation" onPress={() => void session.cancel()} theme={theme} compact={layout.compact} />
         <Button title="Done" icon="Check" kind="primary" small inRow compact={layout.compact} onPress={() => void session.stop()} theme={theme} accessibilityLabel="Stop and insert the text" />
-        {layout.compact ? null : <Shortcut action={TOGGLE_ACTION} />}
+        {layout.compact ? null : <View style={{ marginRight: 6 }}><Shortcut action={TOGGLE_ACTION} /></View>}
       </View>
     </Bar></>;
   }
