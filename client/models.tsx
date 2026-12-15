@@ -90,6 +90,12 @@ export function ModelSettings({ theme }: { theme: Theme }) {
   </>;
 }
 
+/** The language the person chose, by name (not the one a model fell back to). */
+function chosenLabel(data: DictationSettings): string | null {
+  const id = data.language ?? data.effective.language;
+  return data.models.flatMap((model) => model.choices).find((choice) => choice.id === id)?.label ?? data.effective.languageLabel;
+}
+
 /** Every model the plugin can run: pick one, download one (size first), see which ones understand your language. */
 function ModelList({ theme, api, data }: { theme: Theme; api: SettingsApi; data: DictationSettings }) {
   const c = theme.colors;
@@ -102,7 +108,7 @@ function ModelList({ theme, api, data }: { theme: Theme; api: SettingsApi; data:
     <View style={{ ...raised(c), backgroundColor: c.surface1, borderRadius: 8, overflow: "hidden" } as ViewStyle}>
       <Choice theme={theme} picked={data.model === null} onPress={() => void api.change({ model: null }).catch(() => undefined)} title={followLabel}
         detail={paseo ? "Changes when you change it in Paseo's Settings." : "Use the model you picked in Paseo's Settings, under Dictation."} />
-      {data.models.map((model) => <ModelRow key={model.id} theme={theme} model={model} picked={data.model === model.id} language={data.effective.languageLabel} api={api} />)}
+      {data.models.map((model) => <ModelRow key={model.id} theme={theme} model={model} picked={data.model === model.id} language={chosenLabel(data)} api={api} />)}
     </View>
     {api.error ? <Text style={{ ...t.meta, color: c.statusDanger }}>{api.error}</Text> : null}
   </View>;
