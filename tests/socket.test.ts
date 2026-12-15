@@ -16,9 +16,9 @@ const lines: any[] = [];
 let nextId = 1;
 let warmed = 0;
 const lineWaits = new Set<{ match: (line: any) => boolean; resolve: (line: any) => void }>();
-/** The first line (seen or still to come) that matches: events are awaited, never polled (AGENTS.md "Events trail the state"). */
-function lineWhere(match: (line: any) => boolean): Promise<any> {
-  const seen = lines.find(match);
+/** The first line (seen, unless `fresh`, or still to come) that matches: events are awaited, never polled (AGENTS.md "Events trail the state"). */
+function lineWhere(match: (line: any) => boolean, fresh = false): Promise<any> {
+  const seen = fresh ? undefined : lines.find(match);
   return seen ? Promise.resolve(seen) : new Promise((resolve) => lineWaits.add({ match, resolve }));
 }
 
@@ -60,7 +60,7 @@ describe("socket", () => {
   });
 
   test("hello names the version", async () => {
-    assert.deepEqual(await call("hello"), { version: 2 });
+    assert.deepEqual(await call("hello"), { version: 3 });
   });
 
   test("a whole recording through the socket, with live events", async () => {
@@ -80,7 +80,7 @@ describe("socket", () => {
   test("bad requests get an error, not a crash", async () => {
     await assert.rejects(call("chunk", { recording: "abcdefgh", seq: -1, pcm: "" }), /required|whole number/);
     await assert.rejects(call("nope"), /Unknown op/);
-    assert.deepEqual(await call("hello"), { version: 2 });
+    assert.deepEqual(await call("hello"), { version: 3 });
   });
 
   test("start takes the caller's own recording id, so the caller can keep each part before the engine answers", async () => {
@@ -94,6 +94,51 @@ describe("socket", () => {
   test("warm loads the model when the mic is pressed", async () => {
     assert.deepEqual(await call("warm"), { ok: true, problem: null });
     assert.equal(warmed, 1);
+  });
+
+  test("the queue through the socket: intent and target at finish, the line host-wide, claims end with the connection", async () => {
+    await call("watchQueue");
+    const rec = await call("start", { recording: "fu-queue1", source: "follow-up" });
+    await call("chunk", { recording: rec.id, seq: 0, pcm: Buffer.alloc(8, 7).toString("base64") });
+    await call("finish", { recording: rec.id, total: 1, intent: "send", target: "agent:dev-box:a1" });
+    const ready = await lineWhere((line) => line.queue?.some((entry: any) => entry.id === rec.id && entry.deliverable));
+    assert.deepEqual(ready.queue.find((entry: any) => entry.id === rec.id).target, "agent:dev-box:a1");
+    assert.deepEqual(await call("claim", { recording: rec.id }), { ok: true });
+    // Another connection (another window) can't take it while this one holds it, and can once this one closes.
+    const other = connect(server.path);
+    const otherLines: any[] = [];
+    createInterface({ input: other }).on("line", (line) => otherLines.push(JSON.parse(line)));
+    await new Promise((resolve) => other.once("connect", resolve));
+    const ask = (id: number) => new Promise<any>((resolve) => {
+      other.write(`${JSON.stringify({ id, op: "claim", recording: rec.id })}\n`);
+      const timer = setInterval(() => { const reply = otherLines.find((line) => line.id === id); if (reply) { clearInterval(timer); resolve(reply.result); } }, 2);
+    });
+    assert.deepEqual(await ask(1), { ok: false, reason: "claimed" });
+    await assert.rejects(call("finish", { recording: rec.id, total: 1, intent: "shout" }), /intent/);
+    await call("fallback", { recording: rec.id, reason: "send-failed" });
+    assert.equal((await call("queue")).find((entry: any) => entry.id === rec.id).fallback, "send-failed");
+    await call("park", { recording: rec.id });
+    assert.equal((await call("queue")).some((entry: any) => entry.id === rec.id), false);
+    other.destroy();
+  });
+
+  test("a closed connection's claim frees the item for the next window", async () => {
+    const first = connect(server.path);
+    await new Promise((resolve) => first.once("connect", resolve));
+    const rec = await call("start", { recording: "fu-queue2" });
+    await call("chunk", { recording: rec.id, seq: 0, pcm: Buffer.alloc(8, 7).toString("base64") });
+    await call("finish", { recording: rec.id, total: 1, target: "composer:c1" });
+    await lineWhere((line) => line.queue?.some((entry: any) => entry.id === rec.id && entry.deliverable));
+    const firstLines: any[] = [];
+    createInterface({ input: first }).on("line", (line) => firstLines.push(JSON.parse(line)));
+    first.write(`${JSON.stringify({ id: 1, op: "claim", recording: rec.id })}\n`);
+    await new Promise<void>((resolve) => { const timer = setInterval(() => { if (firstLines.some((line) => line.id === 1)) { clearInterval(timer); resolve(); } }, 2); });
+    assert.deepEqual(firstLines.find((line) => line.id === 1).result, { ok: true });
+    const freed = lineWhere((line) => line.queue?.some((entry: any) => entry.id === rec.id && entry.deliverable), true);
+    first.destroy();
+    await freed;
+    assert.deepEqual(await call("claim", { recording: rec.id }), { ok: true });
+    await call("park", { recording: rec.id });
   });
 
   test("a second engine leaves a live socket alone", async () => {

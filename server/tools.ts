@@ -66,6 +66,17 @@ export function dictationTools(service: DictationService) {
       },
     }),
     defineAgentTool({
+      name: "dictation_dismiss",
+      title: "Take a recording out of the dictation queue",
+      description: "Takes a recording out of the queue without sending or inserting its text, as × on its queue row does. The recording and its text stay in Settings → Dictation.",
+      input: z.object({ id }),
+      async execute({ id: recording }) {
+        service.require(recording);
+        await service.core.park(recording);
+        return { text: `Took ${recording} out of the queue; it stays in Settings.`, structuredContent: { id: recording, dismissed: true } };
+      },
+    }),
+    defineAgentTool({
       name: "dictation_status",
       title: "Dictation engine status",
       description: "Shows the local speech engine's state: the model, whether it's loaded, its memory, the queue and any problem.",
@@ -76,6 +87,9 @@ export function dictationTools(service: DictationService) {
         const lines = [
           `Engine: ${status.state}${status.model ? ` (${status.model})` : ""}${memory}`,
           `Waiting parts: ${status.queued}`,
+          status.line.length ? `Queue (oldest first):` : `Queue: empty`,
+          ...status.line.map((item) => `  ${item.position}. ${item.id} ${item.state}${item.parts ? `, ${item.parts - item.pending}/${item.parts} parts` : ""}, ${item.seconds}s`
+            + `${item.intent ? `, ${item.intent}` : ""}${item.target ? ` to ${item.target}` : ""}${item.fallback ? ` (fell back to edit: ${item.fallback})` : ""}${item.error ? ` — ${item.error}` : ""}`),
           ...(status.problem ? [`Problem: ${status.problem}`] : []),
         ];
         return { text: lines.join("\n"), structuredContent: status };

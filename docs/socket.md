@@ -13,7 +13,7 @@ One JSON object per line, both ways. Requests carry an `id` you pick; the reply 
 
 ```
 → {"id":1,"op":"hello"}
-← {"id":1,"ok":true,"result":{"version":2}}
+← {"id":1,"ok":true,"result":{"version":3}}
 → {"id":2,"op":"nope"}
 ← {"id":2,"ok":false,"error":"Unknown op \"nope\""}
 ```
@@ -24,11 +24,11 @@ queued, so a part the socket acknowledged is never lost.
 
 | op | fields | result |
 | --- | --- | --- |
-| `hello` | | `{version}`: 2 today. Check it before you show a mic. |
+| `hello` | | `{version}`: 3 today. Check it before you show a mic. |
 | `start` | `source` (your plugin's name, shown in Settings), `recording` (optional: your own id, 6–64 letters, digits, `-` or `_`, so you can keep each part before the engine answers; starting the same id again is harmless) | the recording, with its `id` |
 | `warm` | | `{ok, problem}`. Loads the model now; call it when the mic is pressed so the first part doesn't wait for it. |
 | `chunk` | `recording`, `seq` (0, 1, 2…), `pcm` | `{seq}` once it's on disk. Sending a `seq` twice is harmless. |
-| `finish` | `recording`, `total` (how many parts) | the recording |
+| `finish` | `recording`, `total` (how many parts), `intent` (`send` or `edit`, optional), `target` (where the text goes, optional: `agent:<hostId>:<agentId>` or `composer:<id>`) | the recording. It joins the line (below). |
 | `cancel` | `recording` | the recording (audio kept 24 h) |
 | `retry` | `recording` | the recording, queued again from its saved audio |
 | `inserted` | `recording` | the recording. Call it once the text is in your text box: the 24 h deletion clock starts here. |
@@ -37,6 +37,11 @@ queued, so a part the socket acknowledged is never lost.
 | `wav` | `recording` | `{wav}`: the whole recording as a base64 `.wav` |
 | `status` | | the engine: state, model, memory, queue, problem |
 | `watch` | `recording`, or `null` for all | `{watching}`, then event lines until you disconnect |
+| `queue` | | the line (below), oldest first |
+| `watchQueue` | | the line now, then a `{"queue":[…]}` line on every change until you disconnect |
+| `claim` | `recording` | `{ok, reason?}`: may this connection deliver it now? `reason` is `not-ready`, `earlier-first`, `claimed` or `gone`. |
+| `fallback` | `recording`, `reason` (`attachments` or `send-failed`) | the recording: a Send became an Edit, and why |
+| `park` | `recording` | the recording, out of the line without being delivered (its box is gone, or × on its row); it stays in Settings |
 
 An event line has no `id`:
 
@@ -49,6 +54,31 @@ order, so it's the live text while recording and the final text when `state` is 
 
 Version 2 added `recording` on `start` and the `warm` op. A caller that needs them checks `hello` first and shows no mic
 on an older engine.
+
+Version 3 added the recording queue: `intent` and `target` on `finish`, and `queue`, `watchQueue`, `claim`,
+`fallback` and `park`.
+
+## The recording queue
+
+A new recording never waits for earlier ones. Each stopped recording joins the line: saved first, transcribed in line
+order (every part of an earlier recording before any part of a later one), and delivered in line order per target. An
+item in the line:
+
+```
+{"id":"fu-abc123","state":"waiting","seconds":12,"parts":2,"pending":2,"text":"","intent":"send",
+ "target":"agent:dev-box:a1","position":2,"deliverable":false,"source":"follow-up","createdAt":1765800000000}
+```
+
+- `state`: `uploading` (stopped, parts still arriving), `waiting` (behind another recording), `transcribing`, `failed`,
+  `ready` (the text is final). The live recording isn't in the line until it's stopped.
+- `parts` and `pending` are real counts: progress is `(parts - pending) / parts`.
+- `deliverable`: ready, unclaimed, and nothing earlier in line goes to the same `target`. A `failed` item holds its
+  target's later items until it's retried, delivered or parked, so text never arrives out of order.
+- Delivering: `claim`, and only on `ok` put the text in (or send it), then `inserted`. A claim belongs to your
+  connection: it ends when you disconnect, or 30 seconds after the last `claim` (claim again to renew), so a window that
+  went away never blocks the line. A second window gets `claimed` and leaves the item alone.
+- An item leaves the line on `inserted`, `park` or `cancel`; the recording itself stays in Settings until its usual
+  deletion.
 
 A recording comes back as the engine keeps it: `id`, `state`, `text`, `source`, `createdAt`, `error` when it failed, and
 `chunks` (each with its `seq` and `state`; a part still waiting is `pending`).
