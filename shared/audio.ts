@@ -7,6 +7,8 @@ export const CHUNK_MIN_SECONDS = 6;
 export const CHUNK_MAX_SECONDS = 10;
 const PAUSE_WINDOW_SECONDS = 0.1;
 const PAUSE_RMS = 0.012;
+/** How far past the first quiet window the cutter looks for the quietest place to cut. */
+const PAUSE_LOOKAHEAD_SECONDS = 0.5;
 
 /** Linear-interpolation resample of mono float audio to 16 kHz. 16 kHz input is returned as is. */
 export function resampleTo16k(input: Float32Array, rate: number): Float32Array {
@@ -117,7 +119,19 @@ export class ChunkCutter {
     const window = Math.round(PAUSE_WINDOW_SECONDS * SAMPLE_RATE);
     const end = Math.min(this.buffer.length, max);
     for (let at = min; at + window <= end; at += window) {
-      if (rms(this.buffer, at, at + window) < PAUSE_RMS) return at + Math.floor(window / 2);
+      if (rms(this.buffer, at, at + window) >= PAUSE_RMS) continue;
+      // A pause starts while the last word is still fading. Cut at the quietest window of the next PAUSE_LOOKAHEAD
+      // seconds, so the fade stays with its word and the next part doesn't start with a scrap of it (Whisper makes up
+      // text for a scrap: "Thank you.", "… … …"). Wait for that audio unless the part is at its longest.
+      const last = at + Math.round(PAUSE_LOOKAHEAD_SECONDS * SAMPLE_RATE);
+      if (last + window > this.buffer.length && this.buffer.length < max) return null;
+      let best = at;
+      let quietest = Infinity;
+      for (let probe = at; probe <= last && probe + window <= end; probe += window) {
+        const level = rms(this.buffer, probe, probe + window);
+        if (level < quietest) { quietest = level; best = probe; }
+      }
+      return best + Math.floor(window / 2);
     }
     return this.buffer.length >= max ? max : null;
   }

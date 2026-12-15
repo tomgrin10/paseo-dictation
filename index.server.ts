@@ -21,6 +21,10 @@ import {
   warmRpc,
   watchSubscription,
   wavRpc,
+  settingsGetRpc,
+  settingsSetRpc,
+  modelDownloadRpc,
+  modelDeleteRpc,
 } from "./shared/contracts.ts";
 import { base64ToBytes, bytesToBase64 } from "./shared/audio.ts";
 import { DictationService, summarize } from "./server/service.ts";
@@ -39,7 +43,7 @@ export default function contribute(server: PluginServerContext) {
   const handle = ((contract: never, handler: (input: unknown, context: { paseo: { config: unknown } }) => unknown) =>
     server.handle(contract, (input: unknown, context: { paseo: { config: unknown } }) => { offer(context); return handler(input, context); })) as unknown as typeof server.handle;
 
-  handle(startRpc, async ({ id }) => { await ready(); return summarize(await service.core.start({ id, source: "composer" })); });
+  handle(startRpc, async ({ id, stampedAt, ageMs }) => { await ready(); return summarize(await service.core.start({ id, source: "composer", stampedAt, ageMs })); });
   handle(chunkRpc, async ({ id, seq, pcm }) => { await ready(); return service.core.addChunk(id, seq, base64ToBytes(pcm)); });
   handle(finishRpc, async ({ id, total, intent, target }) => { await ready(); return summarize(await service.core.finish(id, total, { intent, target })); });
   handle(queueRpc, async () => { await ready(); return { items: service.core.queue() }; });
@@ -59,6 +63,10 @@ export default function contribute(server: PluginServerContext) {
   });
   handle(statusRpc, async () => { await ready(); return service.status(); });
   handle(warmRpc, async () => { await ready(); return service.warm(); });
+  handle(settingsGetRpc, async () => { await ready(); return service.dictationSettings(); });
+  handle(settingsSetRpc, async (patch) => { await ready(); return service.setDictationSettings(patch); });
+  handle(modelDownloadRpc, async ({ id }) => { await ready(); return service.downloadModel(id, "settings"); });
+  handle(modelDeleteRpc, async ({ id }) => { await ready(); return service.deleteModel(id, "settings"); });
   handle(getRpc, async ({ id }) => { await ready(); const rec = service.core.get(id); return { recording: rec ? summarize(rec) : null }; });
   handle(deviceRpc, async () => service.device());
   handle(transcribeOnGetRpc, async () => ({ transcribeOn: await service.transcribeOn() }));

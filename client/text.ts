@@ -7,3 +7,9 @@ export function tail(value: string, max = 64): string {
   if (value.length <= max) return value;
   return `…${value.slice(-(max - 1)).replace(/^\S*\s/, "")}`;
 }
+
+/** What a message box holds after `text` follows what was typed: one space between, none after a newline. */
+export function joinPrompt(before: string, text: string): string {
+  if (!before) return text;
+  return /\s$/.test(before) ? `${before}${text}` : `${before} ${text}`;
+}

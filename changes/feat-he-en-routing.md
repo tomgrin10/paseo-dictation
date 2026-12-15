@@ -1,0 +1,1 @@
+- Hebrew + English: each part is transcribed by Whisper, and Hebrew parts again by ivrit.ai's Hebrew model, so Hebrew comes out far more accurate while English stays as good.

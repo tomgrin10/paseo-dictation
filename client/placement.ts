@@ -10,8 +10,8 @@ export const COMPOSER_CONTEXTS: readonly ComposerContext[] = ["agent", "draft", 
  * that's closed) when they no longer fit, so a bar that grows the item disappears while you talk.
  * A composer with no surface of its own (a draft agent tab) gets the mic button's states only.
  */
-export const LIVE_BAR: Record<ComposerContext, "chat-footer" | "new-workspace" | null> = {
-  agent: "chat-footer",
+export const LIVE_BAR: Record<ComposerContext, "composer-pill" | "new-workspace" | null> = {
+  agent: "composer-pill",
   "new-workspace": "new-workspace",
   draft: null,
 };

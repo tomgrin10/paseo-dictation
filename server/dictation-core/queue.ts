@@ -27,6 +27,8 @@ export interface QueueItem {
   error?: string;
   source: string;
   createdAt: number;
+  /** The starting client's clock (Recording.stampedAt), for ordering several hosts' lines as one. */
+  stampedAt?: number;
 }
 
 export interface Claim { owner: string; until: number }
@@ -73,6 +75,7 @@ export function queueItems(recordings: Iterable<Recording>, claims: ReadonlyMap<
       ...(rec.error ? { error: rec.error } : {}),
       source: rec.source,
       createdAt: rec.createdAt,
+      ...(rec.stampedAt !== undefined ? { stampedAt: rec.stampedAt } : {}),
     });
     if (rec.target !== undefined) blocked.add(rec.target);
   }

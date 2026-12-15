@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { DictationService, parseLaunch, summarize } from "../server/service.ts";
-import { describeRecording } from "../server/tools.ts";
-import { tail } from "../client/text.ts";
+import { describeRecording, dictationTools } from "../server/tools.ts";
+import { joinPrompt, tail } from "../client/text.ts";
 
 const root = new URL("..", import.meta.url).pathname;
 const read = (path: string) => readFile(join(root, path), "utf8");
@@ -18,6 +18,8 @@ async function files(dir: string): Promise<string[]> {
   }
   return out;
 }
+
+const stripComments = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
 
 describe("plugin", () => {
   test("every RPC and subscription name passes the SDK's own check (Paseo refuses the plugin at install otherwise)", async () => {
@@ -88,8 +90,11 @@ describe("plugin", () => {
     for (const file of await files("client")) {
       if (file.endsWith("web.ts")) continue;
       const source = await read(file);
-      if (!/downloadFile\(/.test(source)) continue;
-      assert.match(source, /canSaveFiles\(\)/, `${file} offers Download without asking canSaveFiles()`);
+      if (/downloadFile\(/.test(source)) assert.match(source, /canSaveFiles\(\)/, `${file} offers Download without asking canSaveFiles()`);
+      // A piece that only draws the button (the live bar's queued rows) takes the handler as optional, and its caller asks.
+      if (/label="Download the recording/.test(source) && !/canSaveFiles\(\)/.test(source)) {
+        assert.match(source, /onDownload(\?:|: [^;]*\| null)/, `${file} draws a recording Download whose handler isn't optional`);
+      }
     }
   });
 
@@ -116,6 +121,17 @@ describe("plugin", () => {
         assert.doesNotMatch(source, /\b(request|get|connect)\(\s*\{|https?\.request|node:net"|node:dgram"|node:tls"|\bfetch\(/);
       },
     },
+    {
+      file: "server/dictation-core/download.ts",
+      why: "Models: downloads the weights the catalog lists, over https; never sees audio.",
+      allowedImport: 'import { request as httpsRequest } from "node:https";',
+      check(source) {
+        for (const [, spec] of source.matchAll(/from "([^"]+)"/g)) assert.ok(spec.startsWith("node:") || spec === "./catalog.ts", `imports ${spec}: it may only see the model list`);
+        assert.doesNotMatch(source, /node:(net|dgram|tls|http)"|\bfetch\(|\.listen\(/);
+        assert.doesNotMatch(stripComments(source), /\b(pcm|wav|audio|chunk|recording)s?\b/i, "never handles audio");
+        assert.match(source, /protocol !== "https:" && !local/, "https only, plain http only to 127.0.0.1 in tests");
+      },
+    },
   ];
 
   test("no network calls with audio: no fetch, http or sockets outside the listed exceptions", async () => {
@@ -135,6 +151,13 @@ describe("plugin", () => {
     });
   }
 
+  test("only the service hands work to the model download, so it never gets audio", async () => {
+    for (const file of [...(await files("server")), ...(await files("client")), ...(await files("shared"))]) {
+      if (file === "server/dictation-core/download.ts" || file === "server/service.ts") continue;
+      assert.doesNotMatch(await read(file), /download\.ts"/, `${file} imports the model download`);
+    }
+  });
+
   test("summaries say when a recording is deleted, and only then", () => {
     const base = { id: "abcdef12", createdAt: 0, updatedAt: 0, total: 1, chunks: [{ seq: 0, bytes: 64_000, state: "done" as const, text: "hi", attempts: 1 }], text: "hi", source: "composer" };
     assert.equal(summarize({ ...base, state: "done" }).deletesAt, undefined);
@@ -152,6 +175,36 @@ describe("plugin", () => {
     const long = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen";
     const shown = tail(long, 30);
     assert.ok(shown.startsWith("…") && shown.endsWith("fifteen") && shown.length <= 30);
+  });
+
+  test("sent text follows what was already typed, with one space", () => {
+    assert.equal(joinPrompt("", "hello"), "hello");
+    assert.equal(joinPrompt("Yes, and", "ship it"), "Yes, and ship it");
+    assert.equal(joinPrompt("Yes, and ", "ship it"), "Yes, and ship it");
+    assert.equal(joinPrompt("line one\n", "two"), "line one\ntwo");
+  });
+
+  test("dictation_send sends a recording's text to an agent, as Send on the live bar does", async () => {
+    const home = await mkdtemp(join(tmpdir(), "dictation-send-"));
+    const service = new DictationService({ home, engine: { transcribe: async () => "deploy the fix" } });
+    const sent: Array<[string, string]> = [];
+    const paseo = { agents: { ref: (agent: string) => ({ send: async (text: string) => { sent.push([agent, text]); } }) } };
+    try {
+      await service.start();
+      const rec = await service.core.start({ id: "abcdef9999" });
+      await service.core.addChunk(rec.id, 0, new Uint8Array(32).fill(7));
+      await service.core.finish(rec.id, 1);
+      for (let i = 0; i < 200 && service.core.get(rec.id)?.state !== "done"; i++) await new Promise((r) => setTimeout(r, 5));
+      const tool = dictationTools(service).find((candidate) => candidate.name === "dictation_send")!;
+      const result = await tool.execute({ id: rec.id, agentId: "agent-42" }, { paseo } as never);
+      assert.deepEqual(sent, [["agent-42", "deploy the fix"]]);
+      assert.match(result.text ?? "", /Sent/);
+      assert.ok(service.require(rec.id).insertedAt, "the 24 h clock starts, as when the text goes in a box");
+      await assert.rejects(Promise.resolve(tool.execute({ id: "abcdef0000", agentId: "agent-42" }, { paseo } as never)));
+    } finally {
+      await service.stop();
+    }
+    await rm(home, { recursive: true, force: true });
   });
 
   test("the launch prefix takes JSON or words", () => {

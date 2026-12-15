@@ -7,11 +7,17 @@
 
 Dictate into Paseo with a local model, and never lose a recording.
 
-![Recording: the live text so far, the time, Done and Cancel](docs/media/dictation-recording.png)
+![Recording: the live text so far, the time, Cancel, the pencil and Send](docs/media/dictation-recording.png)
 
-Press the mic in the message box (or Cmd+Alt+D, Ctrl+Alt+D on Linux and Windows) and talk. The words show up as you go. Press
-**Done** and the text lands in the box a few seconds later. Every few seconds of audio is saved on your host before
-it's transcribed, so a busy machine or a crash means "still transcribing", not "lost".
+Press the mic in the message box (or Cmd+Alt+D, Ctrl+Alt+D on Linux and Windows) and talk. The words show up as you go.
+When you're done, like Paseo's own dictation:
+
+- **Send** (or Enter) sends the message as soon as the last words are transcribed, after anything you'd already typed.
+- **The pencil** (or Cmd+Alt+D again) puts the text in the message box instead, so you can edit it before you send.
+
+Every few seconds of audio is saved on your host before it's transcribed, so a busy machine or a crash means "still
+transcribing", not "lost". If a send fails, the text goes in the message box instead. If the box has attachments,
+Send adds the text to the box with them and you press Enter: a plugin can't send attachments yet.
 
 ## Install
 
@@ -19,8 +25,9 @@ it's transcribed, so a busy machine or a crash means "still transcribing", not "
 paseo plugin install npm:paseo-dictation
 ```
 
-You need Paseo 0.21 or later, and a local speech model downloaded in Paseo's Settings, under Dictation (Whisper Turbo
-if you speak more than English). The plugin uses that model and that setting; it doesn't download a second copy.
+You need Paseo 0.21 or later. The plugin uses a local speech model you already downloaded in Paseo's Settings, under
+Dictation, so there's no second copy. To use a different one, pick it in Settings → Plugins → Dictation (see
+[Models and languages](#models-and-languages)).
 
 ### Transcribe on your Mac
 
@@ -48,7 +55,7 @@ Download and Delete go to whichever one holds the recording.
 1. **The mic records in parts.** The app cuts the audio at a pause every 6 to 10 seconds. Each part is kept in the
    browser until your host has it on disk, then queued.
 2. **Parts are transcribed while you talk.** One shared engine on your host works through them in order, so when you
-   press Done only the last part is left. With Whisper Turbo that took about 1 second on an idle 12-core VM and 6 to 8
+   stop only the last part is left. With Whisper Turbo that took about 1 second on an idle 12-core VM and 6 to 8
    seconds with every core busy. Silent parts are skipped, so Whisper can't make up words for them.
 3. **The text goes in at the cursor**, after what you'd already typed.
 
@@ -70,7 +77,26 @@ until you delete them.
 ![Settings: the engine, and recent recordings with Retry, Download and Delete](docs/media/dictation-settings.png)
 
 The keys: Paseo's own dictation keeps Cmd+D (Ctrl+D), so this mic uses Cmd+Alt+D. To give it Cmd+D, unbind Paseo's
-"Start/stop dictation" and rebind "Start/stop local dictation" in Settings → Shortcuts. Esc cancels a recording.
+"Start/stop dictation" and rebind "Start/stop local dictation" in Settings → Shortcuts. Enter sends while you record, Esc
+cancels.
+
+## Models and languages
+
+Settings → Plugins → Dictation lists the models the plugin can run, with their size, the languages each one handles,
+and whether it's downloaded.
+
+- **Pick a model.** Your pick overrides Paseo's dictation setting for this plugin; until you pick one, it uses Paseo's.
+  A model Paseo already downloaded is used where it is. Any other model downloads into the plugin's own folder. You see
+  the size before it starts, the download shows its progress, and it picks up where it stopped if it's interrupted.
+  Delete removes the files again.
+- **Pick a language.** Each model offers its own choices. Whisper either listens for one language you name (Hebrew,
+  English, ...) or detects the language by itself. It can't be told "Hebrew or English": with two languages, it
+  detects. Naming the language matters: when Whisper detects on its own, it can drop or translate one language when
+  you mix two. A model that doesn't understand your language says so (Parakeet v2 is English only).
+- **One model in memory.** When you switch, whatever's already being transcribed finishes on the old model, the old one
+  unloads, then the new one loads. Nothing you recorded is lost.
+
+Downloading a model fetches its files once. Your voice never leaves your machine.
 
 ## Where it works
 
@@ -105,7 +131,7 @@ Copy text and Download.
 
 ## The engine
 
-- One worker process on your host runs `sherpa-onnx` (the engine that ships with Paseo) with your dictation model, on 4
+- One worker process on your host runs `sherpa-onnx` (the engine that ships with Paseo) with the model you picked, on 4
   threads. It loads when you first press the mic and unloads after 10 minutes without dictation. Whisper Turbo takes
   about 1.1 GB of memory while it's loaded.
 - **Always local.** Audio never leaves your host. There's no cloud option.
@@ -122,10 +148,16 @@ Copy text and Download.
 
 - `dictation_list`: recent recordings, their state and text.
 - `dictation_retry`: transcribe a saved recording again.
+- `dictation_send`: send a recording's text to an agent.
 - `dictation_export_audio`: save a recording as a `.wav` and return its path.
 - `dictation_delete`: delete a recording and its audio.
 - `dictation_dismiss`: take a recording out of the queue without sending it (it stays in Settings).
 - `dictation_status`: the engine's model, memory and any problem, and the recording queue in order.
+- `dictation_models`: the models with their size, languages and download state. To download one, it shows the size
+  first and starts only when called again to confirm.
+- `dictation_settings`: change the model, the language, the main button (Send or the pencil) and what Enter does.
+- `dictation_model_delete`: delete a model the plugin downloaded, after a confirm step. The model in use stays until
+  another is picked.
 - `dictation_transcribe_on`: show or change where dictation is transcribed (auto, this-device or host).
 - `dictation_use_for_paseo`: turn "Use for Paseo's dictation" on or off. It shows what would change first and does it
   when called again with the plan's id. Every change is logged.
@@ -154,3 +186,10 @@ See [docs/socket.md](docs/socket.md).
 ## License
 
 [MIT](LICENSE) © 2026 Tom Gringauz.
+
+### Credits
+
+The Hebrew model used for Hebrew + English is
+[zipformer2-66m-streaming-he](https://huggingface.co/ivrit-ai/zipformer2-66m-streaming-he) by Yakov Kolani and
+[ivrit.ai](https://www.ivrit.ai), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The plugin
+downloads it unchanged from ivrit.ai's page when you pick Hebrew + English. See [NOTICE](NOTICE).
