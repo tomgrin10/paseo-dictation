@@ -1,7 +1,7 @@
 // Agent tools: everything a person can do with recordings in Settings, an agent can do too.
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
-import type { RecordingSummary } from "../shared/contracts.ts";
+import { transcribeOn, type RecordingSummary } from "../shared/contracts.ts";
 import type { DictationService } from "./service.ts";
 
 const STATE_WORDS: Record<RecordingSummary["state"], string> = {
@@ -11,6 +11,12 @@ const STATE_WORDS: Record<RecordingSummary["state"], string> = {
   failed: "couldn't be transcribed (audio saved)",
   cancelled: "cancelled (audio kept 24 h)",
 };
+
+const TRANSCRIBE_ON_WORDS = {
+  auto: "auto (the user's own computer when it can, otherwise this host)",
+  "this-device": "the user's own computer (this host when it can't)",
+  host: "this host",
+} as const;
 
 export function describeRecording(rec: RecordingSummary): string {
   const when = new Date(rec.createdAt).toISOString().replace("T", " ").slice(0, 16);
@@ -76,6 +82,16 @@ export function dictationTools(service: DictationService) {
         service.require(recording);
         await service.core.remove(recording);
         return { text: `Deleted ${recording} and its audio.`, structuredContent: { id: recording, deleted: true } };
+      },
+    }),
+    defineAgentTool({
+      name: "dictation_transcribe_on",
+      title: "Where dictation is transcribed",
+      description: "Shows or changes where dictation from this host's message boxes is transcribed, as the Transcribe on setting does. auto: on the user's own computer when its Paseo has Dictation and a speech model, otherwise on this host. this-device: the user's own computer, falling back to this host when it can't. host: always this host. Change it only when the user asks.",
+      input: z.object({ set: transcribeOn.optional().describe("The new value; leave it out to read the current one") }),
+      async execute({ set }) {
+        const value = set ? await service.setTranscribeOn(set) : await service.transcribeOn();
+        return { text: `Transcribe on: ${TRANSCRIBE_ON_WORDS[value]}${set ? " (saved)" : ""}.`, structuredContent: { transcribeOn: value } };
       },
     }),
     defineAgentTool({
