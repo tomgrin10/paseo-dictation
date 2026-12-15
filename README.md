@@ -163,3 +163,10 @@ See [docs/socket.md](docs/socket.md).
 ## License
 
 [MIT](LICENSE) © 2026 Tom Gringauz.
+
+### Credits
+
+The Hebrew model used for Hebrew + English is
+[zipformer2-66m-streaming-he](https://huggingface.co/ivrit-ai/zipformer2-66m-streaming-he) by Yakov Kolani and
+[ivrit.ai](https://www.ivrit.ai), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The plugin
+downloads it unchanged from ivrit.ai's page when you pick Hebrew + English. See [NOTICE](NOTICE).

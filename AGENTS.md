@@ -55,6 +55,15 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   choice plans the helper's download (Settings: the size and a Download button; tools: a planId). Whisper can only force one code or detect among all its
   languages. A model's `defaultChoice` is set only from benchmark data (the mixed Hebrew + English table), never by
   guess; `tests/models.test.ts` checks there's none until then.
+- **Hebrew + English routing** (worker, `routeToHelper` in `server/dictation-core/worker-source.ts`). Whisper decodes
+  every part first. A part whose text has letters but no Latin word (two or more letters) is decoded again by the
+  helper and the helper's text is used; any English word keeps Whisper's text. Measured 12-15 against "Latin share
+  <= 50%" and "Hebrew share > X" on FLEURS he/en, 60 mixed clips and 30 synthetic mid-sentence clips: same English and
+  mixed results, and Hebrew-share rules miss the Hebrew parts Whisper writes as Arabic (5 in 100). Known limit: when
+  Whisper writes Hebrew in Latin letters (1 in 100 FLEURS clips, often on mid-sentence switches), Whisper's text is
+  kept. The helper is a streaming zipformer fed the whole part plus 1.5 s of silence (1.5 s measured better than
+  0.66 s). Tests: "Hebrew + English routing" in `tests/engine.test.ts` (Hebrew, Hebrew written as Arabic, English, an
+  English word inside Hebrew, no letters, no helper).
 - **Which model runs**: this plugin's choice (`model`, `language` in `<PASEO_HOME>/dictation/settings.json`, through
   `server/settings-file.ts`, the same file and module as "Transcribe on") overrides Paseo's `features.dictation.stt`;
   with no choice it follows Paseo's setting as before: a fresh install uses Paseo's own dictation model, never a mic
