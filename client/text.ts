@@ -7,3 +7,9 @@ export function tail(value: string, max = 64): string {
   if (value.length <= max) return value;
   return `…${value.slice(-(max - 1)).replace(/^\S*\s/, "")}`;
 }
+
+/** `value` after `before`, a space apart (or nothing between when `before` is empty or already ends in whitespace). */
+export function joinText(before: string, value: string): string {
+  if (!before) return value;
+  return /\s$/.test(before) ? `${before}${value}` : `${before} ${value}`;
+}

@@ -8,7 +8,7 @@ import { canRecord, openMic } from "./capture";
 import { Button, IconButton, text } from "./kit";
 import { useReducedMotion, Spinner } from "./motion";
 import { DictationSession, type SessionApi, type SessionView, type Target } from "./session";
-import { clock, tail } from "./text";
+import { clock, joinText, tail } from "./text";
 import { tabular, withAlpha, type Theme } from "./theme";
 import { downloadFile, mirror, whenOnline, whenPageHides } from "./web";
 
@@ -73,6 +73,20 @@ function insertInto(box: PluginComposer | null, value: string): boolean {
   try {
     const before = box.prompt;
     box.insertText(before && !/\s$/.test(before) ? ` ${value}` : value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Adds text after what the box holds: for a recording sent after a reload, the cursor is wherever the restored
+ * draft put it, so the text goes at the end, a space or line apart from the draft.
+ */
+export function appendTo(box: PluginComposer | null, value: string): boolean {
+  if (!box) return false;
+  try {
+    box.setPrompt(joinText(box.prompt, value));
     return true;
   } catch {
     return false;
@@ -170,7 +184,7 @@ function Recovered({ id, entry, composer, insertedRpcCall }: { id: string; entry
     entry.recovered.delete(id);
     for (const listener of entry.changed) listener();
     // A failed one stays in Settings → Dictation with Retry and Download.
-    if (event.state === "done" && event.text.trim() && insertInto(composer, event.text.trim())) void insertedRpcCall({ id }).catch(() => undefined);
+    if (event.state === "done" && event.text.trim() && appendTo(composer, event.text.trim())) void insertedRpcCall({ id }).catch(() => undefined);
   }} />;
 }
 

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, test } from "node:test";
 import { DictationService, parseLaunch, summarize } from "../server/service.ts";
 import { describeRecording } from "../server/tools.ts";
-import { tail } from "../client/text.ts";
+import { joinText, tail } from "../client/text.ts";
 
 const root = new URL("..", import.meta.url).pathname;
 const read = (path: string) => readFile(join(root, path), "utf8");
@@ -34,6 +34,14 @@ describe("plugin", () => {
       const source = await read(file);
       for (const [, spec] of source.matchAll(/from "([^"]+)"/g)) assert.ok(spec.startsWith("node:") || spec.startsWith("./") || spec === "../../shared/audio.ts", `${file} imports ${spec}`);
     }
+  });
+
+  // A recording sent after a reload lands after the restored draft, never glued to it ("eyes.Yes, and").
+  test("recovered text goes after the draft, a space apart", () => {
+    assert.equal(joinText("Yes, and", "well I don't"), "Yes, and well I don't");
+    assert.equal(joinText("Yes, and ", "well"), "Yes, and well");
+    assert.equal(joinText("", "well"), "well");
+    assert.equal(joinText("line one\n", "two"), "line one\ntwo");
   });
 
   test("DOM access stays in client/web.ts", async () => {
