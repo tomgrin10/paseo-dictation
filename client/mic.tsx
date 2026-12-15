@@ -201,7 +201,7 @@ export function MicItem({ theme, host, layout }: PluginComposerItemProps) {
 }
 
 /** The live bar above an agent chat's message box: always on screen while you dictate. */
-export function MicFooter({ theme, host, layout, agentId }: PluginChatFooterItemProps) {
+export function MicFooter({ theme, host, layout, agentId }: Pick<PluginChatFooterItemProps, "theme" | "host" | "layout" | "agentId">) {
   const [composer] = useComposers({ agentId });
   const { entry, view, wav } = useShared(host.id);
   entry.fallback.current = composer ?? entry.fallback.current;
