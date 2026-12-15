@@ -31,11 +31,10 @@ const mb = (bytes: number | null) => (bytes ? `${Math.round(bytes / 1_048_576)} 
 export function engineLine(status: EngineStatusInfo | undefined): string {
   if (!status) return "Loading…";
   if (status.problem) return status.problem;
-  const model = status.model ?? "The model";
   switch (status.state) {
-    case "ready": return `${model} is loaded (${mb(status.rssBytes)}). It's unloaded after 10 minutes without dictation.`;
-    case "loading": return `Loading ${model}…`;
-    default: return `${model}. It loads when you press the mic.`;
+    case "ready": return `Loaded (${mb(status.rssBytes)}). It's unloaded after 10 minutes without dictation.`;
+    case "loading": return "Loading…";
+    default: return "Loads when you press the mic.";
   }
 }
 

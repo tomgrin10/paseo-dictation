@@ -55,7 +55,13 @@ export function effectiveModel(settings: DictationSettings | undefined): ModelIn
 }
 
 /** A choice's name in a menu: "Hebrew + English (recommended)". */
-export const choiceTitle = (choice: { label: string; recommended?: boolean }) => (choice.recommended ? `${choice.label} (recommended)` : choice.label);
+/** The recommended choice the person hasn't picked, in words: "Speak Hebrew and English? Hebrew + English is recommended (72 MB more)." */
+export function recommendWords(model: ModelInfo | undefined, current: string | null, helperBytes?: number): string | null {
+  const choice = model?.choices.find((item) => item.recommended && item.id !== current);
+  if (!choice) return null;
+  const size = choice.needs && helperBytes ? ` (${megabytes(helperBytes)} more)` : "";
+  return `${choice.label} is recommended if you mix the two${size}.`;
+}
 
 /** Any download in flight, so the screen refreshes often only then. */
 export function downloading(settings: DictationSettings | undefined): boolean {

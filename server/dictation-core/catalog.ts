@@ -105,13 +105,13 @@ const only = (code: string): LanguageChoice[] => [{ id: code, code: "", covers: 
 export const CATALOG: CatalogEntry[] = [
   {
     id: "whisper-turbo", label: "Whisper Turbo", family: "whisper", files: whisperFiles("turbo"), paseo: true,
-    description: "Whisper's most accurate model, 99 languages. Slower on a CPU.",
+    description: "Whisper's most accurate model. Slower on a CPU.",
     handles: [...WHISPER_LANGUAGES, "yue"], choices: whisperChoices(WHISPER_LANGUAGES),
     ...release("sherpa-onnx-whisper-turbo", 563_790_207, "b11acbbcd660b44a8e0df33724feb5aaa709cf65668f2823d59f656312544f22"),
   },
   {
     id: "whisper-base", label: "Whisper Base", family: "whisper", files: whisperFiles("base"), paseo: true,
-    description: "Compact Whisper, 99 languages. Fast, less accurate.",
+    description: "Compact Whisper. Fast, less accurate.",
     handles: WHISPER_LANGUAGES, choices: whisperChoices(WHISPER_LANGUAGES),
     ...release("sherpa-onnx-whisper-base", 207_557_382, "911b2083efd7c0dca2ac3b358b75222660dc09fb716d64fbfc417ba6c99ff3de"),
   },

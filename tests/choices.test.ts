@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, test } from "node:test";
-import { chipWords, choiceTitle, downloadFraction, downloading, downloadWords, hasMoreLanguages, languageOptions, languagesWords } from "../client/choices.ts";
+import { chipWords, recommendWords, downloadFraction, downloading, downloadWords, hasMoreLanguages, languageOptions, languagesWords } from "../client/choices.ts";
 import type { DictationSettings, ModelInfo } from "../shared/contracts.ts";
 
 const whisper: ModelInfo = {
@@ -18,7 +18,9 @@ describe("model and language words", () => {
     assert.deepEqual(languageOptions(whisper, "auto").map((choice) => choice.id), ["he+en", "auto", "he", "en"]);
     assert.deepEqual(languageOptions(whisper, "fr").map((choice) => choice.id), ["he+en", "auto", "he", "en", "fr"]);
     assert.deepEqual(languageOptions(whisper, null, true).map((choice) => choice.id), ["he+en", "auto", "he", "en", "ar", "fr"], "all: pinned first, then by name");
-    assert.equal(choiceTitle(languageOptions(whisper, null)[0]), "Hebrew + English (recommended)");
+    assert.equal(languageOptions(whisper, null)[0].id, "he+en");
+    assert.equal(recommendWords(whisper, null, 72_316_960), "Hebrew + English is recommended if you mix the two (72 MB more).");
+    assert.equal(recommendWords(whisper, "he+en", 72_316_960), null);
     assert.equal(hasMoreLanguages(whisper, "auto"), true);
     assert.deepEqual(languageOptions(parakeet, "en").map((choice) => choice.id), ["en"]);
     assert.equal(hasMoreLanguages(parakeet, "en"), false);

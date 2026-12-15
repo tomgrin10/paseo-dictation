@@ -4,7 +4,7 @@ import { ExternalLink, Icon, SettingsRow, SettingsSelect } from "@getpaseo/plugi
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Text, View, type ViewStyle } from "react-native";
 import { modelDeleteRpc, modelDownloadRpc, settingsGetRpc, settingsSetRpc, type BarAction, type DictationSettings, type ModelInfo } from "../shared/contracts.ts";
-import { chipWords, choiceTitle, downloadFraction, downloading, downloadWords, effectiveModel, hasMoreLanguages, languageOptions, languagesWords, megabytes } from "./choices";
+import { chipWords, recommendWords, downloadFraction, downloading, downloadWords, effectiveModel, hasMoreLanguages, languageOptions, languagesWords, megabytes } from "./choices";
 import { Button, errorText, IconButton, text } from "./kit";
 import { PressScale } from "./motion";
 import { raised, tabular, withAlpha, type Theme } from "./theme";
@@ -70,12 +70,15 @@ export function ModelSettings({ theme }: { theme: Theme }) {
     ?? (model && model.choices.length > 2
       ? "Name the language you speak. Detect works it out for each part, and can drop or translate one language when you mix two."
       : model ? `${model.label} understands ${languagesWords(model).replace(/ only$/, "")} only.` : undefined);
+  const needs = model?.choices.find((choice) => choice.recommended)?.needs;
+  const recommend = data.effective.helper ? null : recommendWords(model, current, data.models.find((item) => item.id === needs && item.files === "none")?.bytes);
+  const hint = [recommend, languageHint].filter(Boolean).join(" ") || undefined;
   return <>
     <ModelList theme={theme} api={api} data={data} />
     {options.length > 1
-      ? <SettingsSelect label="Language" hint={languageHint} value={current ?? ""} options={options.map((choice) => ({ label: choiceTitle(choice), value: choice.id }))}
+      ? <SettingsSelect label="Language" hint={hint} value={current ?? ""} options={options.map((choice) => ({ label: choice.label, value: choice.id }))}
         onValueChange={(value) => void api.change({ language: value }).catch(() => undefined)} />
-      : <SettingsRow label="Language" hint={languageHint} />}
+      : <SettingsRow label="Language" hint={hint} />}
     <PairRow theme={theme} api={api} data={data} />
     {data.language && !data.effective.mismatch
       ? <Text style={{ ...t.meta }}>You picked this language. <Text accessibilityRole="button" onPress={() => void api.change({ language: null }).catch(() => undefined)} style={{ color: theme.colors.foreground, textDecorationLine: "underline" }}>Use Paseo's language setting instead</Text></Text>
@@ -125,7 +128,7 @@ function ModelRow({ theme, model, picked, language, api }: { theme: Theme; model
         : null;
   const facts = [languagesWords(model), megabytes(model.bytes), model.files === "paseo" ? "Paseo's download" : null].filter(Boolean).join(" · ");
   return <Choice theme={theme} picked={picked} disabled={!have} onPress={() => void api.change({ model: model.id }).catch(() => undefined)} title={model.label} detail={model.description} facts={facts}
-    warning={!model.handlesChoice && language ? `Doesn't understand ${language}` : null} trailing={trailing}>
+    warning={picked && !model.handlesChoice && language ? `Doesn't understand ${language}` : null} trailing={trailing}>
     {progress && progress.state !== "failed"
       ? <View accessibilityRole="progressbar" accessibilityLabel={`Downloading ${model.label}`} accessibilityValue={{ min: 0, max: 100, now: Math.round(downloadFraction(progress) * 100) }} style={{ gap: 4, paddingTop: 2 }}>
         <View style={{ height: 4, borderRadius: 2, backgroundColor: withAlpha(c.foreground, 0.1), overflow: "hidden" }}>
