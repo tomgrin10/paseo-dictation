@@ -110,8 +110,8 @@ function ModelList({ theme, api, data, compact }: { theme: Theme; api: SettingsA
           onPress={() => void api.change({ moreModels: !open }).catch(() => undefined)}
           style={({ hovered }) => ({ flexDirection: "row", alignItems: "center", gap: 6, minHeight: compact ? 44 : 36, paddingHorizontal: 12, borderTopWidth: 1, borderTopColor: withAlpha(c.foreground, 0.08), backgroundColor: hovered ? withAlpha(c.foreground, 0.04) : "transparent" })}>
           <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={c.foregroundMuted} />
-          <Text style={{ ...t.meta, color: c.foreground }}>{open ? "Fewer models" : "More models"}</Text>
-          {open ? null : <Text style={t.meta}>{more.map((model) => model.label).join(", ")}</Text>}
+          <Text numberOfLines={1} style={{ ...t.meta, color: c.foreground, flexShrink: 0 }}>{open ? "Fewer models" : "More models"}</Text>
+          {open ? null : <Text numberOfLines={1} style={{ ...t.meta, flex: 1, minWidth: 0 }}>{more.map((model) => model.label).join(", ")}</Text>}
         </PressScale>
         : null}
       {open ? more.map(row) : null}
@@ -260,18 +260,19 @@ export function BarChoices({ theme, api, compact, onClose }: { theme: Theme; api
   // Phones: one line per group that scrolls sideways, so the panel stays two rows high and never climbs under the
   // header when the keyboard is open. The edge fades so a cut pill reads as "more this way", and the picked pill
   // scrolls into view. Wider screens wrap.
-  const row = (children: (onPicked: (x: number, width: number) => void) => ReactNode) => compact
-    ? <SideScroll fade={c.surface1}>{children}</SideScroll>
-    : <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>{children(() => undefined)}</View>;
+  const row = (name: string, children: (onPicked: (x: number, width: number) => void) => ReactNode) => compact
+    ? <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+      <Text style={label}>{name}</Text>
+      <View style={{ flex: 1, minWidth: 0 }}><SideScroll fade={c.surface1}>{children}</SideScroll></View>
+    </View>
+    : <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}><Text style={label}>{name}</Text>{children(() => undefined)}</View>;
   return <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, padding: 8, paddingLeft: 12, marginBottom: 6, borderRadius: 10, backgroundColor: c.surface1, boxShadow: `0px 0px 0px 1px ${withAlpha(c.foreground, 0.08)}` } as ViewStyle}>
     <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
-      {languages.length > 1 ? row((onPicked) => <>
-        <Text style={label}>Language</Text>
+      {languages.length > 1 ? row("Language", (onPicked) => <>
         {languages.map((choice) => pill(choice.id, choice.label, choice.id === data.effective.language, () => void api.change({ language: choice.id }).catch(() => undefined), false, onPicked))}
         {hasMoreLanguages(model, data.effective.language) ? <Text style={label}>More in Settings</Text> : null}
       </>) : null}
-      {row((onPicked) => <>
-        <Text style={label}>Model</Text>
+      {row("Model", (onPicked) => <>
         {models.map((item) => pill(item.id, item.label, item.id === data.effective.model, () => void api.change({ model: item.id }).catch(() => undefined), !item.handlesChoice, onPicked))}
       </>)}
       {data.effective.mismatch ? <Text style={{ fontSize: 11, lineHeight: 15, color: c.statusWarning }}>{data.effective.mismatch}</Text> : null}
