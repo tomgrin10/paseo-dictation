@@ -161,7 +161,7 @@ export function createWorkerEngine(options: WorkerEngineOptions): WorkerEngine {
       throw new Error(problem);
     }
     const script = await writeScript();
-    const config = { ...target.spec, language: target.language, sherpa: target.sherpa, threads: options.threads ?? THREADS, dataDir: options.dir };
+    const config = { ...target.spec, language: target.language, sherpa: target.sherpa, threads: options.threads ?? THREADS, dataDir: options.dir, helper: target.helper ?? null };
     const [command, ...args] = [...(options.launch ?? []), process.execPath, script];
     const child = spawn(command, args, {
       stdio: ["pipe", "pipe", "pipe"],
