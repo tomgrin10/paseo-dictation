@@ -1,0 +1,1 @@
+- Whisper no longer ends a part with a row of dots (… … …) after you stop talking.
