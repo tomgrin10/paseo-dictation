@@ -463,6 +463,16 @@ describe("dictation session", () => {
       assert.deepEqual(h.calls, ["start old1", "chunk old1 0", "chunk old1 1", `finish 2 edit ${target}`]);
       assert.deepEqual([...h.stored.keys()], ["other-host/0"], "another host's parts stay for that host");
       assert.deepEqual(h.session.state.local, []);
+      // Its text goes after what the box holds (the restored draft), not at the cursor (the start, after a reload).
+      assert.equal(h.session.fromEarlierPage("old1"), true);
+      assert.equal(h.session.fromEarlierPage("other-host"), false);
+    });
+
+    test("a recording made on this page is not from an earlier one", async () => {
+      const h = harness({ chunkFailures: 1000 });
+      await h.session.start();
+      assert.equal(h.session.fromEarlierPage("rec123456"), false);
+      await h.session.cancel();
     });
 
     test("while the host is unreachable they stay listed as on this device, and nothing is dropped", async () => {

@@ -158,6 +158,8 @@ export class DictationSession {
   private since = 0;
   private recovering = false;
   private local: LocalRecording[] = [];
+  /** Recordings this page sent for an earlier one (reload, crash): their text goes after the box's draft. */
+  private earlier = new Set<string>();
   private watchdog: ReturnType<typeof setInterval> | null = null;
 
   private readonly deps: SessionDeps;
@@ -389,6 +391,12 @@ export class DictationSession {
    * target), so the line puts the text there when it's ready. Without a target it waits in Settings → Dictation.
    * Safe to call any time (page load, back online); the live recording's own parts are left to its own uploads.
    */
+  /**
+   * True for a recording an earlier page left on this device. After a reload the cursor sits at the start of the
+   * restored draft, so its text belongs after the draft, never at the cursor.
+   */
+  fromEarlierPage(id: string): boolean { return this.earlier.has(id); }
+
   async recover(): Promise<void> {
     if (this.recovering || !this.deps.mirror.pending) return;
     this.recovering = true;
@@ -405,6 +413,7 @@ export class DictationSession {
       this.set({});
       const backoff = this.deps.uploadBackoffMs ?? ((attempt: number) => Math.min(30_000, 500 * 2 ** attempt));
       for (const [id, list] of byId) {
+        this.earlier.add(id);
         list.sort((a, b) => a.seq - b.seq);
         for (let attempt = 0; ; attempt++) {
           try {
