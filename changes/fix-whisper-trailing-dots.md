@@ -1,1 +1,1 @@
-- Whisper no longer ends a part with a row of dots (… … …) after you stop talking.
+- A recording no longer ends with made-up words or a row of dots (… … …) after you stop talking.
