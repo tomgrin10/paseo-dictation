@@ -51,25 +51,39 @@ describe("plugin", () => {
     }
   });
 
-  test("no network calls with audio: no fetch, http or sockets beyond the local ones", async () => {
+  /**
+   * The only files allowed network code, each with why, the one import it may use, and its own checks. Everything
+   * else fails on fetch, node:http(s), XMLHttpRequest or WebSocket (AGENTS.md: local only, never audio off the host).
+   */
+  const NETWORK_EXCEPTIONS: { file: string; why: string; allowedImport: string; check: (source: string) => void }[] = [
+    {
+      file: "server/endpoint.ts",
+      why: "Use for Paseo's dictation: listens on 127.0.0.1 for Paseo's daemon on this host; never calls out.",
+      allowedImport: 'import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";',
+      check(source) {
+        assert.match(source, /export const LOOPBACK = "127\.0\.0\.1";/);
+        assert.deepEqual([...source.matchAll(/\.listen\(([^)]*)\)/g)].map((m) => m[1]), ["options.port, LOOPBACK, ("]);
+        assert.doesNotMatch(source, /\b(request|get|connect)\(\s*\{|https?\.request|node:net"|node:dgram"|node:tls"|\bfetch\(/);
+      },
+    },
+  ];
+
+  test("no network calls with audio: no fetch, http or sockets outside the listed exceptions", async () => {
     for (const file of [...(await files("server")), ...(await files("client")), ...(await files("shared"))]) {
       const source = await read(file);
-      // The one exception: server/endpoint.ts listens on 127.0.0.1 for Paseo's daemon (checked below).
-      const allowed = file === "server/endpoint.ts" ? source.replace('import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";', "") : source;
-      assert.doesNotMatch(allowed, /\bfetch\(|node:https?"|XMLHttpRequest|WebSocket\(/, file);
+      const exception = NETWORK_EXCEPTIONS.find((entry) => entry.file === file);
+      const rest = exception ? source.split(exception.allowedImport).join("") : source;
+      assert.doesNotMatch(rest, /\bfetch\(|node:https?"|XMLHttpRequest|WebSocket\(/, file);
     }
   });
 
-  test("the local endpoint only listens on 127.0.0.1 and never calls out", async () => {
-    const source = await read("server/endpoint.ts");
-    assert.match(source, /export const LOOPBACK = "127\.0\.0\.1";/);
-    const listens = [...source.matchAll(/\.listen\(([^)]*)\)/g)].map((m) => m[1]);
-    assert.deepEqual(listens, ["options.port, LOOPBACK, ("]);
-    assert.doesNotMatch(source, /\b(request|get|connect)\(\s*\{|https?\.request|node:net"|node:dgram"|node:tls"/);
-    const httpImports = [...source.matchAll(/from "node:http"/g)];
-    assert.equal(httpImports.length, 1);
-    assert.match(source, /import \{ createServer, type IncomingMessage, type Server, type ServerResponse \} from "node:http";/);
-  });
+  for (const exception of NETWORK_EXCEPTIONS) {
+    test(`network exception ${exception.file} stays within its rules (${exception.why})`, async () => {
+      const source = await read(exception.file);
+      assert.equal(source.split(exception.allowedImport).length, 2, "the allowed import appears exactly once");
+      exception.check(source);
+    });
+  }
 
   test("summaries say when a recording is deleted, and only then", () => {
     const base = { id: "abcdef12", createdAt: 0, updatedAt: 0, total: 1, chunks: [{ seq: 0, bytes: 64_000, state: "done" as const, text: "hi", attempts: 1 }], text: "hi", source: "composer" };
