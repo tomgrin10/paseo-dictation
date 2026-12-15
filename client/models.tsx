@@ -288,17 +288,24 @@ function SideScroll({ fade, children }: { fade: string; children: (onPicked: (x:
   const [width, setWidth] = useState(0);
   const [picked, setPicked] = useState<{ x: number; width: number } | null>(null);
   const [atEnd, setAtEnd] = useState(false);
+  const [atStart, setAtStart] = useState(true);
   useEffect(() => {
     if (!picked || !width || picked.x + picked.width + FADE <= width) return;
-    ref.current?.scrollTo({ x: picked.x + picked.width + FADE - width, animated: false });
+    // Start the row at the picked pill (just past the left fade), so no pill is cut where the eye lands.
+    const x = Math.max(0, picked.x - FADE / 2);
+    ref.current?.scrollTo({ x, animated: false });
+    setAtStart(x <= 2);
   }, [picked?.x, picked?.width, width]);
   return <View style={{ position: "relative" }} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
     <ScrollView ref={ref} horizontal showsHorizontalScrollIndicator={false} scrollEventThrottle={32}
-      onScroll={(event) => { const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent; setAtEnd(contentOffset.x + layoutMeasurement.width >= contentSize.width - 2); }}
+      onScroll={(event) => { const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent; setAtEnd(contentOffset.x + layoutMeasurement.width >= contentSize.width - 2); setAtStart(contentOffset.x <= 2); }}
       onContentSizeChange={(contentWidth) => setAtEnd(contentWidth <= width + 2)}
       contentContainerStyle={{ flexDirection: "row", alignItems: "center", gap: 6, paddingRight: FADE }}>
       {children((x, w) => setPicked((now) => (now && now.x === x && now.width === w ? now : { x, width: w })))}
     </ScrollView>
+    {atStart ? null : <View pointerEvents="none" style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: FADE / 2, flexDirection: "row-reverse" }}>
+      {FADE_STEPS.map((alpha) => <View key={alpha} style={{ flex: 1, backgroundColor: withAlpha(fade, alpha) }} />)}
+    </View>}
     {atEnd ? null : <View pointerEvents="none" style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: FADE, flexDirection: "row" }}>
       {FADE_STEPS.map((alpha) => <View key={alpha} style={{ flex: 1, backgroundColor: withAlpha(fade, alpha) }} />)}
     </View>}
