@@ -2,7 +2,7 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { ExternalLink, Icon, SettingsRow, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Text, View, type ViewStyle } from "react-native";
+import { ScrollView, Text, View, type ViewStyle } from "react-native";
 import { modelDeleteRpc, modelDownloadRpc, settingsGetRpc, settingsSetRpc, type BarAction, type DictationSettings, type ModelInfo } from "../shared/contracts.ts";
 import { chipWords, recommendWords, downloadFraction, downloading, downloadWords, effectiveModel, hasMoreLanguages, languageOptions, languagesWords, megabytes } from "./choices";
 import { Button, errorText, IconButton, text } from "./kit";
@@ -250,17 +250,22 @@ export function BarChoices({ theme, api, compact, onClose }: { theme: Theme; api
       <Text style={{ fontSize: 12, lineHeight: 16, color: on ? c.foreground : c.foregroundMuted, fontWeight: on ? "600" : "400" }}>{label}</Text>
     </PressScale>;
   const label = { fontSize: 11, lineHeight: 15, color: c.foregroundMuted, ...tabular };
+  // Phones: one line per group that scrolls sideways, so the panel stays two rows high and never climbs under the
+  // header when the keyboard is open. Wider screens wrap.
+  const row = (children: ReactNode) => compact
+    ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexDirection: "row", alignItems: "center", gap: 6 }}>{children}</ScrollView>
+    : <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>{children}</View>;
   return <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, padding: 8, paddingLeft: 12, marginBottom: 6, borderRadius: 10, backgroundColor: c.surface1, boxShadow: `0px 0px 0px 1px ${withAlpha(c.foreground, 0.08)}` } as ViewStyle}>
     <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
-      {languages.length > 1 ? <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+      {languages.length > 1 ? row(<>
         <Text style={label}>Language</Text>
         {languages.map((choice) => pill(choice.id, choice.label, choice.id === data.effective.language, () => void api.change({ language: choice.id }).catch(() => undefined)))}
         {hasMoreLanguages(model, data.effective.language) ? <Text style={label}>More in Settings</Text> : null}
-      </View> : null}
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+      </>) : null}
+      {row(<>
         <Text style={label}>Model</Text>
         {models.map((item) => pill(item.id, item.label, item.id === data.effective.model, () => void api.change({ model: item.id }).catch(() => undefined), !item.handlesChoice))}
-      </View>
+      </>)}
       {data.effective.mismatch ? <Text style={{ fontSize: 11, lineHeight: 15, color: c.statusWarning }}>{data.effective.mismatch}</Text> : null}
       <PairRow theme={theme} api={api} data={data} compact={compact} />
     </View>
