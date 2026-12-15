@@ -41,6 +41,8 @@ interface Shared {
   line: Line;
   lineApi: { current: Omit<LineDeps, "owner"> | null };
   destinations: Map<string, Destination>;
+  /** The chat footer's pencil, so the toolbar mic in a chat stops into that chat too. */
+  chatStop: { current: (() => void) | null };
 }
 /** One session per host, shared by the toolbar mic, the features-sheet row and the chat footer bar. */
 const shared = new Map<string, Shared>();
@@ -81,7 +83,7 @@ function sharedFor(hostId: string): Shared {
     mirror,
     insert: (value) => insertInto(target.current, value) || insertInto(fallback.current, value),
   });
-  entry = { session, api, target, fallback, views: 0, line, lineApi, destinations: new Map() };
+  entry = { session, api, target, fallback, views: 0, line, lineApi, destinations: new Map(), chatStop: { current: null } };
   shared.set(hostId, entry);
   return entry;
 }
@@ -160,7 +162,10 @@ export function MicItem({ theme, host, layout }: PluginComposerItemProps) {
   const { items, landed } = useLine(entry, target ? { target, insert: (value) => insertInto(box.current, value) } : null);
   const start = () => { entry.target.current = composer; void session.start(); };
   // There's no agent to send to yet: the text goes in the box, and Paseo's Enter sends it.
-  const stop = () => { void session.stop(target ? { intent: "edit", target } : {}); };
+  const stop = () => {
+    if (inChat && entry.chatStop.current) { entry.chatStop.current(); return; }
+    void session.stop(target ? { intent: "edit", target } : {});
+  };
   const live = view.phase === "recording" || view.phase === "starting";
   const scope = useActionScope(RECORDING_SCOPE, { active: !inChat && live });
   useActionHandler(TOGGLE_ACTION, () => { if (live) stop(); else start(); }, { enabled: !inChat && canRecord() });
@@ -211,6 +216,8 @@ export function MicFooter({ theme, host, layout, agentId }: PluginChatFooterItem
   // Where the text goes is fixed when you stop; the line delivers it, in order, while you record the next one.
   const stopAndSend = () => { void session.stop({ intent: "send", target }); };
   const stopAndEdit = () => { void session.stop({ intent: "edit", target }); };
+  entry.chatStop.current = stopAndEdit;
+  useEffect(() => () => { if (entry.chatStop.current === stopAndEdit) entry.chatStop.current = null; });
   useActionHandler(SEND_ACTION, stopAndSend, { scope, enabled: live && Boolean(composer) });
   useActionHandler(TOGGLE_ACTION, () => {
     if (live) { stopAndEdit(); return; }
