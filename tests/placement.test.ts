@@ -79,3 +79,19 @@ describe("the bar's line spans this Mac and the host", () => {
     assert.doesNotMatch(rows, /useRpc\((cancel|retry|park)Rpc\)/, "a row's action never goes to the host by default");
   });
 });
+
+describe("the live bar fits its pane", () => {
+  test("two lines on a phone and in any pane narrower than one row needs; one row elsewhere", async () => {
+    const { stackBar, NARROW_BAR } = await import("../client/placement.ts");
+    assert.equal(stackBar({ compact: true, inline: false, width: 900 }), true, "phones always stack");
+    assert.equal(stackBar({ compact: false, inline: false, width: 380 }), true, "a 600 px window with the sidebar open");
+    assert.equal(stackBar({ compact: false, inline: false, width: NARROW_BAR }), false);
+    assert.equal(stackBar({ compact: false, inline: true, width: 300 }), false, "the toolbar's inline bar never stacks");
+  });
+
+  test("the bar asks stackBar with its measured width", async () => {
+    const mic = await read("client/mic.tsx");
+    assert.match(body(mic, "BarBody"), /stackBar\(\{ compact, inline, width \}\)/);
+    assert.match(mic, /width=\{width\}/, "SessionBar gets the rail's width");
+  });
+});

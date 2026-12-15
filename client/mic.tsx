@@ -9,7 +9,7 @@ import { watchDeviceLine, type LineItem, type QueueApi } from "./across.ts";
 import { MergedLine } from "./merged.ts";
 import { Router, type HostApi, type Where } from "./route";
 import { canRecord, openMic } from "./capture";
-import { micButton } from "./placement";
+import { micButton, stackBar } from "./placement";
 import { Button, IconButton, text } from "./kit";
 import { Spinner } from "./motion";
 import { Clock, Landing, LevelDot, LiveWords, Meter, Notes, QueuedRows, Shell, useLanding, type Note } from "./bar";
@@ -442,7 +442,7 @@ export function MicFooter({ theme, host, layout, agentId }: Pick<PluginChatFoote
     <Rows entry={entry} items={items} landed={landed} theme={theme} compact={layout.compact} wav={wav} />
     {/* Phones: Paseo moves the toolbar mic into the model sheet (three taps). Here it's one tap, under the thumb,
         right above the box; the live bar takes its place while you talk, and it comes back only once that bar is gone. */}
-    <SessionBar entry={entry} view={view} where={where} wav={wav} theme={theme} layout={layout} send={composer ? stopAndSend : null} stop={stopAndEdit}
+    <SessionBar entry={entry} view={view} where={where} wav={wav} theme={theme} layout={layout} width={width} send={composer ? stopAndSend : null} stop={stopAndEdit}
       idle={!toolbarMic && view.phase === "idle" && composer ? <OneTap theme={theme} onPress={() => startFrom(entry, composer, target)} /> : null} />
 
   </View>;
@@ -453,7 +453,7 @@ export function MicFooter({ theme, host, layout, agentId }: Pick<PluginChatFoote
  * actions on the right. Each state keeps that shape, so nothing jumps: listening is live, transcribing freezes the meter
  * and inks it as parts finish, a failure tints it, and when the text lands in the box the bar fills, drops and fades.
  */
-type BarProps = { entry: Shared; view: SessionView; /** Where it runs: this Mac or the host (client/route.ts). */ where: Where; wav: (input: { id: string }) => Promise<{ wav: string; name: string }>; theme: Theme; layout: PluginComposerItemProps["layout"]; /** In the toolbar of a box with no chat footer (a new agent's). */ inline?: boolean; /** Null where there's no agent to send to yet (a new agent's box). */ send: (() => void) | null; /** Stop into the box to edit (the pencil). */ stop: () => void; /** Shown once no bar is on screen (after its landing). */ idle?: ReactNode };
+type BarProps = { entry: Shared; view: SessionView; /** Where it runs: this Mac or the host (client/route.ts). */ where: Where; wav: (input: { id: string }) => Promise<{ wav: string; name: string }>; theme: Theme; layout: PluginComposerItemProps["layout"]; /** In the toolbar of a box with no chat footer (a new agent's). */ inline?: boolean; /** Null where there's no agent to send to yet (a new agent's box). */ send: (() => void) | null; /** Stop into the box to edit (the pencil). */ stop: () => void; /** Shown once no bar is on screen (after its landing). */ idle?: ReactNode; /** The bar's width in px (the pill rail's), so a narrow pane stacks like a phone. */ width?: number };
 function SessionBar(props: BarProps) {
   const { shown, landing, motion } = useLanding(props.view);
   if (!shown) return <>{props.idle ?? null}</>;
@@ -463,7 +463,7 @@ function SessionBar(props: BarProps) {
   return <View style={{ paddingBottom: 8, width: "100%" }}>{body}</View>;
 }
 
-function BarBody({ entry, view, where, wav, theme, layout, inline = false, send, stop, landing, motion }: BarProps & { landing: "inserted" | "cancelled" | null; motion: Animated.Value }) {
+function BarBody({ entry, view, where, wav, theme, layout, inline = false, width = Infinity, send, stop, landing, motion }: BarProps & { landing: "inserted" | "cancelled" | null; motion: Animated.Value }) {
   const session = entry.session;
   const c = theme.colors;
   const t = text(c);
@@ -483,7 +483,7 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, send,
     const live = view.phase === "recording" && !landing;
     const offline = (view as SessionView & Mobile).offline;
     // Phones get two lines: what you're saying on top, the actions under your thumb (44pt each).
-    const stacked = compact && !inline;
+    const stacked = stackBar({ compact, inline, width });
     // Where it runs, unless a note already says so (the note names the host).
     const place = where.note ? null : <Text numberOfLines={1} style={{ ...t.meta, color: c.foregroundMuted, flexShrink: 0 }}>{`on ${where.label}`}</Text>;
     const line = <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 8 : 10, minHeight: stacked ? 36 : undefined, flex: stacked ? undefined : 1, minWidth: 0 }}>

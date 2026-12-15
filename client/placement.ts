@@ -39,3 +39,14 @@ export function micButton(view: Pick<SessionView, "phase" | "message">): MicButt
     case "done": return { icon: "Check", label: view.message ? `${view.message} Dismiss` : "Dismiss", tone: null, press: "dismiss" };
   }
 }
+
+/** Below this width (px) one row squeezes the time and where it runs away, so the live bar takes two lines. */
+export const NARROW_BAR = 520;
+
+/**
+ * Whether the live bar takes two lines (the meter, time and words; then the choices and buttons): on phones, and in
+ * any pane narrower than one row needs (a 600 px window with the sidebar open). The toolbar's inline bar never does.
+ */
+export function stackBar({ compact, inline, width }: { compact: boolean; inline: boolean; width: number }): boolean {
+  return !inline && (compact || width < NARROW_BAR);
+}
