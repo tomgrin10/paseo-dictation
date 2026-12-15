@@ -62,7 +62,7 @@ describe("plugin", () => {
       if (/downloadFile\(/.test(source)) assert.match(source, /canSaveFiles\(\)/, `${file} offers Download without asking canSaveFiles()`);
       // A piece that only draws the button (the live bar's queued rows) takes the handler as optional, and its caller asks.
       if (/label="Download the recording/.test(source) && !/canSaveFiles\(\)/.test(source)) {
-        assert.match(source, /onDownload\?:/, `${file} draws a recording Download whose handler isn't optional`);
+        assert.match(source, /onDownload(\?:|: [^;]*\| null)/, `${file} draws a recording Download whose handler isn't optional`);
       }
     }
   });
