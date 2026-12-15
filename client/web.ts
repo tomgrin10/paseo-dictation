@@ -159,3 +159,32 @@ export function captureEnter(node: unknown, onEnter: () => void): () => void {
   g.addEventListener("keydown", listener, true);
   return () => g.removeEventListener("keydown", listener, true);
 }
+
+/**
+ * The desktop app's built-in host (`desktop_daemon_status`), or null in a browser or on a phone. Used to tell which
+ * connected host is the computer the app runs on (client/devices.ts).
+ */
+export async function desktopHost(): Promise<{ serverId: string; home: string; hostname: string | null; pid: number | null; platform: string } | null> {
+  const invoke = isWeb ? g.paseoDesktop?.invoke : undefined;
+  if (typeof invoke !== "function") return null;
+  try {
+    const status = await invoke.call(g.paseoDesktop, "desktop_daemon_status");
+    if (!status || typeof status !== "object" || typeof status.home !== "string" || !status.home) return null;
+    return {
+      serverId: typeof status.serverId === "string" ? status.serverId : "",
+      home: status.home,
+      hostname: typeof status.hostname === "string" ? status.hostname : null,
+      pid: typeof status.pid === "number" ? status.pid : null,
+      platform: desktopPlatform(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function desktopPlatform(): string {
+  const agent = String(g.navigator?.userAgentData?.platform ?? g.navigator?.platform ?? g.navigator?.userAgent ?? "");
+  if (/mac/i.test(agent)) return "darwin";
+  if (/win/i.test(agent)) return "win32";
+  return "linux";
+}
