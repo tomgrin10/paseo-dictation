@@ -114,7 +114,9 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   the line target of the box it's for (`Target`, from `endTarget`) before it's uploaded, and dropped only once the host
   has it. `DictationSession.recover()` sends parts an earlier page left (reload, crash, dropped connection) on page load
   and when the browser is back online, then finishes the recording into the line as "edit" to that target: the line
-  puts the text in that box, never sends it. The target is stored, never the intent.
+  puts the text in that box, never sends it. The target is stored, never the intent. Its text goes **after** the box's draft
+  (`fromEarlierPage` → `appendTo`, joined by `joinPrompt`), never at the cursor: after a reload the cursor sits at the
+  start of the restored draft. The line hands every `insert` the recording id for this (`tests/line.test.ts`).
   `persist()` turns what's only in memory into a stored part when the page hides (a phone freezes it). Done while
   offline retries `finish` until the host answers: slow, never failed. Cancel drops this device's copies.
   `SessionView.offline` and `SessionView.local` show it. Tests: `tests/session.test.ts` ("a dropped connection...").
