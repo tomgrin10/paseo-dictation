@@ -1,10 +1,10 @@
 // Plain words and short lists for the model and language choices (Settings and the live bar). No React, so it's tested.
 import type { DictationSettings, ModelInfo } from "../shared/contracts.ts";
 
-/** Detect first, then Hebrew and English, then the one in effect: the short list the bar and Settings open with. */
-const PINNED = ["auto", "he", "en"];
+/** Hebrew + English (the benchmark's pick) and Detect first, then Hebrew and English, then the one in effect. */
+const PINNED = ["he+en", "auto", "he", "en"];
 
-export function languageOptions(model: ModelInfo | undefined, current: string | null, all = false): Array<{ id: string; label: string }> {
+export function languageOptions(model: ModelInfo | undefined, current: string | null, all = false): ModelInfo["choices"] {
   if (!model) return [];
   const pinned = model.choices.filter((choice) => PINNED.includes(choice.id)).sort((a, b) => PINNED.indexOf(a.id) - PINNED.indexOf(b.id));
   const rest = model.choices.filter((choice) => !PINNED.includes(choice.id)).sort((a, b) => a.label.localeCompare(b.label));
@@ -53,6 +53,9 @@ export function chipWords(settings: DictationSettings | undefined, short = false
 export function effectiveModel(settings: DictationSettings | undefined): ModelInfo | undefined {
   return settings?.models.find((model) => model.id === settings.effective.model);
 }
+
+/** A choice's name in a menu: "Hebrew + English (recommended)". */
+export const choiceTitle = (choice: { label: string; recommended?: boolean }) => (choice.recommended ? `${choice.label} (recommended)` : choice.label);
 
 /** Any download in flight, so the screen refreshes often only then. */
 export function downloading(settings: DictationSettings | undefined): boolean {

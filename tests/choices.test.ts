@@ -1,11 +1,11 @@
 import { strict as assert } from "node:assert";
 import { describe, test } from "node:test";
-import { chipWords, downloadFraction, downloading, downloadWords, hasMoreLanguages, languageOptions, languagesWords } from "../client/choices.ts";
+import { chipWords, choiceTitle, downloadFraction, downloading, downloadWords, hasMoreLanguages, languageOptions, languagesWords } from "../client/choices.ts";
 import type { DictationSettings, ModelInfo } from "../shared/contracts.ts";
 
 const whisper: ModelInfo = {
   id: "whisper-turbo", label: "Whisper Turbo", description: "", bytes: 563_790_207, handles: ["en", "he", "fr", "de", "es", "ru", "ar"], handlesChoice: true, files: "paseo",
-  choices: [{ id: "auto", label: "Detect" }, { id: "en", label: "English" }, { id: "fr", label: "French" }, { id: "he", label: "Hebrew" }, { id: "ar", label: "Arabic" }],
+  choices: [{ id: "auto", label: "Detect" }, { id: "he+en", label: "Hebrew + English", needs: "ivrit-zipformer-he", recommended: true }, { id: "en", label: "English" }, { id: "fr", label: "French" }, { id: "he", label: "Hebrew" }, { id: "ar", label: "Arabic" }],
 };
 const parakeet: ModelInfo = { id: "parakeet-tdt-0.6b-v2-int8", label: "Parakeet v2", description: "", bytes: 482_440_461, handles: ["en"], handlesChoice: false, files: "none", choices: [{ id: "en", label: "English" }] };
 const settings = (language: string | null, mismatch?: string): DictationSettings => ({
@@ -14,10 +14,11 @@ const settings = (language: string | null, mismatch?: string): DictationSettings
 });
 
 describe("model and language words", () => {
-  test("the short language list: Detect, Hebrew, English, plus the one in use", () => {
-    assert.deepEqual(languageOptions(whisper, "auto").map((choice) => choice.id), ["auto", "he", "en"]);
-    assert.deepEqual(languageOptions(whisper, "fr").map((choice) => choice.id), ["auto", "he", "en", "fr"]);
-    assert.deepEqual(languageOptions(whisper, null, true).map((choice) => choice.id), ["auto", "he", "en", "ar", "fr"], "all: pinned first, then by name");
+  test("the short language list: Hebrew + English, Detect, Hebrew, English, plus the one in use", () => {
+    assert.deepEqual(languageOptions(whisper, "auto").map((choice) => choice.id), ["he+en", "auto", "he", "en"]);
+    assert.deepEqual(languageOptions(whisper, "fr").map((choice) => choice.id), ["he+en", "auto", "he", "en", "fr"]);
+    assert.deepEqual(languageOptions(whisper, null, true).map((choice) => choice.id), ["he+en", "auto", "he", "en", "ar", "fr"], "all: pinned first, then by name");
+    assert.equal(choiceTitle(languageOptions(whisper, null)[0]), "Hebrew + English (recommended)");
     assert.equal(hasMoreLanguages(whisper, "auto"), true);
     assert.deepEqual(languageOptions(parakeet, "en").map((choice) => choice.id), ["en"]);
     assert.equal(hasMoreLanguages(parakeet, "en"), false);

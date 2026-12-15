@@ -1,10 +1,10 @@
 // Picking the model and the language, in Settings (the Engine section) and on the live bar. Same data, same words.
 import { useRpc } from "@getpaseo/plugin/client";
-import { Icon, SettingsRow, SettingsSelect } from "@getpaseo/plugin/client/ui";
+import { ExternalLink, Icon, SettingsRow, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Text, View, type ViewStyle } from "react-native";
 import { modelDeleteRpc, modelDownloadRpc, settingsGetRpc, settingsSetRpc, type BarAction, type DictationSettings, type ModelInfo } from "../shared/contracts.ts";
-import { chipWords, downloadFraction, downloading, downloadWords, effectiveModel, hasMoreLanguages, languageOptions, languagesWords, megabytes } from "./choices";
+import { chipWords, choiceTitle, downloadFraction, downloading, downloadWords, effectiveModel, hasMoreLanguages, languageOptions, languagesWords, megabytes } from "./choices";
 import { Button, errorText, IconButton, text } from "./kit";
 import { PressScale } from "./motion";
 import { raised, tabular, withAlpha, type Theme } from "./theme";
@@ -64,16 +64,19 @@ export function ModelSettings({ theme }: { theme: Theme }) {
   const model = effectiveModel(data);
   const current = data.effective.language;
   const options = languageOptions(model, current, true);
-  const languageHint = data.effective.mismatch
+  const languageHint = data.effective.helper
+    ? `${data.effective.label} hears both; the Hebrew parts go through ${data.effective.helper} too.`
+    : data.effective.mismatch
     ?? (model && model.choices.length > 2
       ? "Name the language you speak. Detect works it out for each part, and can drop or translate one language when you mix two."
       : model ? `${model.label} understands ${languagesWords(model).replace(/ only$/, "")} only.` : undefined);
   return <>
     <ModelList theme={theme} api={api} data={data} />
     {options.length > 1
-      ? <SettingsSelect label="Language" hint={languageHint} value={current ?? ""} options={options.map((choice) => ({ label: choice.label, value: choice.id }))}
+      ? <SettingsSelect label="Language" hint={languageHint} value={current ?? ""} options={options.map((choice) => ({ label: choiceTitle(choice), value: choice.id }))}
         onValueChange={(value) => void api.change({ language: value }).catch(() => undefined)} />
       : <SettingsRow label="Language" hint={languageHint} />}
+    <PairRow theme={theme} api={api} data={data} />
     {data.language && !data.effective.mismatch
       ? <Text style={{ ...t.meta }}>You picked this language. <Text accessibilityRole="button" onPress={() => void api.change({ language: null }).catch(() => undefined)} style={{ color: theme.colors.foreground, textDecorationLine: "underline" }}>Use Paseo's language setting instead</Text></Text>
       : null}
@@ -131,7 +134,53 @@ function ModelRow({ theme, model, picked, language, api }: { theme: Theme; model
         <Text style={{ ...t.small }}>{downloadWords(progress)}</Text>
       </View>
       : progress?.state === "failed" ? <Text style={{ ...t.small, color: c.statusWarning }}>{downloadWords(progress)}</Text> : null}
+    {model.credit ? <Credit theme={theme} credit={model.credit} /> : null}
   </Choice>;
+}
+
+/** Who made a model and its license, with the link: "By ivrit.ai · CC BY 4.0". */
+function Credit({ theme, credit }: { theme: Theme; credit: NonNullable<ModelInfo["credit"]> }) {
+  const t = text(theme.colors);
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+    <Text style={t.small}>By</Text>
+    <ExternalLink href={credit.url} accessibilityLabel={`${credit.name}, ${credit.license} (opens the model's page)`}><Text style={{ ...t.small, color: theme.colors.foreground, textDecorationLine: "underline" }}>{credit.name}</Text></ExternalLink>
+    <Text style={t.small}>· {credit.license}</Text>
+  </View>;
+}
+
+/**
+ * Hebrew + English needs ivrit.ai's Hebrew model beside Whisper. Picking the choice shows what it downloads (the size,
+ * the credit) and one button to start it; until then Whisper runs alone, detecting.
+ */
+function PairRow({ theme, api, data, compact = false }: { theme: Theme; api: SettingsApi; data: DictationSettings; compact?: boolean }) {
+  const c = theme.colors;
+  const t = text(c);
+  const needs = data.effective.needs;
+  const [busy, setBusy] = useState(false);
+  if (!needs) return null;
+  const entry = data.models.find((model) => model.id === needs.id);
+  const progress = entry?.download;
+  const running = progress && progress.state !== "failed";
+  return <View style={{ ...raised(c), backgroundColor: c.surface1, borderRadius: 8, padding: 12, gap: 8 } as ViewStyle}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+      <Icon name="Languages" size={14} color={c.foreground} />
+      <View style={{ flex: 1, minWidth: 180, gap: 2 }}>
+        <Text style={t.label}>{`${data.effective.languageLabel ?? "This language"} needs ${needs.label}`}</Text>
+        <Text style={t.meta}>{`${megabytes(needs.bytes)}, downloaded once. Until then ${data.effective.label ?? "Whisper"} works out the language by itself.`}</Text>
+      </View>
+      {running ? null : <Button title={progress ? "Try again" : `Download · ${megabytes(needs.bytes)}`} icon={progress ? "RotateCw" : "Download"} kind="primary" small={!compact} compact={compact} inRow loading={busy}
+        onPress={() => { setBusy(true); void api.download(needs.id).catch(() => undefined).finally(() => setBusy(false)); }} theme={theme} accessibilityLabel={`Download ${needs.label} (${megabytes(needs.bytes)})`} />}
+    </View>
+    {running
+      ? <View accessibilityRole="progressbar" accessibilityLabel={`Downloading ${needs.label}`} accessibilityValue={{ min: 0, max: 100, now: Math.round(downloadFraction(progress) * 100) }} style={{ gap: 4 }}>
+        <View style={{ height: 4, borderRadius: 2, backgroundColor: withAlpha(c.foreground, 0.1), overflow: "hidden" }}>
+          <View style={{ height: 4, width: `${Math.round(downloadFraction(progress) * 100)}%`, backgroundColor: c.foreground, borderRadius: 2 } as ViewStyle} />
+        </View>
+        <Text style={t.small}>{downloadWords(progress)}</Text>
+      </View>
+      : progress?.state === "failed" ? <Text style={{ ...t.small, color: c.statusWarning }}>{downloadWords(progress)}</Text> : null}
+    {entry?.credit ? <Credit theme={theme} credit={entry.credit} /> : null}
+  </View>;
 }
 
 /** One line in the model list: a radio, the name, what it is, and its button. Only downloaded models can be picked. */
@@ -204,6 +253,7 @@ export function BarChoices({ theme, api, compact, onClose }: { theme: Theme; api
         {models.map((item) => pill(item.id, item.label, item.id === data.effective.model, () => void api.change({ model: item.id }).catch(() => undefined), !item.handlesChoice))}
       </View>
       {data.effective.mismatch ? <Text style={{ fontSize: 11, lineHeight: 15, color: c.statusWarning }}>{data.effective.mismatch}</Text> : null}
+      <PairRow theme={theme} api={api} data={data} compact={compact} />
     </View>
     <IconButton icon="X" label="Close" onPress={onClose} theme={theme} compact={compact} size={compact ? 44 : 24} />
   </View>;
