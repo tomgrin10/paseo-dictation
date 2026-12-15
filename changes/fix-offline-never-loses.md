@@ -1,1 +1,1 @@
-- Dictation on a phone keeps every recording through a dropped connection or a reload: it's saved on the device, goes to your host when you're back online, and its text lands in the chat it came from.
+- Dictation on a phone keeps every recording through a dropped connection or a reload: it's saved on the device, is sent when you're back online, and its text lands in the chat it came from.

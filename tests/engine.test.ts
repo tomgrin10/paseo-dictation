@@ -10,7 +10,7 @@ import { findSherpa, resolveModel, whisperLanguage } from "../server/dictation-c
 // A stand-in worker with the real protocol: answers with the byte count; a first byte of 255 crashes it.
 const FAKE = String.raw`
 const rl = require("node:readline").createInterface({ input: process.stdin });
-if (process.env.DICTATION_WORKER_CONFIG.includes("broken-model")) { process.stdout.write(JSON.stringify({ fatal: "bad model file" }) + "\n"); process.exit(1); }
+if (process.env.DICTATION_WORKER_CONFIG.includes("broken-model")) { process.stdout.write(JSON.stringify({ fatal: "bad model file\nRequire stack:\n- /home/user/.paseo/dictation/engine-worker.cjs" }) + "\n"); process.exit(1); }
 process.stdout.write(JSON.stringify({ ready: true, loadMs: 3 }) + "\n");
 rl.on("line", (line) => {
   const job = JSON.parse(line);
@@ -67,7 +67,7 @@ describe("worker engine", () => {
 
   test("a model that won't load says so", async () => {
     const engine = createWorkerEngine({ dir, target: () => target({ spec: { ...spec(), id: "broken-model" } }), script });
-    await assert.rejects(engine.transcribe(new Uint8Array(1)), /didn't load: bad model file/);
+    await assert.rejects(engine.transcribe(new Uint8Array(1)), (error: Error) => error.message === "The speech model didn't load: bad model file");
     assert.match((await engine.status()).problem ?? "", /bad model file/);
   });
 
