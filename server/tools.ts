@@ -1,0 +1,85 @@
+// Agent tools: everything a person can do with recordings in Settings, an agent can do too.
+import { defineAgentTool } from "@getpaseo/plugin/server";
+import { z } from "zod";
+import type { RecordingSummary } from "../shared/contracts.ts";
+import type { DictationService } from "./service.ts";
+
+const STATE_WORDS: Record<RecordingSummary["state"], string> = {
+  recording: "recording",
+  transcribing: "still transcribing",
+  done: "transcribed",
+  failed: "couldn't be transcribed (audio saved)",
+  cancelled: "cancelled (audio kept 24 h)",
+};
+
+export function describeRecording(rec: RecordingSummary): string {
+  const when = new Date(rec.createdAt).toISOString().replace("T", " ").slice(0, 16);
+  const used = rec.insertedAt ? ", text used" : "";
+  const text = rec.text ? `: "${rec.text.length > 160 ? `${rec.text.slice(0, 159)}…` : rec.text}"` : "";
+  const error = rec.state === "failed" && rec.error ? ` (${rec.error})` : "";
+  return `- ${rec.id} · ${when} UTC · ${rec.seconds}s · ${STATE_WORDS[rec.state]}${used}${error}${text}`;
+}
+
+export function dictationTools(service: DictationService) {
+  const id = z.string().min(6).max(64).describe("The recording's id, as dictation_list shows it");
+  return [
+    defineAgentTool({
+      name: "dictation_list",
+      title: "List dictation recordings",
+      description: "Lists the user's recent dictation recordings on this host: id, time, length, state and text. Failed recordings keep their audio and can be retried.",
+      input: z.object({}),
+      async execute() {
+        const recordings = service.list();
+        if (!recordings.length) return { text: "No dictation recordings are saved.", structuredContent: { recordings } };
+        return { text: recordings.slice(0, 30).map(describeRecording).join("\n"), structuredContent: { recordings } };
+      },
+    }),
+    defineAgentTool({
+      name: "dictation_retry",
+      title: "Retry a dictation recording",
+      description: "Transcribes a saved recording again from its audio, as the Retry button does. Use it for a recording that failed or was interrupted.",
+      input: z.object({ id }),
+      async execute({ id: recording }) {
+        const rec = await service.core.retry(recording);
+        return { text: `Queued ${rec.id} again (${rec.chunks.length} part(s)). dictation_list shows its text when it's done.`, structuredContent: { id: rec.id, state: rec.state } };
+      },
+    }),
+    defineAgentTool({
+      name: "dictation_export_audio",
+      title: "Save a recording as a .wav file",
+      description: "Writes a saved recording's audio to a .wav file on this host and returns its path, as the Download button does.",
+      input: z.object({ id }),
+      async execute({ id: recording }) {
+        const path = await service.exportWav(recording);
+        return { text: `Saved to ${path}`, structuredContent: { path } };
+      },
+    }),
+    defineAgentTool({
+      name: "dictation_delete",
+      title: "Delete a dictation recording",
+      description: "Deletes a saved recording and its audio, as Delete in Settings does. Only when the user asks: a deleted recording can't be recovered.",
+      input: z.object({ id }),
+      async execute({ id: recording }) {
+        service.require(recording);
+        await service.core.remove(recording);
+        return { text: `Deleted ${recording} and its audio.`, structuredContent: { id: recording, deleted: true } };
+      },
+    }),
+    defineAgentTool({
+      name: "dictation_status",
+      title: "Dictation engine status",
+      description: "Shows the local speech engine's state: the model, whether it's loaded, its memory, the queue and any problem.",
+      input: z.object({}),
+      async execute() {
+        const status = await service.status();
+        const memory = status.rssBytes ? `, ${Math.round(status.rssBytes / 1_048_576)} MB` : "";
+        const lines = [
+          `Engine: ${status.state}${status.model ? ` (${status.model})` : ""}${memory}`,
+          `Waiting parts: ${status.queued}`,
+          ...(status.problem ? [`Problem: ${status.problem}`] : []),
+        ];
+        return { text: lines.join("\n"), structuredContent: status };
+      },
+    }),
+  ];
+}

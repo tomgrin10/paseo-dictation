@@ -1,0 +1,19 @@
+name: Publish to npm
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to retry (for example v1.2.3)
+        required: true
+        type: string
+permissions:
+  contents: write
+  id-token: write
+  pull-requests: read
+jobs:
+  publish:
+    uses: tomgrin10/paseo-plugin-kit/.github/workflows/publish-npm.yml@v0.5.0-beta.1
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}

@@ -1,0 +1,113 @@
+// The engine's local socket: other plugins on this host (Follow-up's text boxes) dictate through the
+// same saved-recording pipeline and the same loaded model, never a second copy. See docs/socket.md.
+import { chmod, mkdir, rm } from "node:fs/promises";
+import { connect, createServer, type Server, type Socket } from "node:net";
+import { dirname } from "node:path";
+import { createInterface } from "node:readline";
+import type { DictationCore } from "./index.ts";
+
+export const SOCKET_VERSION = 1;
+
+export interface SocketExtras {
+  /** The engine's state for the "status" op. */
+  status(): Promise<unknown>;
+}
+
+type Request = { id?: unknown; op?: unknown; [key: string]: unknown };
+
+const str = (value: unknown, name: string): string => {
+  if (typeof value !== "string" || !value) throw new Error(`"${name}" is required`);
+  return value;
+};
+const int = (value: unknown, name: string): number => {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) throw new Error(`"${name}" must be a whole number`);
+  return value;
+};
+
+async function handle(core: DictationCore, extras: SocketExtras, request: Request, socket: Socket, watches: (() => void)[]): Promise<unknown> {
+  switch (request.op) {
+    case "hello":
+      return { version: SOCKET_VERSION };
+    case "start":
+      return core.start({ source: typeof request.source === "string" ? request.source.slice(0, 40) : "socket" });
+    case "chunk": {
+      const pcm = Buffer.from(str(request.pcm, "pcm"), "base64");
+      return core.addChunk(str(request.recording, "recording"), int(request.seq, "seq"), new Uint8Array(pcm));
+    }
+    case "finish":
+      return core.finish(str(request.recording, "recording"), int(request.total, "total"));
+    case "cancel":
+      return core.cancel(str(request.recording, "recording"));
+    case "retry":
+      return core.retry(str(request.recording, "recording"));
+    case "inserted":
+      return core.markInserted(str(request.recording, "recording"));
+    case "get":
+      return core.get(str(request.recording, "recording")) ?? null;
+    case "list":
+      return core.list();
+    case "wav":
+      return { wav: Buffer.from(await core.wav(str(request.recording, "recording"))).toString("base64") };
+    case "status":
+      return extras.status();
+    case "watch": {
+      const recording = request.recording === undefined || request.recording === null ? null : str(request.recording, "recording");
+      watches.push(core.subscribe(recording, (event) => { if (!socket.destroyed) socket.write(`${JSON.stringify({ event })}\n`); }));
+      return { watching: recording };
+    }
+    default:
+      throw new Error(`Unknown op ${JSON.stringify(request.op)}`);
+  }
+}
+
+export interface SocketServer {
+  path: string;
+  close(): Promise<void>;
+}
+
+/** Is someone already answering on this socket? */
+function alive(path: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const probe = connect(path);
+    probe.once("connect", () => { probe.destroy(); resolve(true); });
+    probe.once("error", () => resolve(false));
+  });
+}
+
+/**
+ * Serves `core` on a unix socket (0600, only this user). Returns null when another live engine
+ * already owns the path: there's one engine per Paseo home.
+ */
+export async function serveSocket(path: string, core: DictationCore, extras: SocketExtras, log: (message: string) => void = () => undefined): Promise<SocketServer | null> {
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  if (await alive(path)) {
+    log(`another engine already answers on ${path}`);
+    return null;
+  }
+  await rm(path, { force: true });
+  const sockets = new Set<Socket>();
+  const server: Server = createServer((socket) => {
+    sockets.add(socket);
+    const watches: (() => void)[] = [];
+    socket.on("error", () => undefined);
+    socket.on("close", () => { sockets.delete(socket); for (const stop of watches) stop(); });
+    createInterface({ input: socket, crlfDelay: Infinity }).on("line", (line) => {
+      let request: Request;
+      try { request = JSON.parse(line) as Request; } catch { socket.write(`${JSON.stringify({ ok: false, error: "Each line must be one JSON object" })}\n`); return; }
+      handle(core, extras, request, socket, watches).then(
+        (result) => { if (!socket.destroyed) socket.write(`${JSON.stringify({ id: request.id, ok: true, result })}\n`); },
+        (error: Error) => { if (!socket.destroyed) socket.write(`${JSON.stringify({ id: request.id, ok: false, error: error.message })}\n`); },
+      );
+    });
+  });
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(path, () => resolve()); });
+  await chmod(path, 0o600);
+  return {
+    path,
+    async close() {
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await rm(path, { force: true });
+    },
+  };
+}
