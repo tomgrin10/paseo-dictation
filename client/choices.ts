@@ -54,12 +54,12 @@ export function effectiveModel(settings: DictationSettings | undefined): ModelIn
   return settings?.models.find((model) => model.id === settings.effective.model);
 }
 
-/** The recommended choice the person hasn't picked, in words: "Hebrew + English is best when you mix the two in one sentence (72 MB more)." */
+/** The recommended choice the person hasn't picked, in words: "Hebrew + English: best for Hebrew, keeps the English you mix in (72 MB more)." */
 export function recommendWords(model: ModelInfo | undefined, current: string | null, helperBytes?: number): string | null {
   const choice = model?.choices.find((item) => item.recommended && item.id !== current);
   if (!choice) return null;
   const size = choice.needs && helperBytes ? ` (${megabytes(helperBytes)} more)` : "";
-  return `${choice.label} is best when you mix the two in one sentence${size}.`;
+  return `${choice.label}: best for Hebrew, keeps the English you mix in${size}.`;
 }
 
 /** The Language row's hint, one short sentence: what runs, what's wrong, the recommendation, or how to pick. */

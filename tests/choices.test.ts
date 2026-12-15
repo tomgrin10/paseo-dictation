@@ -19,7 +19,7 @@ describe("model and language words", () => {
     assert.deepEqual(languageOptions(whisper, "fr").map((choice) => choice.id), ["he+en", "auto", "he", "en", "fr"]);
     assert.deepEqual(languageOptions(whisper, null, true).map((choice) => choice.id), ["he+en", "auto", "he", "en", "ar", "fr"], "all: pinned first, then by name");
     assert.equal(languageOptions(whisper, null)[0].id, "he+en");
-    assert.equal(recommendWords(whisper, null, 72_316_960), "Hebrew + English is best when you mix the two in one sentence (72 MB more).");
+    assert.equal(recommendWords(whisper, null, 72_316_960), "Hebrew + English: best for Hebrew, keeps the English you mix in (72 MB more).");
     assert.equal(recommendWords(whisper, "he+en", 72_316_960), null);
     assert.equal(hasMoreLanguages(whisper, "auto"), true);
     assert.deepEqual(languageOptions(parakeet, "en").map((choice) => choice.id), ["en"]);
@@ -78,7 +78,7 @@ describe("the model list up front and under More models", () => {
 
 describe("the language hint", () => {
   test("one short sentence: the recommendation, else how to pick", () => {
-    assert.equal(languageHint(settings(null), whisper, 72_316_960), "Hebrew + English is best when you mix the two in one sentence (72 MB more).");
+    assert.equal(languageHint(settings(null), whisper, 72_316_960), "Hebrew + English: best for Hebrew, keeps the English you mix in (72 MB more).");
     assert.equal(languageHint(settings("he+en"), whisper), "Name the language you speak, or pick Detect.");
     assert.equal(languageHint({ ...settings("he+en"), effective: { ...settings("he+en").effective, helper: "Hebrew (ivrit.ai)" } }, whisper), "Whisper Turbo hears both; the Hebrew parts go through Hebrew (ivrit.ai) too.");
     assert.equal(languageHint(settings("he", "Parakeet v2 doesn't handle Hebrew; it uses English."), parakeet), "Parakeet v2 doesn't handle Hebrew; it uses English.");
