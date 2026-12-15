@@ -127,7 +127,7 @@ export function SettingsScreen({ theme, host }: PluginSurfaceProps) {
       <SettingsRow label="On this device" hint={canRecord() ? "The mic is in the message box. Press it, or Cmd+Alt+D (Ctrl+Alt+D), to dictate; Esc cancels. You can change the keys in Settings → Shortcuts." : "This app doesn't give plugins the microphone yet. Your keyboard's own dictation works in every text box."} />
     </SettingsSection>
     <SettingsSection title="Recent recordings">
-      <Text style={t.meta}>Every recording is saved on this host before it's transcribed. It's deleted 24 hours after its text is used; anything else stays until you delete it.</Text>
+      <Text style={t.meta}>Every recording is saved before it's transcribed. It's deleted 24 hours after its text is used; anything else stays until you delete it.</Text>
       {recordings.error ? <Text style={{ ...t.meta, color: theme.colors.statusDanger }}>{errorText(recordings.error)}</Text> : null}
       {recordings.isLoading ? <Text style={t.meta}>Loading…</Text> : items.length === 0 ? <Text style={t.meta}>No recordings yet.</Text> : null}
       <View style={{ gap: 8 }}>{items.map((item) => <Row key={`${item.where ?? ""}/${item.rec.id}`} rec={item.rec} api={item.api} where={item.where} theme={theme} onChange={refresh} />)}</View>

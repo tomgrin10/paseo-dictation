@@ -44,6 +44,8 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
 - **Settings file**: every plugin setting goes through `server/settings-file.ts` (`SettingsFile.read()`,
   `update(patch)`): it keeps keys it doesn't know, serializes writes, writes atomically (tmp, fsync, rename) and keeps
   an unreadable file aside instead of overwriting it.
+- **On screen the host has a name**: its Paseo label ("dev-box") or "this Mac", never the word "host". `host` is only the
+  stored `Transcribe on` value and code. `tests/plugin.test.ts` scans `client/` for it.
 - Shortcut: `Mod+Alt+D`, Escape cancels while recording. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
   it over; the harness checked); users can swap them in Settings → Shortcuts.
 - Every action a person has (Retry, Download, Delete, status) is also an agent tool (`server/tools.ts`).

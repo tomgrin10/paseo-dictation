@@ -36,6 +36,16 @@ describe("plugin", () => {
     }
   });
 
+  test("the UI never says \"host\": it names the host by its label", async () => {
+    // Words a person reads (strings and JSX text in client/), comments stripped. "host" stays fine in code and in
+    // agent tool text; on screen the host is "dev-box" (its Paseo label) or "this Mac".
+    for (const file of await files("client")) {
+      const source = (await read(file)).replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+      const said = source.match(/\b(?:this|its|the|your|a|on|to) host\b/i);
+      assert.equal(said, null, `${file} says "${said?.[0]}" on screen`);
+    }
+  });
+
   test("DOM access stays in client/web.ts", async () => {
     for (const file of await files("client")) {
       if (file.endsWith("web.ts")) continue;

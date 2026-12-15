@@ -82,7 +82,7 @@ export class Router implements SessionApi {
 
   private host(): HostApi {
     const api = this.deps.host();
-    if (!api) throw new Error("Dictation isn't connected to its host yet.");
+    if (!api) throw new Error(`Dictation isn't connected to ${this.deps.hostLabel()} yet.`);
     return api;
   }
 
