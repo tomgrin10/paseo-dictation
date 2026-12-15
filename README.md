@@ -87,7 +87,8 @@ cancels.
 - `dictation_send`: send a recording's text to an agent.
 - `dictation_export_audio`: save a recording as a `.wav` and return its path.
 - `dictation_delete`: delete a recording and its audio.
-- `dictation_status`: the engine's model, memory, queue and any problem.
+- `dictation_dismiss`: take a recording out of the queue without sending it (it stays in Settings).
+- `dictation_status`: the engine's model, memory and any problem, and the recording queue in order.
 
 ## For other plugins
 
