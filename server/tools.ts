@@ -51,6 +51,19 @@ export function dictationTools(service: DictationService) {
       },
     }),
     defineAgentTool({
+      name: "dictation_send",
+      title: "Send a recording's text to an agent",
+      description: "Sends a transcribed recording's text to an agent as a message, as Send on the dictation bar does. Only when the user asks: a sent message can't be taken back.",
+      input: z.object({ id, agentId: z.string().min(1).describe("The agent to send the text to") }),
+      async execute({ id: recording, agentId }, { paseo }) {
+        const rec = service.require(recording);
+        if (rec.state !== "done" || !rec.text.trim()) throw new Error(`${rec.id} has no text to send yet (${STATE_WORDS[rec.state]}).`);
+        await paseo.agents.ref(agentId).send(rec.text.trim());
+        await service.core.markInserted(rec.id);
+        return { text: `Sent ${rec.id}'s text to ${agentId}.`, structuredContent: { id: rec.id, agentId, sent: true } };
+      },
+    }),
+    defineAgentTool({
       name: "dictation_export_audio",
       title: "Save a recording as a .wav file",
       description: "Writes a saved recording's audio to a .wav file on this host and returns its path, as the Download button does.",

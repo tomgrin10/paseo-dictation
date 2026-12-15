@@ -59,6 +59,13 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   `client/capture.ts` feature-detects `recordAudio(onPcm, signal)` on the client context by that exact name (proposed in
   getpaseo/paseo#13375: 16 kHz PCM16, rejects `{reason: "busy"}` while Paseo's dictation has the mic). Never depend on
   it: without it the mic just doesn't show on a phone. The shape may change in review; keep the adapter in one place.
+- **The mic can end on its own** (a phone locks, a call, Siri or another app takes it, a headset goes, the permission is
+  revoked, Paseo's app goes to the background). Every mic source reports that through `openMic`'s `onEnded`, and
+  `DictationSession.ended()` stops there and keeps and transcribes what was said (`SessionView.ended` says why, until
+  the next start or dismiss); with nothing said yet it's an error. A silence watchdog (awake time only) catches a mic
+  that goes quiet without saying so. The bar never says "Listening" over a dead mic. Tests: `tests/session.test.ts`
+  ("the mic can end on its own") and `tests/host-mic.test.ts`. Host rejections map to words by `reason`, never by
+  the native message.
 - **Transcribing on this device** ("This Mac", `client/devices.ts`, `client/route.ts`). It relies on Paseo evaluating
   every connected host's copy of this plugin in **one renderer realm** (app `plugins/registry.ts`, `evaluate.ts`'s
   `globalThis.eval`), each with an `rpc` bound to its own host. Every copy registers its engine on
@@ -90,7 +97,10 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   setting read as Auto (`savedSetting`, `tests/plugin.test.ts`, `tests/devices.test.ts`).
 - **44 px touch targets on phones**: every `Button` and `IconButton` takes the layout's `compact` (44 px tall there);
   `tests/plugin.test.ts` checks it. Errors on screen are one line (`firstLine` in the engine), never a stack.
-- Shortcut: `Mod+Alt+D`, Escape cancels while recording. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
+- Shortcut: `Mod+Alt+D` (stops into the box, like the pencil), Enter sends and Escape cancels while recording. Paseo's
+  box handles Enter itself (it would send the typed text alone), so Enter is taken in the capture phase, scoped to the
+  dictating pane (`captureEnter` in `client/web.ts`), not with a keybinding. Not on touch screens, where Enter
+  in the box is a new line. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
   it over; the harness checked); users can swap them in Settings → Shortcuts.
 - **The live bar never lives in the composer item.** Paseo measures composer items and moves them out of the toolbar
   (hidden, or into a closed sheet) when they don't fit, so an item that grows vanishes mid-recording (the New workspace
@@ -99,7 +109,13 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   composer with no such surface (a draft agent tab) gets the button's states only. The watch subscription is mounted
   by `MicItem` too, so text arrives with no bar on screen. A new composer context in Paseo gets a row in `LIVE_BAR`;
   `tests/placement.test.ts` holds this.
-- Every action a person has (Retry, Download, Delete, status) is also an agent tool (`server/tools.ts`).
+- Every action a person has (Retry, Download, Delete, Send, status) is also an agent tool (`server/tools.ts`).
+- **The live bar matches Paseo's own dictation**: X cancels, the pencil puts the text in the box to edit, Send (Enter)
+  sends it to the chat's agent with what was typed. A plugin can't submit a composer, so Send goes through
+  `usePaseo().agents.ref(...).send()` from the chat footer, which knows the agent; a New workspace box gets the pencil
+  only. Send never drops what's in the box: typed text goes with it, and with attachments (Paseo's
+  `composer-attachment-tray` in the same pane, `paneHasAttachments` in `client/web.ts`; the plugin API lists only a
+  plugin's own) the text goes in the box with a one-line notice instead. A send that fails puts the text back in the box (`tests/session.test.ts`), and a Retry never sends on its own.
 - Offer an action only where it works: Paseo's phone app can't save a file from a plugin, so Download shows only when
   `canSaveFiles()` (client/web.ts) says so; the recording stays in Settings → Dictation and `dictation_wav` serves
   agents. `tests/plugin.test.ts` fails on a `downloadFile(` call site that doesn't ask.

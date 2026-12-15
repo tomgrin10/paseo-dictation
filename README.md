@@ -7,11 +7,17 @@
 
 Dictate into Paseo with a local model, and never lose a recording.
 
-![Recording: the live text so far, the time, Done and Cancel](docs/media/dictation-recording.png)
+![Recording: the live text so far, the time, Cancel, the pencil and Send](docs/media/dictation-recording.png)
 
-Press the mic in the message box (or Cmd+Alt+D, Ctrl+Alt+D on Linux and Windows) and talk. The words show up as you go. Press
-**Done** and the text lands in the box a few seconds later. Every few seconds of audio is saved on your host before
-it's transcribed, so a busy machine or a crash means "still transcribing", not "lost".
+Press the mic in the message box (or Cmd+Alt+D, Ctrl+Alt+D on Linux and Windows) and talk. The words show up as you go.
+When you're done, like Paseo's own dictation:
+
+- **Send** (or Enter) sends the message as soon as the last words are transcribed, after anything you'd already typed.
+- **The pencil** (or Cmd+Alt+D again) puts the text in the message box instead, so you can edit it before you send.
+
+Every few seconds of audio is saved on your host before it's transcribed, so a busy machine or a crash means "still
+transcribing", not "lost". If a send fails, the text goes in the message box instead. If the box has attachments,
+Send adds the text to the box with them and you press Enter: a plugin can't send attachments yet.
 
 ## Install
 
@@ -48,7 +54,7 @@ Download and Delete go to whichever one holds the recording.
 1. **The mic records in parts.** The app cuts the audio at a pause every 6 to 10 seconds. Each part is kept in the
    browser until your host has it on disk, then queued.
 2. **Parts are transcribed while you talk.** One shared engine on your host works through them in order, so when you
-   press Done only the last part is left. With Whisper Turbo that took about 1 second on an idle 12-core VM and 6 to 8
+   stop only the last part is left. With Whisper Turbo that took about 1 second on an idle 12-core VM and 6 to 8
    seconds with every core busy. Silent parts are skipped, so Whisper can't make up words for them.
 3. **The text goes in at the cursor**, after what you'd already typed.
 
@@ -70,7 +76,8 @@ until you delete them.
 ![Settings: the engine, and recent recordings with Retry, Download and Delete](docs/media/dictation-settings.png)
 
 The keys: Paseo's own dictation keeps Cmd+D (Ctrl+D), so this mic uses Cmd+Alt+D. To give it Cmd+D, unbind Paseo's
-"Start/stop dictation" and rebind "Start/stop local dictation" in Settings → Shortcuts. Esc cancels a recording.
+"Start/stop dictation" and rebind "Start/stop local dictation" in Settings → Shortcuts. Enter sends while you record, Esc
+cancels.
 
 ## Where it works
 
@@ -101,6 +108,7 @@ The keys: Paseo's own dictation keeps Cmd+D (Ctrl+D), so this mic uses Cmd+Alt+D
 
 - `dictation_list`: recent recordings, their state and text.
 - `dictation_retry`: transcribe a saved recording again.
+- `dictation_send`: send a recording's text to an agent.
 - `dictation_export_audio`: save a recording as a `.wav` and return its path.
 - `dictation_delete`: delete a recording and its audio.
 - `dictation_dismiss`: take a recording out of the queue without sending it (it stays in Settings).
