@@ -83,6 +83,54 @@ describe("worker engine", () => {
   });
 });
 
+// A stand-in for sherpa-onnx-node with its Whisper token cap: sherpa's greedy decoder stops after 6 tokens per second
+// of audio (sherpa-onnx v1.12.28, csrc/offline-whisper-greedy-search-decoder.cc:193). Hebrew runs 7 to 10 tokens a
+// second in Whisper's tokenizer, so a dense Hebrew part was cut off mid-word. Each nonzero sample here stands for
+// speech; the clip "says" 12 tokens a second of it. Padding must be silence after the speech.
+const FAKE_SHERPA = String.raw`
+class OfflineRecognizer {
+  constructor(config) { this.config = config; }
+  createStream() { const stream = { samples: new Float32Array(0), acceptWaveform(w) { this.samples = w.samples; } }; return stream; }
+  decode(stream) { this.last = stream.samples; }
+  getResult() {
+    const samples = this.last;
+    let speech = 0;
+    while (speech < samples.length && samples[speech] !== 0) speech++;
+    for (let i = speech; i < samples.length; i++) if (samples[i] !== 0) return { text: "padding isn't silence" };
+    if (samples.length > 16000 * 30) return { text: "over 30 s" };
+    const spoken = Math.round((speech / 16000) * 12);
+    const whisper = this.config.modelConfig.whisper;
+    // The encoder sees the audio plus tailPaddings zero frames (1000 when unset), at most 3000; padding must not add to that.
+    const encoderFrames = (n, tail) => Math.min(n / 160 + (tail > 0 ? tail : 1000), 3000);
+    if (whisper && encoderFrames(samples.length, whisper.tailPaddings) > encoderFrames(speech, 0) + 50) return { text: "slower encoder" };
+    const cap = whisper ? Math.floor((samples.length / 16000) * 6) : Infinity;
+    return { text: "א".repeat(Math.min(spoken, cap)) };
+  }
+}
+module.exports = { OfflineRecognizer };
+`;
+
+describe("whisper token cap", () => {
+  const part = (seconds: number) => {
+    const pcm = new Int16Array(16000 * seconds).fill(1000);
+    return new Uint8Array(pcm.buffer);
+  };
+  for (const seconds of [1, 5, 10]) {
+    test(`a dense ${seconds} s Hebrew part comes back whole`, async () => {
+      const fake = join(dir, "fake-sherpa.cjs");
+      await writeFile(fake, FAKE_SHERPA);
+      const whisperSpec = { id: "whisper-turbo", label: "Whisper Turbo", family: "whisper" as const, dir, files: { encoder: "e", decoder: "d", tokens: "t" } };
+      const engine = createWorkerEngine({ dir, target: () => ({ spec: whisperSpec, language: "he", sherpa: fake }) });
+      try {
+        const text = await engine.transcribe(part(seconds));
+        assert.equal(text.length, seconds * 12, "every token the part holds");
+      } finally {
+        engine.unload();
+      }
+    });
+  }
+});
+
 describe("model choice", () => {
   const home = "/home/user/.paseo";
   const all = () => true;

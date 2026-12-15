@@ -16,6 +16,12 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   the model Paseo already downloaded (`<PASEO_HOME>/models/local-speech`, chosen by Paseo's `features.dictation.stt`).
   This plugin never downloads models and never writes Paseo's config. 4 threads, loaded on first use, unloaded after
   10 idle minutes. `PASEO_DICTATION_LAUNCH` (a command prefix) can start it in its own cgroup; see README.
+- **Whisper never gets a part without trailing silence.** sherpa-onnx stops Whisper after 6 tokens per second of audio
+  (`csrc/offline-whisper-greedy-search-decoder.cc:193`, v1.12.28), and Hebrew needs 7 to 10, so dense Hebrew was cut off
+  mid-word. The worker adds 10 s of silence to every Whisper part (at most 29 s in all) and sets `tailPaddings` to 50, so
+  the encoder runs on about as many frames as before. Any new path that hands audio to a Whisper recognizer goes through
+  `padForWhisper` with that recognizer config. The "whisper token cap" tests in
+  `tests/engine.test.ts` run the real worker against a stand-in sherpa with the same cap.
 - **The mic**: web mic in `client/web.ts` (desktop app and browsers). Phones get no mic for plugins yet:
   `client/capture.ts` feature-detects `recordAudio(onPcm, signal)` on the client context by that exact name (proposed in
   getpaseo/paseo#13375: 16 kHz PCM16, rejects `{reason: "busy"}` while Paseo's dictation has the mic). Never depend on

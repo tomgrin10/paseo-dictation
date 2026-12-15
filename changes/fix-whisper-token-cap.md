@@ -1,0 +1,1 @@
+- Long Hebrew sentences no longer get cut off mid-word.
