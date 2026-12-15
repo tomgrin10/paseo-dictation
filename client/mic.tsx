@@ -301,7 +301,7 @@ export function MicNewWorkspace({ theme, host, layout }: PluginNewWorkspaceItemP
   </>;
   if (layout.compact) return <>{anchor}<View style={{ width: "100%" }}>{content}</View></>;
   return <>{anchor}<View onLayout={(event) => { if (!tight && event.nativeEvent.layout.width < FULL_BAR - 1) setTight(true); }}
-    style={narrow ? { flexShrink: 1, minWidth: 0, maxWidth: row / 2, alignItems: "flex-start" } : tight ? { flexShrink: 0, alignItems: "flex-start" } : { width: FULL_BAR, flexShrink: 1, minWidth: 0 }}>{content}</View></>;
+    style={narrow ? { flexShrink: 1, minWidth: 0, width: row / 2 } : tight ? { flexShrink: 0, alignItems: "flex-start" } : { width: FULL_BAR, flexShrink: 1, minWidth: 0 }}>{content}</View></>;
 }
 const FULL_BAR = 340;
 
@@ -424,7 +424,7 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, send,
     // Phones get two lines: what you're saying on top, the actions under your thumb (44pt each).
     const stacked = compact && !inline;
     // Where it runs, unless a note already says so (the note names the host).
-    const place = where.note ? null : <Text numberOfLines={1} style={{ ...t.meta, color: c.foregroundMuted, flexShrink: 1, minWidth: 0 }}>{`on ${where.label}`}</Text>;
+    const place = where.note ? null : <Text numberOfLines={1} style={{ ...t.meta, color: c.foregroundMuted, flexShrink: 0.25, minWidth: 0 }}>{`on ${where.label}`}</Text>;
     const line = <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 8 : 10, minHeight: stacked ? 36 : undefined, flex: stacked ? undefined : 1, minWidth: 0 }}>
       <LevelDot theme={theme} level={view.level} live={live} />
       <Meter theme={theme} levels={live ? view.levels : []} count={stacked ? 14 : bars} tone="live" />

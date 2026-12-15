@@ -68,7 +68,8 @@ describe("a narrow bar never draws over its buttons", () => {
   test("the where-it-runs label can shrink", async () => {
     const bar = body(await read("client/mic.tsx"), "BarBody");
     const place = bar.match(/const place = [^\n]*/)?.[0] ?? "";
-    assert.doesNotMatch(place, /flexShrink: 0/);
+    assert.doesNotMatch(place, /flexShrink: 0[,\s}]/);
+    assert.match(place, /flexShrink: 0\.25/, "it gives way after the meter, so it doesn't collapse to \"on …\" first");
   });
 });
 
@@ -88,7 +89,8 @@ describe("New workspace: the bar shares a narrow row", () => {
     const item = body(await read("client/mic.tsx"), "MicNewWorkspace");
     assert.match(item, /watchRowWidth\(/);
     assert.match(item, /row < 2 \* FULL_BAR/);
-    assert.match(item, /maxWidth: row \/ 2/);
+    assert.match(item, /width: row \/ 2 }/, "the bar fills its half and shrinks inside it, never sized by its content");
+    assert.doesNotMatch(item, /narrow \? \{[^}]*alignItems: "flex-start"/, "flex-start let the bar overflow its half");
   });
 
   test("the row is measured in client/web.ts (the only DOM code)", async () => {
