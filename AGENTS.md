@@ -42,6 +42,12 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   only. Send never drops what's in the box: typed text goes with it, and with attachments (Paseo's
   `composer-attachment-tray` in the same pane, `paneHasAttachments` in `client/web.ts`; the plugin API lists only a
   plugin's own) the text goes in the box with a one-line notice instead. A send that fails puts the text back in the box (`tests/session.test.ts`), and a Retry never sends on its own.
+- **The live bar moves only with data.** The meter is the mic's real levels (`client/wave.ts`), the fill is parts done
+  over parts sent; nothing loops on its own, and the meter freezes when the mic stops. Reduced motion stills the glow and
+  the landing. Pieces in `client/bar.tsx`, tested maths in `tests/wave.test.ts`.
+- **Every stop names where the text goes** (`targetKey`, intent send or edit), so the host's line can deliver it; the
+  toolbar mic in a chat goes through the footer's pencil. Delivery happens only after `dictation.claim` says ok, in
+  `client/line.ts` (`tests/line.test.ts`); a box that can't take the text leaves it in the line, never dropped.
 - Client code: React Native primitives only; DOM access only in `client/web.ts`.
 - `docs/socket.md` is the socket's contract for other plugins (Follow-up). Change it with the code, and bump
   `SOCKET_VERSION` on a breaking change.
