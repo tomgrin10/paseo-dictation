@@ -89,7 +89,9 @@ const fs = require("node:fs");
 const config = JSON.parse(process.env.DICTATION_WORKER_CONFIG);
 const log = (line) => fs.appendFileSync(process.env.SWITCH_LOG, line + "\n");
 log("start " + config.id);
-process.on("SIGTERM", () => { log("exit " + config.id); process.exit(0); });
+// However it ends (stdin closed or SIGTERM), the log says so before the process is gone.
+process.on("exit", () => log("exit " + config.id));
+process.on("SIGTERM", () => process.exit(0));
 process.stdout.write(JSON.stringify({ ready: true, loadMs: 1 }) + "\n");
 require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
   const job = JSON.parse(line);
