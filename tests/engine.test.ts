@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -80,6 +80,122 @@ describe("worker engine", () => {
   test("the real worker script is written next to the data", async () => {
     const engine = createWorkerEngine({ dir, target: () => target({ sherpa: null }) });
     await assert.rejects(engine.transcribe(new Uint8Array(1)), /sherpa-onnx-node/);
+  });
+});
+
+// A stand-in for sherpa-onnx-node with its Whisper token cap: sherpa's greedy decoder stops after 6 tokens per second
+// of audio (sherpa-onnx v1.12.28, csrc/offline-whisper-greedy-search-decoder.cc:193). Hebrew runs 7 to 10 tokens a
+// second in Whisper's tokenizer, so a dense Hebrew part was cut off mid-word. Each nonzero sample here stands for
+// speech; the clip "says" 12 tokens a second of it. Padding must be silence after the speech.
+const FAKE_SHERPA = String.raw`
+class OfflineRecognizer {
+  constructor(config) {
+    this.config = config;
+    const first = require("node:fs").readFileSync(config.modelConfig.tokens, "utf8").split(" ")[0];
+    this.token = Buffer.from(first, "base64").toString("utf8");
+  }
+  createStream() { const stream = { samples: new Float32Array(0), acceptWaveform(w) { this.samples = w.samples; } }; return stream; }
+  decode(stream) { this.last = stream.samples; }
+  getResult() {
+    const samples = this.last;
+    let speech = 0;
+    while (speech < samples.length && samples[speech] !== 0) speech++;
+    for (let i = speech; i < samples.length; i++) if (samples[i] !== 0) return { text: "padding isn't silence" };
+    if (samples.length > 16000 * 30) return { text: "over 30 s" };
+    const spoken = Math.round((speech / 16000) * 12);
+    const whisper = this.config.modelConfig.whisper;
+    // The encoder sees the audio plus tailPaddings zero frames (1000 when unset), at most 3000; padding must not add to that.
+    const encoderFrames = (n, tail) => Math.min(n / 160 + (tail > 0 ? tail : 1000), 3000);
+    if (whisper && encoderFrames(samples.length, whisper.tailPaddings) > encoderFrames(speech, 0) + 50) return { text: "slower encoder" };
+    const cap = whisper ? Math.floor((samples.length / 16000) * 6) : Infinity;
+    return { text: this.token.repeat(Math.min(spoken, cap)) };
+  }
+}
+module.exports = { OfflineRecognizer };
+`;
+
+describe("whisper token cap", () => {
+  const part = (seconds: number) => {
+    const pcm = new Int16Array(16000 * seconds).fill(1000);
+    return new Uint8Array(pcm.buffer);
+  };
+  for (const seconds of [1, 5, 10]) {
+    test(`a dense ${seconds} s Hebrew part comes back whole`, async () => {
+      const fake = join(dir, "fake-sherpa.cjs");
+      await writeFile(fake, FAKE_SHERPA);
+      const modelDir = join(dir, "cap-model");
+      await mkdir(modelDir, { recursive: true });
+      await writeFile(join(modelDir, "tokens.txt"), `${Buffer.from("א").toString("base64")} 0\n`);
+      const whisperSpec = { id: "whisper-turbo", label: "Whisper Turbo", family: "whisper" as const, dir: modelDir, files: { encoder: "e", decoder: "d", tokens: "tokens.txt" } };
+      const engine = createWorkerEngine({ dir, target: () => ({ spec: whisperSpec, language: "he", sherpa: fake }) });
+      try {
+        const text = await engine.transcribe(part(seconds));
+        assert.equal(text.length, seconds * 12, "every token the part holds");
+      } finally {
+        engine.unload();
+      }
+    });
+  }
+});
+
+// A stand-in for sherpa-onnx-node's Whisper text: sherpa joins the tokens' bytes, but first strips each token's invalid
+// UTF-8 on its own (sherpa-onnx v1.12.28, csrc/offline-recognizer-impl.cc:863, called per token from
+// offline-recognizer-whisper-impl.h:175). Whisper's byte-level tokens split Hebrew letters: " מבין" is
+// [" \xd7\x9e\xd7", "\x91", "\xd7\x99\xd7\x9f"], so the "ב" was lost and the text read " מין".
+const FAKE_SHERPA_TOKENS = String.raw`
+const fs = require("node:fs");
+class OfflineRecognizer {
+  constructor(config) { this.tokens = fs.readFileSync(config.modelConfig.tokens, "utf8").split("\n").filter(Boolean).map((line) => Buffer.from(line.split(" ")[0], "base64")); }
+  createStream() { return { acceptWaveform() {} }; }
+  decode() {}
+  getResult() { return { text: this.tokens.map((bytes) => bytes.toString("utf8").replace(/\uFFFD/g, "")).join("") }; }
+}
+module.exports = { OfflineRecognizer };
+`;
+
+describe("whisper tokens that split a letter", () => {
+  test("a Hebrew letter split across tokens comes back", async () => {
+    const modelDir = join(dir, "split-model");
+    await mkdir(modelDir, { recursive: true });
+    const pieces = [Buffer.from([0x20, 0xd7, 0x9e, 0xd7]), Buffer.from([0x91]), Buffer.from([0xd7, 0x99, 0xd7, 0x9f])];
+    await writeFile(join(modelDir, "tokens.txt"), pieces.map((bytes, id) => `${bytes.toString("base64")} ${id}`).join("\n") + "\n");
+    const fake = join(dir, "fake-sherpa-tokens.cjs");
+    await writeFile(fake, FAKE_SHERPA_TOKENS);
+    const whisperSpec = { id: "whisper-turbo", label: "Whisper Turbo", family: "whisper" as const, dir: modelDir, files: { encoder: "e", decoder: "d", tokens: "tokens.txt" } };
+    const engine = createWorkerEngine({ dir, target: () => ({ spec: whisperSpec, language: "he", sherpa: fake }) });
+    try {
+      assert.equal(await engine.transcribe(new Uint8Array(3200)), " מבין");
+    } finally {
+      engine.unload();
+    }
+  });
+
+  test("the tokens copy lives in the plugin's data dir, keyed by the model's tokens, never in the model's folder", async () => {
+    const modelDir = join(dir, "split-model-2");
+    const dataDir = join(dir, "data");
+    await mkdir(modelDir, { recursive: true });
+    const tokens = (extra: string) => writeFile(join(modelDir, "tokens.txt"), `${Buffer.from(" מבין").toString("base64")} 0\n${Buffer.from(extra).toString("base64")} 1\n`);
+    const fake = join(dir, "fake-sherpa-tokens.cjs");
+    await writeFile(fake, FAKE_SHERPA_TOKENS);
+    const whisperSpec = { id: "whisper-turbo", label: "Whisper Turbo", family: "whisper" as const, dir: modelDir, files: { encoder: "e", decoder: "d", tokens: "tokens.txt" } };
+    const copies = async () => (await readdir(dataDir)).filter((name) => name.startsWith("whisper-byte-tokens-"));
+    const run = async () => {
+      const engine = createWorkerEngine({ dir: dataDir, target: () => ({ spec: whisperSpec, language: "he", sherpa: fake }) });
+      try { return await engine.transcribe(new Uint8Array(3200)); } finally { engine.unload(); }
+    };
+    await tokens("a");
+    await run();
+    const first = await copies();
+    assert.equal(first.length, 1);
+    await tokens("b");
+    await run();
+    const second = await copies();
+    assert.equal(second.length, 1, "the old copy is removed");
+    assert.notEqual(second[0], first[0], "a changed model gets a new copy");
+    assert.deepEqual((await readdir(modelDir)).sort(), ["tokens.txt"], "nothing written next to the model");
+    const inModel = createWorkerEngine({ dir: modelDir, target: () => ({ spec: whisperSpec, language: "he", sherpa: fake }) });
+    await assert.rejects(inModel.transcribe(new Uint8Array(3200)), /model's folder/);
+    inModel.unload();
   });
 });
 
