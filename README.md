@@ -22,7 +22,7 @@ if you speak more than English). The plugin uses that model and that setting; it
 1. **The mic records in parts.** The app cuts the audio at a pause every 6 to 10 seconds. Each part is kept in the
    browser until your host has it on disk, then queued.
 2. **Parts are transcribed while you talk.** One shared engine on your host works through them in order, so when you
-   press Done only the last part is left. With Whisper Turbo that took about 1 second on an idle 8-core VM and 6 to 8
+   press Done only the last part is left. With Whisper Turbo that took about 1 second on an idle 12-core VM and 6 to 8
    seconds with every core busy. Silent parts are skipped, so Whisper can't make up words for them.
 3. **The text goes in at the cursor**, after what you'd already typed.
 
