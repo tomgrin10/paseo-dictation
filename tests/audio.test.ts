@@ -65,6 +65,18 @@ describe("audio", () => {
     assert.ok(rest && rest.length / SAMPLE_RATE > 2.9);
   });
 
+  test("a word's fading end stays with the word, so what's left after it is silent", () => {
+    // The sample clip's last word fades over 0.6 s (100 ms windows at RMS 0.013, 0.010, then under 0.006) before digital
+    // silence. Cut at the first quiet window, the next part held 50 ms of that fade: not silent, and Whisper made up
+    // text for it ("Thank you.", "… … …").
+    const cutter = new ChunkCutter();
+    const fade = join(tone(0.1, 0.018), tone(0.1, 0.0147), tone(0.3, 0.005));
+    const chunks = [...cutter.push(join(tone(7, 0.4), fade, silence(2)))];
+    assert.equal(chunks.length, 1);
+    const rest = cutter.flush()!;
+    assert.equal(isSilent(new Uint8Array(floatToPcm16(rest).buffer)), true, "only silence after the cut");
+  });
+
   test("cuts at 10 seconds when nobody pauses", () => {
     const cutter = new ChunkCutter();
     const chunks = [...cutter.push(tone(25, 0.4))];

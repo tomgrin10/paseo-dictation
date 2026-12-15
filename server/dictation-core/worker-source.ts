@@ -62,6 +62,11 @@ function textFromByteTokens(text) {
   }
   return new TextDecoder().decode(Uint8Array.from(bytes));
 }
+// Whisper fills silence with standalone dots ("The end. … … …"), and every Whisper part ends in silence (padForWhisper).
+// Dots on their own at the very end are dropped; dots attached to a word ("I don't know…") or inside the text stay.
+function dropTrailingDots(text) {
+  return text.replace(/(?:^|\s)(?:…|\.{3,})[….]*(?:\s+(?:…|\.{3,})[….]*)*\s*$/u, "");
+}
 try {
   const started = Date.now();
   const sherpa = require(config.sherpa);
@@ -91,7 +96,7 @@ lines.on("line", (line) => {
     recognizer.decode(stream);
     const result = recognizer.getResult(stream);
     const text = typeof result === "string" ? result : (result && result.text) || "";
-    send({ id: job.id, text: config.family === "whisper" ? textFromByteTokens(text) : text });
+    send({ id: job.id, text: config.family === "whisper" ? dropTrailingDots(textFromByteTokens(text)) : text });
   } catch (error) {
     send({ id: job.id, error: String(error && error.message || error) });
   }
