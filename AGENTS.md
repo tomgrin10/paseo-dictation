@@ -22,6 +22,10 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   `tests/core.test.ts`). Anything that asserts on events subscribes first and awaits the event itself (`watch` in
   `tests/core.test.ts`, `lineWhere` in `tests/socket.test.ts`), never polls `get()` or sleeps. Events always carry the
   live state, so the last event is always the final one.
+- **Core tests never assume engine speed.** The engine runs in the background on its own clock, so a test waits
+  for the state it needs (`until`, `watch`) before the next step, and `failNext(n, fill)` names the audio that fails, so
+  a failure never lands on an earlier recording still in line (the 12-15 macOS failure of "only inserted text older
+  than 24 h is deleted"). Check new core tests with a slowed fake engine (a 30 ms wait in `transcribe`).
 - **RPC and subscription names pass the SDK's check.** Paseo validates every `defineRpc`/`defineSubscription` name
   (lowercase letters, digits, `.`, `_`, `-`) and refuses the whole plugin at install on a bad one
   (`dictation.queueWatch`, 2026-12-15). `tests/plugin.test.ts` loads `shared/contracts.ts` and runs each contract back
