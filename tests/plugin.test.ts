@@ -20,6 +20,21 @@ async function files(dir: string): Promise<string[]> {
 }
 
 describe("plugin", () => {
+  test("every RPC and subscription name passes the SDK's own check (Paseo refuses the plugin at install otherwise)", async () => {
+    // Loading the contracts runs @getpaseo/plugin's defineRpc/defineSubscription, which throw on a bad name (lowercase,
+    // digits, ".", "_", "-"): 'dictation.queueWatch' passed every test and failed only at install (2026-12-15).
+    const contracts = await import("../shared/contracts.ts");
+    const { defineRpc, defineSubscription } = await import("@getpaseo/plugin");
+    const defined = Object.entries(contracts).filter(([, value]) => value && typeof value === "object" && typeof (value as { name?: unknown }).name === "string" && "input" in (value as object));
+    assert.ok(defined.length >= 10, "found the contracts");
+    for (const [key, value] of defined) {
+      const contract = value as { name: string; output?: unknown; event?: unknown };
+      // Again through the SDK, so a contract made some other way is checked too, and the rule can't drift from install.
+      assert.doesNotThrow(() => ("event" in contract ? defineSubscription(contract as never) : defineRpc(contract as never)), `${key}: "${contract.name}"`);
+      assert.equal(contract.name, contract.name.trim(), `${key}: no spaces around the name`);
+    }
+  });
+
   test("manifest and package agree, and every listed image exists", async () => {
     const manifest = JSON.parse(await read("paseo-plugin.json"));
     const pkg = JSON.parse(await read("package.json"));
