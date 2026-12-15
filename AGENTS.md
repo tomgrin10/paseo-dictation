@@ -63,6 +63,20 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   catalog that Paseo already downloaded keep using Paseo's files, and the plugin never deletes those. A download
   resumes (Range) or restarts safely, checks the catalog's size and sha256, writes to a temp file and unpacks into a
   temp folder, then renames into place; one at a time; https only. `tests/models.test.ts` covers each of these.
+- **Whisper never gets a part without trailing silence.** sherpa-onnx stops Whisper after 6 tokens per second of audio
+  (`csrc/offline-whisper-greedy-search-decoder.cc:193`, v1.12.28), and Hebrew needs 7 to 10, so dense Hebrew was cut off
+  mid-word. The worker adds 10 s of silence to every Whisper part (at most 29 s in all) and sets `tailPaddings` to 50, so
+  the encoder runs on about as many frames as before. Any new path that hands audio to a Whisper recognizer goes through
+  `padForWhisper` with that recognizer config. The "whisper token cap" tests in
+  `tests/engine.test.ts` run the real worker against a stand-in sherpa with the same cap.
+- **Whisper text is decoded from bytes in the worker.** sherpa-onnx strips invalid UTF-8 from each Whisper token on its
+  own (`csrc/offline-recognizer-impl.cc:863`), and Whisper's byte-level tokens split many Hebrew letters in two, so
+  those letters vanished. The worker hands sherpa a copy of the tokens file where each byte is the character
+  U+E000+byte (`byteTokensFile`) and turns the text back into bytes (`textFromByteTokens`). Never point a Whisper
+  recognizer at the model's own tokens file. The copy lives in the plugin's data dir (the engine's `dir`), named by the
+  hash of the model's tokens file, so a changed model gets a new copy and old copies are removed; the worker refuses to
+  write it inside the model's folder (Paseo's files stay untouched). Tests: "whisper tokens that split a letter" in
+  `tests/engine.test.ts`.
 - **The mic**: web mic in `client/web.ts` (desktop app and browsers). Phones get no mic for plugins yet:
   `client/capture.ts` feature-detects `recordAudio(onPcm, signal)` on the client context by that exact name (proposed in
   getpaseo/paseo#13375: 16 kHz PCM16, rejects `{reason: "busy"}` while Paseo's dictation has the mic). Never depend on
