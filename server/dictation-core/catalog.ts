@@ -26,6 +26,14 @@ export interface LanguageChoice {
   code: string;
   /** The languages this choice understands. */
   covers: string[];
+  /**
+   * A second model this choice runs beside the main one, and when it re-decodes a part. "non-latin": the main model
+   * decodes first; a part whose text isn't Latin script is decoded again by the helper (Hebrew + English, 12-15
+   * benchmark). The helper is an ordinary catalog entry, downloaded on the first pick of this choice.
+   */
+  helper?: { model: string; route: "non-latin" };
+  /** Benchmark-backed: the choice Settings offers first, marked as recommended. */
+  recommended?: boolean;
 }
 
 /** Where a model's files come from: one release archive (extracted), or files fetched one by one. */
@@ -54,6 +62,8 @@ export interface CatalogEntry {
   source: ModelSource;
   /** In Paseo's own catalog: files Paseo downloaded are used in place, never downloaded twice. */
   paseo?: boolean;
+  /** Who made it and under which license, shown with the model wherever it's offered. */
+  credit?: { name: string; license: string; url: string };
 }
 
 const SHERPA_RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models";
@@ -78,8 +88,15 @@ const PARAKEET_V3_LANGUAGES = ["bg", "hr", "cs", "da", "nl", "en", "et", "fi", "
  * be told "one of these two": several languages means detect.
  */
 function whisperChoices(languages: string[]): LanguageChoice[] {
-  return [{ id: "auto", code: "", covers: languages }, ...languages.map((code) => ({ id: code, code, covers: [code] }))];
+  return [{ id: "auto", code: "", covers: languages }, HEBREW_ENGLISH, ...languages.map((code) => ({ id: code, code, covers: [code] }))];
 }
+
+/**
+ * Hebrew + English (12-15 benchmark): Whisper decodes each part, and a part whose text isn't Latin script is decoded
+ * again by ivrit.ai's Hebrew model. Hebrew WER 34.8% → 21.0%, English stays 4.3%. The routing lives in the engine.
+ */
+const HEBREW_ENGLISH: LanguageChoice = { id: "he+en", code: "", covers: ["he", "en"], helper: { model: "ivrit-zipformer-he", route: "non-latin" }, recommended: true };
+const IVRIT = "https://huggingface.co/ivrit-ai/zipformer2-66m-streaming-he/resolve/ee769a2a13b887f91572eec349458bfb0fe79e7a/sherpa-onnx";
 /** A model that detects among its languages and can't be told which one. */
 const detects = (languages: string[]): LanguageChoice[] => [{ id: "auto", code: "", covers: languages }];
 /** A one-language model. */
@@ -130,6 +147,25 @@ export const CATALOG: CatalogEntry[] = [
     ...release("sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09", 165_783_878, "7305f7905bfcf77fa0b39388a313f3da35c68d971661a65475b56fb2162c8e63"),
   },
 ];
+
+CATALOG.push({
+  id: "ivrit-zipformer-he", label: "Hebrew (ivrit.ai)", family: "online_transducer",
+  description: "Hebrew only. Small and fast; pairs with Whisper for Hebrew + English.",
+  files: { encoder: "encoder.int8.onnx", decoder: "decoder.int8.onnx", joiner: "joiner.int8.onnx", tokens: "tokens.txt" },
+  folder: "ivrit-zipformer2-66m-streaming-he", handles: ["he"], choices: only("he"), bytes: 72_316_960,
+  source: { files: [
+    { name: "encoder.int8.onnx", url: `${IVRIT}/encoder.int8.onnx`, bytes: 70_478_964, sha256: "6c6febcb74a09435315a1d872a6539f6e7fc2c333533f14c74edc0e85c49ffcd" },
+    { name: "decoder.int8.onnx", url: `${IVRIT}/decoder.int8.onnx`, bytes: 1_049_105, sha256: "feb03e7c8aa761593a9284a6fa1e91259be3702de75f630062256c1a59c5a906" },
+    { name: "joiner.int8.onnx", url: `${IVRIT}/joiner.int8.onnx`, bytes: 771_805, sha256: "1d2c6d8e6dabc5eb52de52e95718e9bdfbffbfe7ead3808fb5ffd74e83bd9cae" },
+    { name: "tokens.txt", url: `${IVRIT}/tokens.txt`, bytes: 17_086, sha256: "e4ebb5e72a6aeef47437a55fa2308ebbedb7c51c557de7a89bf965c23ea9af4a" },
+  ] },
+  credit: { name: "ivrit.ai", license: "CC BY 4.0", url: "https://huggingface.co/ivrit-ai/zipformer2-66m-streaming-he" },
+});
+
+/** The models a choice needs beside the main one (Hebrew + English needs ivrit.ai's Hebrew model). */
+export function helperOf(choice: LanguageChoice | undefined, catalog: CatalogEntry[] = CATALOG): CatalogEntry | undefined {
+  return choice?.helper ? catalogEntry(choice.helper.model, catalog) : undefined;
+}
 
 export function catalogEntry(id: string, catalog: CatalogEntry[] = CATALOG): CatalogEntry | undefined {
   return catalog.find((entry) => entry.id === id);

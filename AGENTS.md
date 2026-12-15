@@ -32,12 +32,13 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   a second test). The model download (`server/dictation-core/download.ts`) is one: https only (plain http only to
   127.0.0.1, in tests), it imports only `node:` modules and the model list, never sees audio, and only
   `server/service.ts` imports it.
-- **One engine, memory budget no more than one Whisper Turbo** (coordinator, 12-15). One shared worker process per
+- **One engine, memory budget about one Whisper Turbo + 70 MB** (coordinator, 12-15: Turbo plus ivrit.ai's Hebrew
+  model for Hebrew + English). One shared worker process per
   Paseo home (`server/dictation-core/engine.ts`), never per agent and never a second copy per plugin. It runs
   `sherpa-onnx-node` from Paseo's own install (resolved from the plugin process's entry, `process.argv[1]`). 4 threads,
   loaded on first use, unloaded after 10 idle minutes. `PASEO_DICTATION_LAUNCH` (a command prefix) can start it in its
-  own cgroup; see README. No two single-language models side by side: Tom mixes Hebrew and English inside one sentence,
-  and routing parts by language misfires mid-sentence.
+  own cgroup; see README. A second model loads only as a language choice's `helper` (Hebrew + English), with the main
+  one and in the same worker; never two main models, never one per plugin.
 - **Switching models.** Starts are serialized (`start()` in `engine.ts`). When the model or language in effect differs
   from the loaded worker's (`targetKey`), the old worker finishes the parts it was already sent, exits, and only then
   the new one loads; parts not sent yet run on the new model. Nothing is re-run and nothing is lost
@@ -47,7 +48,11 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   transducers, streaming zipformer, SenseVoice, ...), files, the languages it handles, its language choices, size and
   where its files come from. A model is one or more files plus its languages. A new model is one entry; Settings, the
   live bar and the tools list it with no other change. A language choice is `auto` (detect), one code (`he`), or a mix
-  (`he+en`) only where a benchmark shows the model handles it. Whisper can only force one code or detect among all its
+  (`he+en`) only where a benchmark backs it. Hebrew + English (12-15 benchmark: Hebrew WER 34.8% → 21.0%, English stays
+  4.3%) is Whisper plus a `helper` choice: ivrit.ai's Hebrew zipformer (72 MB, CC BY 4.0, credited wherever it's offered)
+  re-decodes the parts Whisper's routing sends it (`route`, measured and owned by the routing engine, never the UI).
+  Until the helper is downloaded, Whisper runs alone, detecting (`helperMissing`), so the mic never breaks; picking the
+  choice plans the helper's download (Settings: the size and a Download button; tools: a planId). Whisper can only force one code or detect among all its
   languages. A model's `defaultChoice` is set only from benchmark data (the mixed Hebrew + English table), never by
   guess; `tests/models.test.ts` checks there's none until then.
 - **Which model runs**: this plugin's choice (`model`, `language` in `<PASEO_HOME>/dictation/settings.json`, through

@@ -30,6 +30,8 @@ export function describeSettings(settings: DictationSettings): string {
     `Model: ${e.label ?? "none"}${settings.model ? " (this plugin's choice)" : e.from === "paseo" ? " (Paseo's dictation setting)" : e.label ? " (the first downloaded)" : ""}`,
     `Language: ${e.languageLabel ?? "none"}${settings.language ? "" : " (not chosen; follows Paseo's setting)"}`,
     ...(e.mismatch ? [`Note: ${e.mismatch}`] : []),
+    ...(e.helper ? [`With: ${e.helper} (re-decodes the parts that aren't Latin script)`] : []),
+    ...(e.needs ? [`Needs: ${e.needs.label} (${megabytes(e.needs.bytes)}) for ${e.languageLabel ?? "this language"}; until it's downloaded the model detects on its own. Plan it with dictation_models download "${e.needs.id}".`] : []),
     ...(e.problem ? [`Problem: ${e.problem}`] : []),
     `Main button: ${ACTION_WORDS[settings.mainAction]}; Enter while recording: ${ACTION_WORDS[settings.enterKey]}`,
     "Models (id · name · size · files · languages):",
@@ -158,6 +160,12 @@ export function dictationTools(service: DictationService, now: () => number = Da
       }),
       async execute(patch, context) {
         const settings = await service.setDictationSettings(patch, `agent ${context?.agent?.id ?? "unknown"}`);
+        // A choice that needs a second model (Hebrew + English) plans its download too; it starts only on confirm.
+        const needs = settings.effective.needs;
+        if (needs) {
+          const plan = planned("download", needs.id);
+          return { text: `Saved.\n${describeSettings(settings)}\n${plan.summary}\nTo start it, call dictation_models with download "${needs.id}" and planId "${plan.planId}".`, structuredContent: { ...settings, planId: plan.planId } };
+        }
         return { text: `Saved.\n${describeSettings(settings)}`, structuredContent: settings };
       },
     }),
