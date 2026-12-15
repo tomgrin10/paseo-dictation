@@ -10,7 +10,7 @@ import { useReducedMotion, Spinner } from "./motion";
 import { DictationSession, type SendResult, type SessionApi, type SessionView } from "./session";
 import { clock, joinPrompt, tail } from "./text";
 import { tabular, withAlpha, type Theme } from "./theme";
-import { downloadFile, mirror, paneHasAttachments } from "./web";
+import { captureEnter, downloadFile, mirror, paneHasAttachments } from "./web";
 
 export const TOGGLE_ACTION = "toggle";
 export const CANCEL_ACTION = "cancel";
@@ -133,6 +133,8 @@ export function MicItem({ theme, host, layout }: PluginComposerItemProps) {
   useActionHandler(CANCEL_ACTION, () => { void session.cancel(); }, { scope, enabled: !inChat && live });
   // A new agent's box can't be sent from a plugin: Enter puts the text in the box, and Paseo's Enter sends it.
   useActionHandler(SEND_ACTION, () => { void session.stop(); }, { scope, enabled: !inChat && live });
+  const here = useRef<View>(null);
+  useEffect(() => (!inChat && live ? captureEnter(here.current, () => { void session.stop(); }) : undefined), [inChat, live, session]);
   if (!canRecord()) return null;
   if (inChat || view.phase === "idle") {
     const icon = live ? "Square" : view.phase === "transcribing" ? "Loader" : "Mic";
@@ -141,7 +143,7 @@ export function MicItem({ theme, host, layout }: PluginComposerItemProps) {
         disabled={view.phase === "transcribing"} onPress={() => { if (live) void session.stop(); else if (!session.busy) start(); }} theme={theme} compact={layout.compact} />
     </View>;
   }
-  return <SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} send={null} />;
+  return <View ref={here}><SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} send={null} /></View>;
 }
 
 /** The live bar above an agent chat's message box: always on screen while you dictate. */
@@ -173,6 +175,10 @@ export function MicFooter({ theme, host, layout, agentId }: PluginChatFooterItem
   };
   const stopAndSend = () => { void session.stop({ send }); };
   useActionHandler(SEND_ACTION, stopAndSend, { scope, enabled: live && Boolean(composer) });
+  const latestSend = useRef(stopAndSend);
+  latestSend.current = stopAndSend;
+  const canSend = live && Boolean(composer);
+  useEffect(() => (canSend ? captureEnter(here.current, () => latestSend.current()) : undefined), [canSend]);
   useActionHandler(TOGGLE_ACTION, () => {
     if (session.busy) { void session.stop(); return; }
     entry.target.current = composer ?? null;
