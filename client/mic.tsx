@@ -16,7 +16,7 @@ import { doneFraction } from "./wave.ts";
 import { DictationSession, randomId, type SendResult, type SessionView } from "./session";
 import { clock, joinPrompt } from "./text";
 import { withAlpha, type Theme } from "./theme";
-import { canSaveFiles, captureEnter, desktopHost, downloadFile, insertNearBox, mirror, paneHasAttachments, TOOLBAR_MIC, watchRailWidth, watchRowWidth, watchToolbarMic } from "./web";
+import { canSaveFiles, captureEnter, desktopHost, downloadFile, insertNearBox, mirror, paneHasAttachments, TOOLBAR_MIC, watchRailWidth, watchToolbarMic } from "./web";
 
 export const TOGGLE_ACTION = "toggle";
 export const CANCEL_ACTION = "cancel";
@@ -281,10 +281,6 @@ export function MicNewWorkspace({ theme, host, layout }: PluginNewWorkspaceItemP
   // when the row squeezes it below that, it goes to its short form (no live words, no shortcut hint) so it never
   // spills over the launch control. Phones stack the fields, so it gets the whole width there.
   const [tight, setTight] = useState(false);
-  // A narrow setup row (a 600 px window): the short form, and at most half the row, so the setup fields keep theirs.
-  const [row, setRow] = useState(0);
-  useEffect(() => watchRowWidth(probe.current, setRow), []);
-  const narrow = row > 0 && row < 2 * FULL_BAR;
   useEffect(() => { if (view.phase === "idle") setTight(false); }, [view.phase]);
   // Only for a recording that started in a New workspace composer; a chat's has its own bar.
   const mine = entry.target.current?.context === "new-workspace" || entry.onNewWorkspace.current;
@@ -297,11 +293,11 @@ export function MicNewWorkspace({ theme, host, layout }: PluginNewWorkspaceItemP
   if ((view.phase === "idle" || !mine) && !items.length && !landed.length && !tap) return anchor;
   const content = <>
     <Rows entry={entry} items={items} landed={landed} theme={theme} compact={layout.compact} wav={wav} />
-    {mine ? <SessionBar entry={entry} view={view} where={where} wav={wav} theme={theme} layout={layout} inline={(tight || narrow) && !layout.compact} send={null} stop={() => void entry.session.stop({ intent: "edit", target: NEW_WORKSPACE_BOX })} idle={tap} /> : tap}
+    {mine ? <SessionBar entry={entry} view={view} where={where} wav={wav} theme={theme} layout={layout} inline={tight && !layout.compact} send={null} stop={() => void entry.session.stop({ intent: "edit", target: NEW_WORKSPACE_BOX })} idle={tap} /> : tap}
   </>;
   if (layout.compact) return <>{anchor}<View style={{ width: "100%" }}>{content}</View></>;
   return <>{anchor}<View onLayout={(event) => { if (!tight && event.nativeEvent.layout.width < FULL_BAR - 1) setTight(true); }}
-    style={narrow ? { flexShrink: 1, minWidth: 0, width: row / 2 } : tight ? { flexShrink: 0, alignItems: "flex-start" } : { width: FULL_BAR, flexShrink: 1, minWidth: 0 }}>{content}</View></>;
+    style={tight ? { flexShrink: 0, alignItems: "flex-start" } : { width: FULL_BAR, flexShrink: 1, minWidth: 0 }}>{content}</View></>;
 }
 const FULL_BAR = 340;
 

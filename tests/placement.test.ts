@@ -82,19 +82,3 @@ describe("a failed row on a phone says what happened", () => {
   });
 });
 
-describe("New workspace: the bar shares a narrow row", () => {
-  // At 600 px the setup row (project, host, directory, what to launch) is ~360 px wide, and a 340 px bar
-  // squeezed those chips to nothing. In a narrow row the bar takes its short form and at most half the row.
-  test("the item measures its row and caps the bar to half of it when narrow", async () => {
-    const item = body(await read("client/mic.tsx"), "MicNewWorkspace");
-    assert.match(item, /watchRowWidth\(/);
-    assert.match(item, /row < 2 \* FULL_BAR/);
-    assert.match(item, /width: row \/ 2 }/, "the bar fills its half and shrinks inside it, never sized by its content");
-    assert.doesNotMatch(item, /narrow \? \{[^}]*alignItems: "flex-start"/, "flex-start let the bar overflow its half");
-  });
-
-  test("the row is measured in client/web.ts (the only DOM code)", async () => {
-    const web = await read("client/web.ts");
-    assert.match(web, /export function watchRowWidth\(/);
-  });
-});
