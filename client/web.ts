@@ -139,6 +139,8 @@ function paneOf(node: unknown): Any {
  */
 export function captureEnter(node: unknown, onEnter: () => void): () => void {
   if (!isWeb || typeof g.addEventListener !== "function") return () => undefined;
+  // On a touch screen Enter in the box is a new line, not send: leave it alone there.
+  if (g.matchMedia?.("(pointer: coarse)")?.matches) return () => undefined;
   const listener = (event: Any) => {
     if (event.key !== "Enter" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
     const pane = paneOf(node);

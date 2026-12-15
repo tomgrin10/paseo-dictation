@@ -22,7 +22,8 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   it: without it the mic just doesn't show on a phone. The shape may change in review; keep the adapter in one place.
 - Shortcut: `Mod+Alt+D` (stops into the box, like the pencil), Enter sends and Escape cancels while recording. Paseo's
   box handles Enter itself (it would send the typed text alone), so Enter is taken in the capture phase, scoped to the
-  dictating pane (`captureEnter` in `client/web.ts`), not with a keybinding. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
+  dictating pane (`captureEnter` in `client/web.ts`), not with a keybinding. Not on touch screens, where Enter
+  in the box is a new line. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
   it over; the harness checked); users can swap them in Settings → Shortcuts.
 - Every action a person has (Retry, Download, Delete, Send, status) is also an agent tool (`server/tools.ts`).
 - **The live bar matches Paseo's own dictation**: X cancels, the pencil puts the text in the box to edit, Send (Enter)
