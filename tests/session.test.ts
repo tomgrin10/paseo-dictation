@@ -7,12 +7,13 @@ const summary = (id: string, patch: Partial<RecordingSummary> = {}): RecordingSu
 const wait = () => new Promise((resolve) => setTimeout(resolve, 5));
 async function until(check: () => boolean) { for (let i = 0; i < 300; i++) { if (check()) return; await wait(); } throw new Error("timed out"); }
 
-function harness(options: { chunkFailures?: number; micError?: Error; insert?: boolean } = {}) {
+function harness(options: { chunkFailures?: number; micError?: Error; insert?: boolean; silentAfterMs?: number; now?: () => number } = {}) {
   const calls: string[] = [];
   const sent: number[] = [];
   const mirrored = new Set<string>();
   let failures = options.chunkFailures ?? 0;
   let feed: ((samples: Float32Array, rate: number) => void) | null = null;
+  let end: ((problem: string | null) => void) | null = null;
   let micOpen = false;
   const inserted: string[] = [];
   const api: SessionApi = {
@@ -29,9 +30,12 @@ function harness(options: { chunkFailures?: number; micError?: Error; insert?: b
     host: "dev-box",
     newId: () => "rec123456",
     uploadBackoffMs: () => 1,
-    async openMic(onAudio) {
+    ...(options.silentAfterMs ? { silentAfterMs: options.silentAfterMs } : {}),
+    ...(options.now ? { now: options.now } : {}),
+    async openMic(onAudio, _onLevel, onEnded) {
       if (options.micError) throw options.micError;
       feed = onAudio;
+      end = onEnded;
       micOpen = true;
       return { stop() { micOpen = false; } };
     },
@@ -43,7 +47,7 @@ function harness(options: { chunkFailures?: number; micError?: Error; insert?: b
     for (let i = 0; i < samples.length; i++) samples[i] = 0.3 * Math.sin(i / 7);
     for (let i = 0; i < samples.length; i += 4096) feed!(samples.subarray(i, i + 4096), rate);
   };
-  return { session, calls, sent, mirrored, inserted, speak, micOpen: () => micOpen };
+  return { session, calls, sent, mirrored, inserted, speak, micOpen: () => micOpen, endMic: (problem: string | null) => end!(problem) };
 }
 
 describe("dictation session", () => {
@@ -131,5 +135,93 @@ describe("dictation session", () => {
     await h.session.start();
     h.session.apply({ id: "someone-else", state: "done", text: "not mine", pending: 0 });
     assert.equal(h.session.state.text, "");
+  });
+
+  // The mic can end on its own: a phone locks, a call or Siri takes it, a headset goes away, the permission is
+  // revoked. The recording stops there, what was said is kept and transcribed, and the bar never says
+  // "Listening" over a dead mic.
+  describe("the mic can end on its own", () => {
+    test("mid-recording: stop, keep and transcribe what was said, and say why", async () => {
+      const h = harness();
+      await h.session.start();
+      h.speak(14);
+      h.endMic("The recording stopped when the screen locked. What you said is kept.");
+      await until(() => h.calls.some((call) => call.startsWith("finish")));
+      assert.equal(h.micOpen(), false);
+      assert.deepEqual(h.sent, [0, 1], "the 10 s part and the rest");
+      assert.equal(h.session.state.phase, "transcribing");
+      assert.match(h.session.state.ended ?? "", /screen locked/);
+      h.session.apply({ id: "rec123456", state: "done", text: "what I said", pending: 0 });
+      assert.deepEqual(h.inserted, ["what I said"]);
+    });
+
+    test("before any audio: an error, not an empty recording", async () => {
+      const h = harness();
+      await h.session.start();
+      h.endMic("Allow the microphone for Paseo in Settings.");
+      await until(() => h.session.state.phase === "error");
+      assert.equal(h.session.state.message, "Allow the microphone for Paseo in Settings.");
+      assert.equal(h.micOpen(), false);
+      await until(() => h.calls.includes("cancel"));
+    });
+
+    test("a quiet end (the app stopped it) still keeps what was said", async () => {
+      const h = harness();
+      await h.session.start();
+      h.speak(3);
+      h.endMic(null);
+      await until(() => h.calls.some((call) => call.startsWith("finish")));
+      assert.equal(h.session.state.phase, "transcribing");
+      assert.ok(h.session.state.ended, "the bar still says it stopped on its own");
+    });
+
+    test("an end after Done or cancel changes nothing", async () => {
+      const h = harness();
+      await h.session.start();
+      h.speak(2);
+      await h.session.cancel();
+      h.endMic("late");
+      await wait();
+      assert.equal(h.session.state.phase, "idle");
+      assert.ok(!h.calls.some((call) => call.startsWith("finish")));
+    });
+
+    test("no audio for a while (the page came back with the mic gone quiet): stop and keep", async () => {
+      const h = harness({ silentAfterMs: 40 });
+      await h.session.start();
+      h.speak(3);
+      await until(() => h.calls.some((call) => call.startsWith("finish")));
+      assert.equal(h.micOpen(), false);
+      assert.match(h.session.state.ended ?? "", /stopped/i);
+    });
+
+    test("the note stays after the text goes in, until the next start or dismiss", async () => {
+      const h = harness();
+      await h.session.start();
+      h.speak(3);
+      h.endMic("The recording stopped when the screen locked or another app took the mic. What you said is kept.");
+      await until(() => h.calls.some((call) => call.startsWith("finish")));
+      h.session.apply({ id: "rec123456", state: "done", text: "what I said", pending: 0 });
+      assert.equal(h.session.state.phase, "idle");
+      assert.match(h.session.state.ended ?? "", /screen locked/);
+      h.session.dismiss();
+      assert.equal(h.session.state.ended, null);
+      h.endMic("again");
+      await h.session.start();
+      assert.equal(h.session.state.ended, null);
+    });
+
+    test("a page frozen behind the lock screen gets the full wait after it comes back", async () => {
+      let clock = 0;
+      const h = harness({ silentAfterMs: 400, now: () => clock });
+      await h.session.start();
+      h.speak(1);
+      clock += 60_000; // an hour-long freeze shows up as one huge jump between two ticks
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      assert.equal(h.session.state.phase, "recording", "not stopped the moment the page wakes");
+      h.speak(1); // the mic resumed
+      for (let i = 0; i < 10; i++) { clock += 100; await new Promise((resolve) => setTimeout(resolve, 100)); if (h.session.state.phase !== "recording") break; }
+      assert.equal(h.session.state.phase, "transcribing", "real silence after waking still stops it");
+    });
   });
 });

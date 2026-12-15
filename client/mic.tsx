@@ -182,7 +182,7 @@ function SessionBar({ entry, view, wav, theme, layout }: { entry: Shared; view: 
     const left = view.pending > 1 ? ` · ${view.pending} parts left` : "";
     return <>{watch}<Bar theme={theme}>
       <Spinner color={c.foregroundMuted} size={12} label="Transcribing" />
-      <Text numberOfLines={1} style={{ ...t.meta, flexShrink: 1 }}>{view.saved ? `Still transcribing, your recording is saved${left}` : "Saving your recording…"}</Text>
+      <Text numberOfLines={2} style={{ ...t.meta, flexShrink: 1 }}>{view.ended ?? (view.saved ? `Still transcribing, your recording is saved${left}` : "Saving your recording…")}</Text>
     </Bar></>;
   }
 

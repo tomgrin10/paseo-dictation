@@ -18,6 +18,8 @@ export interface SessionView {
   message: string | null;
   /** True once every chunk is on the server's disk. */
   saved: boolean;
+  /** Why the recording stopped on its own (the phone locked, a call or another app took the mic); null when you stopped it. */
+  ended: string | null;
 }
 
 export interface SessionApi {
@@ -36,8 +38,12 @@ export interface Mic {
 
 export interface SessionDeps {
   api: SessionApi;
-  /** Opens the mic: audio at any rate, and a 0–1 level. Throws plain words when it can't. */
-  openMic(onAudio: (samples: Float32Array, rate: number) => void, onLevel: (level: number) => void): Promise<Mic>;
+  /**
+   * Opens the mic: audio at any rate, and a 0–1 level. Throws plain words when it can't. `onEnded` says the mic
+   * ended on its own (the phone locked, a call or another app took it, the permission went): plain words, or null
+   * for a quiet end. It may come any time after the mic opens, even before any audio.
+   */
+  openMic(onAudio: (samples: Float32Array, rate: number) => void, onLevel: (level: number) => void, onEnded: (problem: string | null) => void): Promise<Mic>;
   mirror: { put(chunk: { host: string; id: string; seq: number; pcm: Uint8Array; final: boolean }): Promise<void>; drop(chunk: { host: string; id: string; seq: number }): Promise<void> };
   host: string;
   /** Puts the final text in the text box. Returns false when the box is gone. */
@@ -46,9 +52,16 @@ export interface SessionDeps {
   /** Wait before upload retry number `attempt`. */
   uploadBackoffMs?: (attempt: number) => number;
   now?: () => number;
+  /** No audio for this long while recording means the mic went quiet for good (a page back from the lock screen). */
+  silentAfterMs?: number;
 }
 
-const IDLE: SessionView = { phase: "idle", id: null, text: "", seconds: 0, level: 0, pending: 0, message: null, saved: true };
+/** Said when the mic went quiet with no reason given. */
+export const MIC_WENT_QUIET = "The mic stopped sending sound, so the recording stopped there. What you said is kept.";
+/** Said when the page came back and the mic didn't (a phone's lock screen, a call, another app). */
+export const MIC_TAKEN = "The recording stopped when the screen locked or another app took the mic. What you said is kept.";
+
+const IDLE: SessionView = { phase: "idle", id: null, text: "", seconds: 0, level: 0, pending: 0, message: null, saved: true, ended: null };
 
 export function randomId(): string {
   const bytes = new Uint8Array(12);
@@ -68,6 +81,8 @@ export class DictationSession {
   private serverPending = 0;
   private finished = false;
   private generation = 0;
+  private silence = 0;
+  private watchdog: ReturnType<typeof setInterval> | null = null;
 
   private readonly deps: SessionDeps;
   constructor(deps: SessionDeps) { this.deps = deps; }
@@ -98,10 +113,19 @@ export class DictationSession {
     }).catch(() => undefined);
     try {
       await this.deps.api.start({ id });
-      const mic = await this.deps.openMic((samples, rate) => this.onAudio(generation, samples, rate), (level) => { if (generation === this.generation) this.set({ level }); });
+      let endedEarly: { problem: string | null } | null = null;
+      let opened = false;
+      const mic = await this.deps.openMic(
+        (samples, rate) => this.onAudio(generation, samples, rate),
+        (level) => { if (generation === this.generation) this.set({ level }); },
+        (problem) => { if (opened) void this.ended(generation, problem); else endedEarly = { problem }; },
+      );
+      opened = true;
       if (generation !== this.generation) { mic.stop(); return; }
       this.mic = mic;
       this.set({ phase: "recording" });
+      this.watch(generation);
+      if (endedEarly) await this.ended(generation, (endedEarly as { problem: string | null }).problem);
     } catch (error) {
       if (generation !== this.generation) return;
       this.set({ phase: "error", message: error instanceof Error ? error.message : String(error) });
@@ -109,8 +133,52 @@ export class DictationSession {
     }
   }
 
+  /** The mic ended on its own: keep and transcribe what was said; with nothing said yet, it's an error. */
+  private async ended(generation: number, problem: string | null): Promise<void> {
+    if (generation !== this.generation || this.view.phase !== "recording") return;
+    if (this.samples === 0) {
+      const id = this.view.id;
+      this.generation++;
+      this.unwatch();
+      this.mic?.stop();
+      this.mic = null;
+      this.set({ phase: "error", level: 0, message: problem ?? MIC_WENT_QUIET.replace(" What you said is kept.", "") });
+      if (id) void this.deps.api.cancel({ id }).catch(() => undefined);
+      return;
+    }
+    // TODO(#5/#6): once intents exist, this self-stop hands the text over as "edit", never "send".
+    await this.stop(problem ?? MIC_WENT_QUIET);
+  }
+
+  /**
+   * While recording, notice a mic that went quiet without saying so. Silence is counted in awake time only (each tick
+   * adds at most two tick lengths), so a page frozen behind a phone's lock screen gets the full limit after it comes
+   * back, for the mic to resume, before the recording stops.
+   */
+  private watch(generation: number) {
+    this.unwatch();
+    const limit = this.deps.silentAfterMs ?? 6_000;
+    const now = this.deps.now ?? Date.now;
+    const tick = Math.max(10, Math.min(1_000, limit / 4));
+    let last = now();
+    this.silence = 0;
+    this.watchdog = setInterval(() => {
+      if (generation !== this.generation || this.view.phase !== "recording") { this.unwatch(); return; }
+      const at = now();
+      this.silence += Math.min(at - last, tick * 2);
+      last = at;
+      if (this.silence >= limit) void this.ended(generation, MIC_WENT_QUIET);
+    }, tick);
+  }
+
+  private unwatch() {
+    if (this.watchdog) clearInterval(this.watchdog);
+    this.watchdog = null;
+  }
+
   private onAudio(generation: number, samples: Float32Array, rate: number) {
     if (generation !== this.generation || this.view.phase !== "recording") return;
+    this.silence = 0;
     const audio = resampleTo16k(samples, rate);
     this.samples += audio.length;
     for (const chunk of this.cutter.push(audio)) this.send(chunk, false);
@@ -145,17 +213,18 @@ export class DictationSession {
     });
   }
 
-  /** Stop recording; the text goes in the box when the last part is transcribed. */
-  async stop(): Promise<void> {
+  /** Stop recording; the text goes in the box when the last part is transcribed. `note` says why it stopped early. */
+  async stop(note?: string): Promise<void> {
     if (this.view.phase === "starting") { await this.cancel(); return; }
     if (this.view.phase !== "recording") return;
+    this.unwatch();
     this.mic?.stop();
     this.mic = null;
     const rest = this.cutter.flush();
     if (rest && rest.length > 1600) this.send(rest, true);
     const id = this.view.id!;
     const total = this.seq;
-    this.set({ phase: "transcribing", level: 0 });
+    this.set({ phase: "transcribing", level: 0, ended: note ?? null });
     await this.uploads;
     if (this.view.id !== id) return;
     try {
@@ -170,6 +239,7 @@ export class DictationSession {
   async cancel(): Promise<void> {
     const id = this.view.id;
     this.generation++;
+    this.unwatch();
     this.mic?.stop();
     this.mic = null;
     this.set({ ...IDLE });
@@ -189,8 +259,9 @@ export class DictationSession {
     }
   }
 
+  /** Clears a finished bar, and the note on why the mic ended. */
   dismiss(): void {
-    if (this.busy) return;
+    if (this.busy) { if (this.view.ended) this.set({ ended: null }); return; }
     this.generation++;
     this.set({ ...IDLE });
   }
@@ -207,10 +278,12 @@ export class DictationSession {
     if (event.state === "done" && this.finished && this.view.phase === "transcribing") {
       const text = event.text.trim();
       const id = event.id;
-      if (!text) { this.set({ ...IDLE }); void this.deps.api.inserted({ id }).catch(() => undefined); return; }
+      // A note on why the mic ended stays until the next start() or dismiss(), so the bar can still say it.
+      const ended = this.view.ended;
+      if (!text) { this.set({ ...IDLE, ended }); void this.deps.api.inserted({ id }).catch(() => undefined); return; }
       if (this.deps.insert(text)) {
         void this.deps.api.inserted({ id }).catch(() => undefined);
-        this.set({ ...IDLE });
+        this.set({ ...IDLE, ended });
       } else {
         this.set({ phase: "done", text, message: "The text box closed before the text was ready. It's in Settings → Dictation." });
       }

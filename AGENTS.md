@@ -20,6 +20,13 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   `client/capture.ts` feature-detects `recordAudio(onPcm, signal)` on the client context by that exact name (proposed in
   getpaseo/paseo#13375: 16 kHz PCM16, rejects `{reason: "busy"}` while Paseo's dictation has the mic). Never depend on
   it: without it the mic just doesn't show on a phone. The shape may change in review; keep the adapter in one place.
+- **The mic can end on its own** (a phone locks, a call, Siri or another app takes it, a headset goes, the permission is
+  revoked, Paseo's app goes to the background). Every mic source reports that through `openMic`'s `onEnded`, and
+  `DictationSession.ended()` stops there and keeps and transcribes what was said (`SessionView.ended` says why, until
+  the next start or dismiss); with nothing said yet it's an error. A silence watchdog (awake time only) catches a mic
+  that goes quiet without saying so. The bar never says "Listening" over a dead mic. Tests: `tests/session.test.ts`
+  ("the mic can end on its own") and `tests/host-mic.test.ts`. Host rejections map to words by `reason`, never by
+  the native message.
 - Shortcut: `Mod+Alt+D`, Escape cancels while recording. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
   it over; the harness checked); users can swap them in Settings → Shortcuts.
 - Every action a person has (Retry, Download, Delete, status) is also an agent tool (`server/tools.ts`).
