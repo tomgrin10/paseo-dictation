@@ -140,6 +140,25 @@ describe("dictation session", () => {
     await until(() => h.calls.includes("inserted"));
   });
 
+  test("Send while parts are still transcribing: one click, it sends when the text is ready", async () => {
+    const h = harness();
+    const sent: string[] = [];
+    await h.session.start();
+    h.speak(23);
+    await until(() => h.sent.length === 2);
+    await h.session.stop({ send: async (text) => { sent.push(text); } });
+    assert.equal(h.session.state.phase, "transcribing");
+    assert.equal(h.session.state.sending, true);
+    h.session.apply({ id: "rec123456", state: "transcribing", text: "first part", pending: 2 });
+    h.session.apply({ id: "rec123456", state: "transcribing", text: "first part second part", pending: 1 });
+    assert.deepEqual(sent, [], "nothing goes before the last part");
+    assert.equal(h.session.state.sending, true, "still set to send");
+    h.session.apply({ id: "rec123456", state: "done", text: "first part second part third part", pending: 0 });
+    await until(() => h.session.state.phase === "idle");
+    assert.deepEqual(sent, ["first part second part third part"]);
+    assert.deepEqual(h.inserted, []);
+  });
+
   test("Pencil (no send) puts the text in the box to edit", async () => {
     const h = harness();
     await h.session.start();
