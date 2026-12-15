@@ -1,6 +1,6 @@
 import { useActionHandler, useActionScope, useComposer, useComposers, useRpc, useSubscription, type PluginChatFooterItemProps, type PluginComposer, type PluginComposerItemProps, type PluginNewWorkspaceItemProps } from "@getpaseo/plugin/client";
 import { Icon, Shortcut } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Animated, Easing, Text, View } from "react-native";
 import { base64ToBytes } from "../shared/audio.ts";
 import { cancelRpc, chunkRpc, finishRpc, insertedRpc, retryRpc, startRpc, warmRpc, watchSubscription, wavRpc, type DictationEventInfo } from "../shared/contracts.ts";
@@ -167,16 +167,26 @@ export function MicFooter({ theme, host, layout, agentId }: PluginChatFooterItem
 /** The live bar on the New workspace screen, with the setup fields right above its composer. */
 export function MicNewWorkspace({ theme, host, layout }: PluginNewWorkspaceItemProps) {
   const { entry, view, wav } = useShared(host.id);
+  // On wide layouts the bar shares one row with the setup fields and the launch control. It takes up to FULL_BAR;
+  // when the row squeezes it below that, it drops the live words and the shortcut hint (tight) so it never spills
+  // over the launch control. Phones stack the fields, so it gets the whole width there.
+  const [tight, setTight] = useState(false);
+  useEffect(() => { if (view.phase === "idle") setTight(false); }, [view.phase]);
   // Only for a recording that started in a New workspace composer; an agent chat's has its own footer.
   if (!canRecord() || view.phase === "idle" || entry.target.current?.context !== "new-workspace") return null;
-  return <View style={{ flexShrink: 1, minWidth: 0, maxWidth: layout.compact ? "100%" : 560 }}><SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} /></View>;
+  const bar = <SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} tight={tight && !layout.compact} />;
+  if (layout.compact) return <View style={{ width: "100%" }}>{bar}</View>;
+  return <View onLayout={(event) => { if (!tight && event.nativeEvent.layout.width < FULL_BAR - 1) setTight(true); }}
+    style={tight ? { flexShrink: 0, alignItems: "flex-start" } : { width: FULL_BAR, flexShrink: 1, minWidth: 0, alignItems: "flex-start" }}>{bar}</View>;
 }
+const FULL_BAR = 340;
 
 function SessionWatch({ entry, view }: { entry: Shared; view: SessionView }) {
   return view.id && view.phase !== "idle" && view.phase !== "error" ? <Watch id={view.id} onEvent={(event) => entry.session.apply(event)} /> : null;
 }
 
-function SessionBar({ entry, view, wav, theme, layout }: { entry: Shared; view: SessionView; wav: (input: { id: string }) => Promise<{ wav: string; name: string }>; theme: Theme; layout: PluginComposerItemProps["layout"] }) {
+function SessionBar({ entry, view, wav, theme, layout, tight = false }: { entry: Shared; view: SessionView; wav: (input: { id: string }) => Promise<{ wav: string; name: string }>; theme: Theme; layout: PluginComposerItemProps["layout"]; /** Little room: no live words, no shortcut hint. */ tight?: boolean }) {
+  const short = layout.compact || tight;
   const session = entry.session;
   const c = theme.colors;
   const t = text(c);
@@ -188,11 +198,11 @@ function SessionBar({ entry, view, wav, theme, layout }: { entry: Shared; view: 
     return <>{watch}<Bar theme={theme} tone={c.statusDanger}>
       <RecordingDot theme={theme} level={view.level} />
       <Text style={{ ...t.meta, color: c.foreground, ...tabular }}>{clock(view.seconds)}</Text>
-      <Text numberOfLines={1} style={{ ...t.meta, flexShrink: 1, minWidth: 0 }}>{view.message ?? (view.text ? tail(view.text) : view.phase === "starting" ? "Starting the mic…" : "Listening…")}</Text>
+      {tight ? null : <Text numberOfLines={1} style={{ ...t.meta, flexShrink: 1, minWidth: 0 }}>{view.message ?? (view.text ? tail(view.text) : view.phase === "starting" ? "Starting the mic…" : "Listening…")}</Text>}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
         <IconButton icon="X" label="Cancel dictation" onPress={() => void session.cancel()} theme={theme} compact={layout.compact} />
         <Button title="Done" icon="Check" kind="primary" small inRow compact={layout.compact} onPress={() => void session.stop()} theme={theme} accessibilityLabel="Stop and insert the text" />
-        {layout.compact ? null : <Shortcut action={TOGGLE_ACTION} />}
+        {short ? null : <Shortcut action={TOGGLE_ACTION} />}
       </View>
     </Bar></>;
   }
@@ -201,7 +211,7 @@ function SessionBar({ entry, view, wav, theme, layout }: { entry: Shared; view: 
     const left = view.pending > 1 ? ` · ${view.pending} parts left` : "";
     return <>{watch}<Bar theme={theme}>
       <Spinner color={c.foregroundMuted} size={12} label="Transcribing" />
-      <Text numberOfLines={1} style={{ ...t.meta, flexShrink: 1 }}>{view.saved ? `Still transcribing, your recording is saved${left}` : "Saving your recording…"}</Text>
+      <Text numberOfLines={1} style={{ ...t.meta, flexShrink: 1 }}>{tight ? "Transcribing…" : view.saved ? `Still transcribing, your recording is saved${left}` : "Saving your recording…"}</Text>
     </Bar></>;
   }
 
@@ -213,10 +223,10 @@ function SessionBar({ entry, view, wav, theme, layout }: { entry: Shared; view: 
   if (view.phase === "failed") {
     return <>{watch}<Bar theme={theme} tone={c.statusWarning}>
       <Icon name="TriangleAlert" size={14} color={c.statusWarning} />
-      <Text numberOfLines={1} style={{ ...t.meta, color: c.foreground, flexShrink: 1 }} accessibilityHint={view.message ?? undefined}>{layout.compact ? "Couldn't transcribe" : "Couldn't transcribe. Your recording is saved."}</Text>
+      <Text numberOfLines={1} style={{ ...t.meta, color: c.foreground, flexShrink: 1 }} accessibilityHint={view.message ?? undefined}>{short ? "Couldn't transcribe" : "Couldn't transcribe. Your recording is saved."}</Text>
       <Button title="Retry" icon="RotateCw" small inRow compact={layout.compact} onPress={() => void session.retry()} theme={theme} />
-      {layout.compact
-        ? <IconButton icon="Download" label="Download the recording (.wav)" onPress={() => void download()} theme={theme} compact />
+      {short
+        ? <IconButton icon="Download" label="Download the recording (.wav)" onPress={() => void download()} theme={theme} compact={layout.compact} />
         : <Button title="Download" icon="Download" small inRow kind="ghost" onPress={() => void download()} theme={theme} accessibilityLabel="Download the recording (.wav)" />}
       <IconButton icon="X" label="Dismiss (it stays in Settings)" onPress={() => session.dismiss()} theme={theme} compact={layout.compact} />
     </Bar></>;
