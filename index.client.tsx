@@ -1,6 +1,6 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { detectHostRecorder } from "./client/capture";
-import { CANCEL_ACTION, MicFooter, MicItem, RECORDING_SCOPE, TOGGLE_ACTION } from "./client/mic";
+import { CANCEL_ACTION, MicFooter, MicItem, RECORDING_SCOPE, SEND_ACTION, TOGGLE_ACTION } from "./client/mic";
 import { SettingsScreen } from "./client/settings";
 import { SHORTCUT } from "./shared/contracts.ts";
 
@@ -14,6 +14,8 @@ export default function contribute(client: PluginClientContext) {
     client.addKeybinding({ action: TOGGLE_ACTION, combo: SHORTCUT }),
     client.addAction({ id: CANCEL_ACTION, title: "Cancel local dictation", icon: "X", context: "global" }),
     client.addKeybinding({ action: CANCEL_ACTION, combo: "Escape", when: { scope: RECORDING_SCOPE } }),
+    client.addAction({ id: SEND_ACTION, title: "Send local dictation", icon: "ArrowUp", context: "global" }),
+    client.addKeybinding({ action: SEND_ACTION, combo: "Enter", when: { scope: RECORDING_SCOPE } }),
     client.addSettingsScreen({ id: "settings", title: "Dictation", icon: "Mic", Component: SettingsScreen }),
   ];
   return () => {

@@ -1,5 +1,5 @@
-import { useActionHandler, useActionScope, useComposer, useComposers, useRpc, useSubscription, type PluginChatFooterItemProps, type PluginComposer, type PluginComposerItemProps } from "@getpaseo/plugin/client";
-import { Icon, Shortcut } from "@getpaseo/plugin/client/ui";
+import { useActionHandler, useActionScope, useComposer, useComposers, usePaseo, useRpc, useSubscription, type AgentRef, type PluginChatFooterItemProps, type PluginComposer, type PluginComposerItemProps } from "@getpaseo/plugin/client";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { Animated, Easing, Text, View } from "react-native";
 import { base64ToBytes } from "../shared/audio.ts";
@@ -8,12 +8,14 @@ import { canRecord, openMic } from "./capture";
 import { Button, IconButton, text } from "./kit";
 import { useReducedMotion, Spinner } from "./motion";
 import { DictationSession, type SessionApi, type SessionView } from "./session";
-import { clock, tail } from "./text";
+import { clock, joinPrompt, tail } from "./text";
 import { tabular, withAlpha, type Theme } from "./theme";
 import { downloadFile, mirror } from "./web";
 
 export const TOGGLE_ACTION = "toggle";
 export const CANCEL_ACTION = "cancel";
+/** Enter while recording: send the text, like Paseo's own dictation. */
+export const SEND_ACTION = "send";
 export const RECORDING_SCOPE = "recording";
 
 
@@ -66,7 +68,7 @@ function insertInto(box: PluginComposer | null, value: string): boolean {
   if (!box) return false;
   try {
     const before = box.prompt;
-    box.insertText(before && !/\s$/.test(before) ? ` ${value}` : value);
+    box.insertText(joinPrompt(before, value).slice(before.length));
     return true;
   } catch {
     return false;
@@ -128,6 +130,8 @@ export function MicItem({ theme, host, layout }: PluginComposerItemProps) {
   const scope = useActionScope(RECORDING_SCOPE, { active: !inChat && live });
   useActionHandler(TOGGLE_ACTION, () => { if (session.busy) void session.stop(); else start(); }, { enabled: !inChat && canRecord() });
   useActionHandler(CANCEL_ACTION, () => { void session.cancel(); }, { scope, enabled: !inChat && live });
+  // A new agent's box can't be sent from a plugin: Enter puts the text in the box, and Paseo's Enter sends it.
+  useActionHandler(SEND_ACTION, () => { void session.stop(); }, { scope, enabled: !inChat && live });
   if (!canRecord()) return null;
   if (inChat || view.phase === "idle") {
     const icon = live ? "Square" : view.phase === "transcribing" ? "Loader" : "Mic";
@@ -136,7 +140,7 @@ export function MicItem({ theme, host, layout }: PluginComposerItemProps) {
         disabled={view.phase === "transcribing"} onPress={() => { if (live) void session.stop(); else if (!session.busy) start(); }} theme={theme} compact={layout.compact} />
     </View>;
   }
-  return <SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} />;
+  return <SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} send={null} />;
 }
 
 /** The live bar above an agent chat's message box: always on screen while you dictate. */
@@ -147,6 +151,23 @@ export function MicFooter({ theme, host, layout, agentId }: PluginChatFooterItem
   const session = entry.session;
   const live = view.phase === "recording" || view.phase === "starting";
   const scope = useActionScope(RECORDING_SCOPE, { active: live });
+  const paseo = usePaseo();
+  const box = useRef(composer);
+  box.current = composer;
+  // Send, like Paseo's own: what's typed plus the new text goes to this chat's agent, and the box empties.
+  const send = async (value: string) => {
+    const before = box.current?.prompt ?? "";
+    box.current?.setPrompt("");
+    try {
+      const agent: AgentRef = { kind: "agent", key: `${host.id}:${agentId}`, hostId: host.id, id: agentId };
+      await paseo.agents.ref(agent).send(joinPrompt(before, value));
+    } catch (error) {
+      box.current?.setPrompt(before);
+      throw error;
+    }
+  };
+  const stopAndSend = () => { void session.stop({ send }); };
+  useActionHandler(SEND_ACTION, stopAndSend, { scope, enabled: live && Boolean(composer) });
   useActionHandler(TOGGLE_ACTION, () => {
     if (session.busy) { void session.stop(); return; }
     entry.target.current = composer ?? null;
@@ -154,10 +175,10 @@ export function MicFooter({ theme, host, layout, agentId }: PluginChatFooterItem
   }, { enabled: canRecord() && Boolean(composer) });
   useActionHandler(CANCEL_ACTION, () => { void session.cancel(); }, { scope, enabled: live });
   if (!canRecord() || view.phase === "idle") return null;
-  return <View style={{ paddingHorizontal: layout.compact ? 8 : 0, paddingBottom: 6, alignItems: "flex-start", width: "100%", maxWidth: 560 }}><SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} /></View>;
+  return <View style={{ paddingHorizontal: layout.compact ? 8 : 0, paddingBottom: 6, alignItems: "flex-start", width: "100%", maxWidth: 560 }}><SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} send={composer ? stopAndSend : null} /></View>;
 }
 
-function SessionBar({ entry, view, wav, theme, layout }: { entry: Shared; view: SessionView; wav: (input: { id: string }) => Promise<{ wav: string; name: string }>; theme: Theme; layout: PluginComposerItemProps["layout"] }) {
+function SessionBar({ entry, view, wav, theme, layout, send }: { entry: Shared; view: SessionView; wav: (input: { id: string }) => Promise<{ wav: string; name: string }>; theme: Theme; layout: PluginComposerItemProps["layout"]; /** Null where there's no agent to send to yet (a new agent's box). */ send: (() => void) | null }) {
   const session = entry.session;
   const c = theme.colors;
   const t = text(c);
@@ -172,8 +193,12 @@ function SessionBar({ entry, view, wav, theme, layout }: { entry: Shared; view: 
       <Text numberOfLines={1} style={{ ...t.meta, flexShrink: 1, minWidth: 0 }}>{view.message ?? (view.text ? tail(view.text) : view.phase === "starting" ? "Starting the mic…" : "Listening…")}</Text>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
         <IconButton icon="X" label="Cancel dictation" onPress={() => void session.cancel()} theme={theme} compact={layout.compact} />
-        <Button title="Done" icon="Check" kind="primary" small inRow compact={layout.compact} onPress={() => void session.stop()} theme={theme} accessibilityLabel="Stop and insert the text" />
-        {layout.compact ? null : <Shortcut action={TOGGLE_ACTION} />}
+        {send
+          ? <>
+            <IconButton icon="Pencil" label="Stop and insert the text to edit" onPress={() => void session.stop()} theme={theme} compact={layout.compact} />
+            <Button title="Send" icon="ArrowUp" kind="primary" small inRow compact={layout.compact} trailing="↵" onPress={send} theme={theme} accessibilityLabel="Stop and send" />
+          </>
+          : <Button title="Insert" icon="Pencil" kind="primary" small inRow compact={layout.compact} onPress={() => void session.stop()} theme={theme} accessibilityLabel="Stop and insert the text to edit" />}
       </View>
     </Bar></>;
   }
@@ -182,7 +207,7 @@ function SessionBar({ entry, view, wav, theme, layout }: { entry: Shared; view: 
     const left = view.pending > 1 ? ` · ${view.pending} parts left` : "";
     return <>{watch}<Bar theme={theme}>
       <Spinner color={c.foregroundMuted} size={12} label="Transcribing" />
-      <Text numberOfLines={1} style={{ ...t.meta, flexShrink: 1 }}>{view.saved ? `Still transcribing, your recording is saved${left}` : "Saving your recording…"}</Text>
+      <Text numberOfLines={1} style={{ ...t.meta, flexShrink: 1 }}>{!view.saved ? "Saving your recording…" : view.sending ? `Transcribing, then it sends${left}` : `Still transcribing, your recording is saved${left}`}</Text>
     </Bar></>;
   }
 
@@ -203,9 +228,10 @@ function SessionBar({ entry, view, wav, theme, layout }: { entry: Shared; view: 
     </Bar></>;
   }
 
-  // "error" (the mic or the engine couldn't start) and "done" (the text box went away).
-  return <Bar theme={theme} tone={view.phase === "error" ? c.statusDanger : undefined}>
-    <Icon name={view.phase === "error" ? "MicOff" : "Check"} size={14} color={view.phase === "error" ? c.statusDanger : c.foregroundMuted} />
+  // "error" (the mic or the engine couldn't start, or a send failed) and "done" (the text box went away).
+  const tone = view.sendFailed ? c.statusWarning : view.phase === "error" ? c.statusDanger : undefined;
+  return <Bar theme={theme} tone={tone}>
+    <Icon name={view.sendFailed ? "TriangleAlert" : view.phase === "error" ? "MicOff" : "Check"} size={14} color={tone ?? c.foregroundMuted} />
     <Text numberOfLines={2} style={{ ...t.meta, color: c.foreground, flexShrink: 1 }}>{view.message}</Text>
     <IconButton icon="X" label="Dismiss" onPress={() => session.dismiss()} theme={theme} compact={layout.compact} />
   </Bar>;
