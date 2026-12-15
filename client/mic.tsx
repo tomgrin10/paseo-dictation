@@ -3,13 +3,14 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { Animated, Text, View } from "react-native";
 import { base64ToBytes } from "../shared/audio.ts";
-import { cancelRpc, chunkRpc, finishRpc, insertedRpc, retryRpc, startRpc, warmRpc, watchSubscription, wavRpc, type DictationEventInfo } from "../shared/contracts.ts";
+import { cancelRpc, chunkRpc, claimRpc, fallbackRpc, finishRpc, insertedRpc, parkRpc, queueRpc, queueSubscription, retryRpc, startRpc, targetKey, warmRpc, watchSubscription, wavRpc, type DictationEventInfo, type QueueItem } from "../shared/contracts.ts";
 import { canRecord, openMic } from "./capture";
 import { Button, IconButton, text } from "./kit";
 import { Spinner } from "./motion";
-import { Clock, Landing, LevelDot, LiveWords, Meter, Shell, useLanding } from "./bar";
+import { Clock, Landing, LevelDot, LiveWords, Meter, QueuedRows, Shell, useLanding } from "./bar";
+import { Line, type Destination, type LandedItem, type LineDeps } from "./line.ts";
 import { doneFraction } from "./wave.ts";
-import { DictationSession, type SendResult, type SessionApi, type SessionView } from "./session";
+import { DictationSession, randomId, type SendResult, type SessionApi, type SessionView } from "./session";
 import { clock, joinPrompt } from "./text";
 import { withAlpha, type Theme } from "./theme";
 import { downloadFile, mirror, paneHasAttachments } from "./web";
@@ -36,6 +37,10 @@ interface Shared {
   /** A box to fall back on when that one is gone (the chat footer's agent). */
   fallback: { current: PluginComposer | null };
   views: number;
+  /** The host's line of stopped recordings, and the boxes in this window it can deliver to. */
+  line: Line;
+  lineApi: { current: Omit<LineDeps, "owner"> | null };
+  destinations: Map<string, Destination>;
 }
 /** One session per host, shared by the toolbar mic, the features-sheet row and the chat footer bar. */
 const shared = new Map<string, Shared>();
@@ -61,14 +66,22 @@ function sharedFor(hostId: string): Shared {
   }) as Api[K];
   const target: Shared["target"] = { current: null };
   const fallback: Shared["fallback"] = { current: null };
+  const lineApi: Shared["lineApi"] = { current: null };
+  const viaLine = <K extends keyof Omit<LineDeps, "owner">>(name: K) => ((input: never) => {
+    if (!lineApi.current) return Promise.reject(new Error("Dictation isn't connected to its host yet."));
+    return (lineApi.current[name] as (input: never) => Promise<unknown>)(input);
+  }) as LineDeps[K];
+  const line = new Line({ owner: randomId(), claim: viaLine("claim"), inserted: viaLine("inserted"), fallback: viaLine("fallback") });
   const session = new DictationSession({
     host: hostId,
+    // Stopped recordings go to the host's line: you can record the next one at once, and the line delivers in order.
+    queue: true,
     api: { start: call("start"), chunk: call("chunk"), finish: call("finish"), cancel: call("cancel"), retry: call("retry"), inserted: call("inserted"), warm: call("warm") },
     openMic,
     mirror,
     insert: (value) => insertInto(target.current, value) || insertInto(fallback.current, value),
   });
-  entry = { session, api, target, fallback, views: 0 };
+  entry = { session, api, target, fallback, views: 0, line, lineApi, destinations: new Map() };
   shared.set(hostId, entry);
   return entry;
 }
@@ -81,6 +94,14 @@ function useShared(hostId: string): { entry: Shared; view: SessionView; wav: Ret
     retry: useRpc(retryRpc), inserted: useRpc(insertedRpc), warm: useRpc(warmRpc),
   };
   const wav = useRpc(wavRpc);
+  const claim = useRpc(claimRpc);
+  const fallback = useRpc(fallbackRpc);
+  const inserted = useRpc(insertedRpc);
+  entry.lineApi.current = { claim, fallback, inserted };
+  const queue = useRpc(queueRpc);
+  const refresh = (items: QueueItem[]) => entry.line.update(items, [...entry.destinations.values()]);
+  useSubscription(queueSubscription, {}, (event) => refresh(event.items));
+  useEffect(() => { void queue({}).then((result) => refresh(result.items)).catch(() => undefined); }, [entry]);
   const view: SessionView = useSyncExternalStore((listener) => entry.session.subscribe(listener), () => entry.session.state, () => entry.session.state);
   useEffect(() => {
     entry.views++;
@@ -93,6 +114,36 @@ function useShared(hostId: string): { entry: Shared; view: SessionView; wav: Ret
   return { entry, view, wav };
 }
 
+/** This box's part of the line (oldest first), and what just landed in it. Registers the box for delivery. */
+function useLine(entry: Shared, destination: Destination | null): { items: QueueItem[]; landed: LandedItem[] } {
+  const line = entry.line;
+  const version = useSyncExternalStore((listener) => line.subscribe(listener), () => line.landed.length + ":" + line.itemsFor(destination?.target ?? "").map((item) => `${item.id}/${item.state}/${item.pending}/${item.text.length}/${item.deliverable}`).join(","));
+  const key = destination?.target ?? null;
+  const current = useRef(destination);
+  current.current = destination;
+  useEffect(() => {
+    if (!key) return;
+    // A stable entry that always calls this render's send and insert.
+    const proxy: Destination = { target: key, insert: (value) => current.current?.insert(value) ?? false, ...(destination?.send ? { send: (value: string) => current.current!.send!(value) } : {}) };
+    entry.destinations.set(key, proxy);
+    line.recheck([...entry.destinations.values()]);
+    return () => { if (entry.destinations.get(key) === proxy) entry.destinations.delete(key); };
+  }, [key, Boolean(destination?.send)]);
+  void version;
+  if (!key) return { items: [], landed: [] };
+  return { items: line.itemsFor(key), landed: line.landed.filter((done) => done.item.target === key) };
+}
+
+function Rows({ entry, items, landed, theme, compact, wav }: { entry: Shared; items: QueueItem[]; landed: LandedItem[]; theme: Theme; compact: boolean; wav: (input: { id: string }) => Promise<{ wav: string; name: string }> }) {
+  const park = useRpc(parkRpc);
+  const retry = useRpc(retryRpc);
+  const cancel = useRpc(cancelRpc);
+  const download = async (id: string) => { const file = await wav({ id }); downloadFile(base64ToBytes(file.wav), file.name); };
+  return <QueuedRows theme={theme} items={items} landed={landed} compact={compact}
+    onCancel={(id) => void cancel({ id }).catch(() => undefined)} onRetry={(id) => void retry({ id }).catch(() => undefined)}
+    onDownload={(id) => void download(id).catch(() => undefined)} onPark={(id) => void park({ id }).catch(() => undefined)} onForget={(id) => entry.line.forget(id)} />;
+}
+
 export function MicItem({ theme, host, layout }: PluginComposerItemProps) {
   const composer = useComposer();
   const { entry, view, wav } = useShared(host.id);
@@ -101,22 +152,31 @@ export function MicItem({ theme, host, layout }: PluginComposerItemProps) {
   // Paseo moves this item into the agent settings sheet when the toolbar is narrow. Draft boxes have no footer,
   // so the bar replaces the mic in the toolbar there.
   const inChat = composer.context === "agent";
+  // A new agent's box has no id of its own: this mount names it, for the line.
+  const boxId = useRef(randomId()).current;
+  const box = useRef(composer);
+  box.current = composer;
+  const target = inChat ? null : targetKey({ composer: boxId });
+  const { items, landed } = useLine(entry, target ? { target, insert: (value) => insertInto(box.current, value) } : null);
   const start = () => { entry.target.current = composer; void session.start(); };
+  // There's no agent to send to yet: the text goes in the box, and Paseo's Enter sends it.
+  const stop = () => { void session.stop(target ? { intent: "edit", target } : {}); };
   const live = view.phase === "recording" || view.phase === "starting";
   const scope = useActionScope(RECORDING_SCOPE, { active: !inChat && live });
-  useActionHandler(TOGGLE_ACTION, () => { if (session.busy) void session.stop(); else start(); }, { enabled: !inChat && canRecord() });
+  useActionHandler(TOGGLE_ACTION, () => { if (live) stop(); else start(); }, { enabled: !inChat && canRecord() });
   useActionHandler(CANCEL_ACTION, () => { void session.cancel(); }, { scope, enabled: !inChat && live });
-  // A new agent's box can't be sent from a plugin: Enter puts the text in the box, and Paseo's Enter sends it.
-  useActionHandler(SEND_ACTION, () => { void session.stop(); }, { scope, enabled: !inChat && live });
+  useActionHandler(SEND_ACTION, stop, { scope, enabled: !inChat && live });
   if (!canRecord()) return null;
-  if (inChat || view.phase === "idle") {
-    const icon = live ? "Square" : view.phase === "transcribing" ? "Loader" : "Mic";
-    return <View style={{ flexDirection: "row", alignItems: "center" }}>
-      <IconButton icon={icon} label={live ? "Stop and insert the text" : "Dictate"} on={live || undefined} color={live ? theme.colors.statusDanger : undefined}
-        disabled={view.phase === "transcribing"} onPress={() => { if (live) void session.stop(); else if (!session.busy) start(); }} theme={theme} compact={layout.compact} />
-    </View>;
-  }
-  return <SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} inline send={null} />;
+  const mic = <IconButton icon={live ? "Square" : "Mic"} label={live ? "Stop and insert the text" : "Dictate"} on={live || undefined} color={live ? theme.colors.statusDanger : undefined}
+    onPress={() => { if (live) stop(); else start(); }} theme={theme} compact={layout.compact} />;
+  if (inChat) return <View style={{ flexDirection: "row", alignItems: "center" }}>{mic}</View>;
+  if (view.phase !== "idle") return <SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} inline send={null} stop={stop} />;
+  if (!items.length && !landed.length) return <View style={{ flexDirection: "row", alignItems: "center" }}>{mic}</View>;
+  // Earlier recordings still on their way to this box: the newest line beside the mic, so you can record the next.
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1, minWidth: 0, maxWidth: 520 }}>
+    <View style={{ flexShrink: 1, minWidth: 0, marginBottom: -6 }}><Rows entry={entry} items={items.slice(-1)} landed={landed.slice(-1)} theme={theme} compact={layout.compact} wav={wav} /></View>
+    {mic}
+  </View>;
 }
 
 /** The live bar above an agent chat's message box: always on screen while you dictate. */
@@ -131,6 +191,7 @@ export function MicFooter({ theme, host, layout, agentId }: PluginChatFooterItem
   const box = useRef(composer);
   box.current = composer;
   const here = useRef<View>(null);
+  const target = targetKey({ agent: agentId, host: host.id });
   // Send, like Paseo's own: what's typed plus the new text goes to this chat's agent, and the box empties.
   // A plugin can't send the box's attachments, so with attachments the text stays in the box for Enter.
   const send = async (value: string): Promise<SendResult> => {
@@ -146,17 +207,23 @@ export function MicFooter({ theme, host, layout, agentId }: PluginChatFooterItem
       throw error;
     }
   };
-  const stopAndSend = () => { void session.stop({ send }); };
+  const { items, landed } = useLine(entry, { target, send, insert: (value) => insertInto(box.current, value) });
+  // Where the text goes is fixed when you stop; the line delivers it, in order, while you record the next one.
+  const stopAndSend = () => { void session.stop({ intent: "send", target }); };
+  const stopAndEdit = () => { void session.stop({ intent: "edit", target }); };
   useActionHandler(SEND_ACTION, stopAndSend, { scope, enabled: live && Boolean(composer) });
   useActionHandler(TOGGLE_ACTION, () => {
-    if (session.busy) { void session.stop(); return; }
+    if (live) { stopAndEdit(); return; }
     entry.target.current = composer ?? null;
     void session.start();
   }, { enabled: canRecord() && Boolean(composer) });
   useActionHandler(CANCEL_ACTION, () => { void session.cancel(); }, { scope, enabled: live });
   if (!canRecord()) return null;
   // Always mounted (it has no size while idle): Send looks for attachments from here.
-  return <View ref={here} style={{ width: "100%" }}><SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} send={composer ? stopAndSend : null} /></View>;
+  return <View ref={here} style={{ width: "100%", paddingHorizontal: layout.compact ? 8 : 0 }}>
+    <Rows entry={entry} items={items} landed={landed} theme={theme} compact={layout.compact} wav={wav} />
+    <SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} send={composer ? stopAndSend : null} stop={stopAndEdit} />
+  </View>;
 }
 
 /**
@@ -164,17 +231,17 @@ export function MicFooter({ theme, host, layout, agentId }: PluginChatFooterItem
  * actions on the right. Each state keeps that shape, so nothing jumps: listening is live, transcribing freezes the meter
  * and inks it as parts finish, a failure tints it, and when the text lands in the box the bar fills, drops and fades.
  */
-type BarProps = { entry: Shared; view: SessionView; wav: (input: { id: string }) => Promise<{ wav: string; name: string }>; theme: Theme; layout: PluginComposerItemProps["layout"]; /** In the toolbar of a box with no chat footer (a new agent's). */ inline?: boolean; /** Null where there's no agent to send to yet (a new agent's box). */ send: (() => void) | null };
+type BarProps = { entry: Shared; view: SessionView; wav: (input: { id: string }) => Promise<{ wav: string; name: string }>; theme: Theme; layout: PluginComposerItemProps["layout"]; /** In the toolbar of a box with no chat footer (a new agent's). */ inline?: boolean; /** Null where there's no agent to send to yet (a new agent's box). */ send: (() => void) | null; /** Stop into the box to edit (the pencil). */ stop: () => void };
 function SessionBar(props: BarProps) {
   const { shown, landing, motion } = useLanding(props.view);
   if (!shown) return null;
   const body = <BarBody {...props} view={shown} landing={landing} motion={motion} />;
   if (props.inline) return <View style={{ flexShrink: 1, minWidth: 0, maxWidth: 520 }}>{body}</View>;
   // Full width of the message box, so the bar reads as part of it.
-  return <View style={{ paddingHorizontal: props.layout.compact ? 8 : 0, paddingBottom: 8, width: "100%" }}>{body}</View>;
+  return <View style={{ paddingBottom: 8, width: "100%" }}>{body}</View>;
 }
 
-function BarBody({ entry, view, wav, theme, layout, inline = false, send, landing, motion }: BarProps & { landing: "inserted" | "cancelled" | null; motion: Animated.Value }) {
+function BarBody({ entry, view, wav, theme, layout, inline = false, send, stop, landing, motion }: BarProps & { landing: "inserted" | "cancelled" | null; motion: Animated.Value }) {
   const session = entry.session;
   const c = theme.colors;
   const t = text(c);
@@ -198,10 +265,10 @@ function BarBody({ entry, view, wav, theme, layout, inline = false, send, landin
         <IconButton icon="X" label="Cancel dictation" onPress={() => void session.cancel()} theme={theme} compact={compact} />
         {send
           ? <>
-            <IconButton icon="Pencil" label="Stop and insert the text to edit" onPress={() => void session.stop()} theme={theme} compact={compact} />
+            <IconButton icon="Pencil" label="Stop and insert the text to edit" onPress={stop} theme={theme} compact={compact} />
             <Button title="Send" icon="ArrowUp" kind="primary" small inRow compact={compact} trailing="↵" onPress={send} theme={theme} accessibilityLabel="Stop and send" />
           </>
-          : <Button title="Insert" icon="Pencil" kind="primary" small inRow compact={compact} onPress={() => void session.stop()} theme={theme} accessibilityLabel="Stop and insert the text to edit" />}
+          : <Button title="Insert" icon="Pencil" kind="primary" small inRow compact={compact} onPress={stop} theme={theme} accessibilityLabel="Stop and insert the text to edit" />}
       </View>
     </Shell></Landing></>;
   }
