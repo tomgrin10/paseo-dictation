@@ -16,7 +16,7 @@ import { doneFraction } from "./wave.ts";
 import { DictationSession, randomId, type SendResult, type SessionView } from "./session";
 import { clock, joinPrompt } from "./text";
 import { withAlpha, type Theme } from "./theme";
-import { canSaveFiles, desktopHost, downloadFile, insertNearBox, mirror, paneHasAttachments, TOOLBAR_MIC, watchRailWidth, watchToolbarMic } from "./web";
+import { canSaveFiles, captureEnter, desktopHost, downloadFile, insertNearBox, mirror, paneHasAttachments, TOOLBAR_MIC, watchRailWidth, watchToolbarMic } from "./web";
 
 export const TOGGLE_ACTION = "toggle";
 export const CANCEL_ACTION = "cancel";
@@ -246,6 +246,11 @@ export function MicItem({ theme, host, layout }: PluginComposerItemProps) {
   useActionHandler(TOGGLE_ACTION, () => { if (live) stop(); else start(); }, { enabled: !inChat && canRecord() });
   useActionHandler(CANCEL_ACTION, () => { void session.cancel(); }, { scope, enabled: !inChat && live });
   useActionHandler(SEND_ACTION, stop, { scope, enabled: !inChat && live });
+  // Enter while recording: Paseo's box takes Enter itself, so it's caught before the box, in this pane only (#5).
+  const here = useRef<View>(null);
+  const latestStop = useRef(stop);
+  latestStop.current = stop;
+  useEffect(() => (!inChat && live ? captureEnter(here.current, () => latestStop.current()) : undefined), [inChat, live]);
   if (!canRecord()) return null;
   const button = micButton(view);
   const press = () => {
@@ -255,7 +260,7 @@ export function MicItem({ theme, host, layout }: PluginComposerItemProps) {
     else if (button.press === "dismiss") session.dismiss();
   };
   const color = button.tone === "danger" ? theme.colors.statusDanger : button.tone === "warning" ? theme.colors.statusWarning : undefined;
-  return <View style={{ flexDirection: "row", alignItems: "center" }}>
+  return <View ref={here} style={{ flexDirection: "row", alignItems: "center" }}>
     {/* The live words arrive through this watch even when no bar is on screen (a draft tab, a folded toolbar). */}
     <SessionWatch entry={entry} view={view} />
     <IconButton testID={TOOLBAR_MIC} icon={button.icon} label={button.label} on={live || undefined} color={color}
@@ -353,6 +358,11 @@ export function MicFooter({ theme, host, layout, agentId }: Pick<PluginChatFoote
   entry.chatTarget.current = target;
   useEffect(() => () => { if (entry.chatStop.current === stopAndEdit) entry.chatStop.current = null; });
   useActionHandler(SEND_ACTION, stopAndSend, { scope, enabled: live && Boolean(composer) });
+  // Enter while recording sends, even with the cursor in the box (#5: caught before Paseo's box, in this pane only).
+  const latestSend = useRef(stopAndSend);
+  latestSend.current = stopAndSend;
+  const canSend = live && Boolean(composer);
+  useEffect(() => (canSend ? captureEnter(here.current, () => latestSend.current()) : undefined), [canSend]);
   useActionHandler(TOGGLE_ACTION, () => {
     if (live) { stopAndEdit(); return; }
     startFrom(entry, composer ?? null, target);
