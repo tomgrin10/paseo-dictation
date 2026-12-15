@@ -1,0 +1,41 @@
+import type { SessionView } from "./session";
+
+/** Every kind of composer Paseo mounts a plugin composer item in (`PluginComposer.context`). */
+export type ComposerContext = "agent" | "draft" | "new-workspace";
+export const COMPOSER_CONTEXTS: readonly ComposerContext[] = ["agent", "draft", "new-workspace"];
+
+/**
+ * Where the live bar shows for a recording started in each composer. Never in the composer item
+ * itself: Paseo measures composer items and moves them out of the toolbar (hidden, or into a sheet
+ * that's closed) when they no longer fit, so a bar that grows the item disappears while you talk.
+ * A composer with no surface of its own (a draft agent tab) gets the mic button's states only.
+ */
+export const LIVE_BAR: Record<ComposerContext, "chat-footer" | "new-workspace" | null> = {
+  agent: "chat-footer",
+  "new-workspace": "new-workspace",
+  draft: null,
+};
+
+export type MicPress = "start" | "stop" | "retry" | "dismiss" | null;
+export interface MicButton {
+  icon: string;
+  label: string;
+  tone: "danger" | "warning" | null;
+  press: MicPress;
+}
+
+/**
+ * The composer item in every phase: one icon button of one size, so its width never changes and
+ * Paseo never refolds the toolbar because of it.
+ */
+export function micButton(view: Pick<SessionView, "phase" | "message">): MicButton {
+  switch (view.phase) {
+    case "idle": return { icon: "Mic", label: "Dictate", tone: null, press: "start" };
+    case "starting":
+    case "recording": return { icon: "Square", label: "Stop and insert the text", tone: "danger", press: "stop" };
+    case "transcribing": return { icon: "Loader", label: "Transcribing", tone: null, press: null };
+    case "failed": return { icon: "TriangleAlert", label: "Couldn't transcribe. Retry (your recording is saved)", tone: "warning", press: "retry" };
+    case "error": return { icon: "MicOff", label: view.message ? `${view.message} Dismiss` : "Dismiss", tone: "danger", press: "dismiss" };
+    case "done": return { icon: "Check", label: view.message ? `${view.message} Dismiss` : "Dismiss", tone: null, press: "dismiss" };
+  }
+}

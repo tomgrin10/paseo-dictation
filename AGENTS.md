@@ -22,6 +22,13 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   it: without it the mic just doesn't show on a phone. The shape may change in review; keep the adapter in one place.
 - Shortcut: `Mod+Alt+D`, Escape cancels while recording. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
   it over; the harness checked); users can swap them in Settings → Shortcuts.
+- **The live bar never lives in the composer item.** Paseo measures composer items and moves them out of the toolbar
+  (hidden, or into a closed sheet) when they don't fit, so an item that grows vanishes mid-recording (the New workspace
+  bug, 2026-12-15). `MicItem` is one icon button of one size in every phase (`client/placement.ts`); the bar shows in a
+  surface that's always on screen beside the composer: the chat footer (agent chats) and a New workspace item. A
+  composer with no such surface (a draft agent tab) gets the button's states only. The watch subscription is mounted
+  by `MicItem` too, so text arrives with no bar on screen. A new composer context in Paseo gets a row in `LIVE_BAR`;
+  `tests/placement.test.ts` holds this.
 - Every action a person has (Retry, Download, Delete, status) is also an agent tool (`server/tools.ts`).
 - Client code: React Native primitives only; DOM access only in `client/web.ts`.
 - `docs/socket.md` is the socket's contract for other plugins (Follow-up). Change it with the code, and bump

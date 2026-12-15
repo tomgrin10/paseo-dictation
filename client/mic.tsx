@@ -1,10 +1,11 @@
-import { useActionHandler, useActionScope, useComposer, useComposers, useRpc, useSubscription, type PluginChatFooterItemProps, type PluginComposer, type PluginComposerItemProps } from "@getpaseo/plugin/client";
+import { useActionHandler, useActionScope, useComposer, useComposers, useRpc, useSubscription, type PluginChatFooterItemProps, type PluginComposer, type PluginComposerItemProps, type PluginNewWorkspaceItemProps } from "@getpaseo/plugin/client";
 import { Icon, Shortcut } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { Animated, Easing, Text, View } from "react-native";
 import { base64ToBytes } from "../shared/audio.ts";
 import { cancelRpc, chunkRpc, finishRpc, insertedRpc, retryRpc, startRpc, warmRpc, watchSubscription, wavRpc, type DictationEventInfo } from "../shared/contracts.ts";
 import { canRecord, openMic } from "./capture";
+import { micButton } from "./placement";
 import { Button, IconButton, text } from "./kit";
 import { useReducedMotion, Spinner } from "./motion";
 import { DictationSession, type SessionApi, type SessionView } from "./session";
@@ -117,11 +118,11 @@ function useShared(hostId: string): { entry: Shared; view: SessionView; wav: Ret
 
 export function MicItem({ theme, host, layout }: PluginComposerItemProps) {
   const composer = useComposer();
-  const { entry, view, wav } = useShared(host.id);
+  const { entry, view } = useShared(host.id);
   const session = entry.session;
-  // In an agent chat the live bar sits above the message box (MicFooter), which stays on screen even when
-  // Paseo moves this item into the agent settings sheet when the toolbar is narrow. Draft boxes have no footer,
-  // so the bar replaces the mic in the toolbar there.
+  // This item is always one icon button of one size (see client/placement.ts): Paseo measures composer items and
+  // moves them out of the toolbar when they grow, so the live bar lives in the chat footer (agent chats) or with
+  // the New workspace fields, never here. In an agent chat the footer owns the shortcut and Escape.
   const inChat = composer.context === "agent";
   const start = () => { entry.target.current = composer; void session.start(); };
   const live = view.phase === "recording" || view.phase === "starting";
@@ -129,14 +130,20 @@ export function MicItem({ theme, host, layout }: PluginComposerItemProps) {
   useActionHandler(TOGGLE_ACTION, () => { if (session.busy) void session.stop(); else start(); }, { enabled: !inChat && canRecord() });
   useActionHandler(CANCEL_ACTION, () => { void session.cancel(); }, { scope, enabled: !inChat && live });
   if (!canRecord()) return null;
-  if (inChat || view.phase === "idle") {
-    const icon = live ? "Square" : view.phase === "transcribing" ? "Loader" : "Mic";
-    return <View style={{ flexDirection: "row", alignItems: "center" }}>
-      <IconButton icon={icon} label={live ? "Stop and insert the text" : "Dictate"} on={live || undefined} color={live ? theme.colors.statusDanger : undefined}
-        disabled={view.phase === "transcribing"} onPress={() => { if (live) void session.stop(); else if (!session.busy) start(); }} theme={theme} compact={layout.compact} />
-    </View>;
-  }
-  return <SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} />;
+  const button = micButton(view);
+  const press = () => {
+    if (button.press === "start") { if (!session.busy) start(); }
+    else if (button.press === "stop") void session.stop();
+    else if (button.press === "retry") void session.retry();
+    else if (button.press === "dismiss") session.dismiss();
+  };
+  const color = button.tone === "danger" ? theme.colors.statusDanger : button.tone === "warning" ? theme.colors.statusWarning : undefined;
+  return <View style={{ flexDirection: "row", alignItems: "center" }}>
+    {/* The text arrives through this watch even when no bar is on screen (a draft tab, a folded toolbar). */}
+    <SessionWatch entry={entry} view={view} />
+    <IconButton icon={button.icon} label={button.label} on={live || undefined} color={color}
+      disabled={button.press === null} onPress={press} theme={theme} compact={layout.compact} />
+  </View>;
 }
 
 /** The live bar above an agent chat's message box: always on screen while you dictate. */
@@ -157,11 +164,23 @@ export function MicFooter({ theme, host, layout, agentId }: PluginChatFooterItem
   return <View style={{ paddingHorizontal: layout.compact ? 8 : 0, paddingBottom: 6, alignItems: "flex-start", width: "100%", maxWidth: 560 }}><SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} /></View>;
 }
 
+/** The live bar on the New workspace screen, with the setup fields right above its composer. */
+export function MicNewWorkspace({ theme, host, layout }: PluginNewWorkspaceItemProps) {
+  const { entry, view, wav } = useShared(host.id);
+  // Only for a recording that started in a New workspace composer; an agent chat's has its own footer.
+  if (!canRecord() || view.phase === "idle" || entry.target.current?.context !== "new-workspace") return null;
+  return <View style={{ flexShrink: 1, minWidth: 0, maxWidth: layout.compact ? "100%" : 560 }}><SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} /></View>;
+}
+
+function SessionWatch({ entry, view }: { entry: Shared; view: SessionView }) {
+  return view.id && view.phase !== "idle" && view.phase !== "error" ? <Watch id={view.id} onEvent={(event) => entry.session.apply(event)} /> : null;
+}
+
 function SessionBar({ entry, view, wav, theme, layout }: { entry: Shared; view: SessionView; wav: (input: { id: string }) => Promise<{ wav: string; name: string }>; theme: Theme; layout: PluginComposerItemProps["layout"] }) {
   const session = entry.session;
   const c = theme.colors;
   const t = text(c);
-  const watch = view.id && view.phase !== "idle" && view.phase !== "error" ? <Watch id={view.id} onEvent={(event) => session.apply(event)} /> : null;
+  const watch = <SessionWatch entry={entry} view={view} />;
 
   if (view.phase === "idle") return null;
 
