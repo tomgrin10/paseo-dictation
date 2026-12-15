@@ -27,7 +27,7 @@ export function Meter({ theme, levels, count, tone, fill }: { theme: Theme; leve
   const ink = tone === "warning" ? c.statusWarning : tone === "danger" ? c.statusDanger : c.foreground;
   const dim = withAlpha(ink, tone === "live" ? 0.28 : 0.22);
   const inked = fill === undefined ? count : Math.round(fill * count);
-  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ height: 20, flexDirection: "row", alignItems: "center", gap: 2 }}>
+  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ height: 20, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 2, flexShrink: 1, minWidth: 24, overflow: "hidden" }}>
     {heights.map((h, i) => {
       // Live: the newest readings in full ink, older ones settle back, like a trace.
       const age = count - 1 - i;

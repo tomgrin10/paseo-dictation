@@ -420,7 +420,7 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, send,
     // Phones get two lines: what you're saying on top, the actions under your thumb (44pt each).
     const stacked = compact && !inline;
     // Where it runs, unless a note already says so (the note names the host).
-    const place = where.note ? null : <Text numberOfLines={1} style={{ ...t.meta, color: c.foregroundMuted, flexShrink: 0 }}>{`on ${where.label}`}</Text>;
+    const place = where.note ? null : <Text numberOfLines={1} style={{ ...t.meta, color: c.foregroundMuted, flexShrink: 1, minWidth: 0 }}>{`on ${where.label}`}</Text>;
     const line = <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 8 : 10, minHeight: stacked ? 36 : undefined, flex: stacked ? undefined : 1, minWidth: 0 }}>
       <LevelDot theme={theme} level={view.level} live={live} />
       <Meter theme={theme} levels={live ? view.levels : []} count={stacked ? 14 : bars} tone="live" />

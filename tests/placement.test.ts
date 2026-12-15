@@ -53,3 +53,21 @@ describe("where the live bar lives", () => {
     for (const context of COMPOSER_CONTEXTS) assert.ok(context in LIVE_BAR, context);
   });
 });
+
+describe("a narrow bar never draws over its buttons", () => {
+  // At 600 px (Paseo's side panel) the one-row bar had less room than its meter, clock and
+  // "on <host>" label wanted, so the label slid under the X and the pencil. Whatever doesn't fit
+  // must give way inside its own box: the meter clips its oldest bars, the label ellipsizes.
+  test("the meter shrinks and clips instead of overflowing", async () => {
+    const meter = body(await read("client/bar.tsx"), "Meter");
+    assert.match(meter, /overflow: "hidden"/);
+    assert.match(meter, /flexShrink: 1/);
+    assert.match(meter, /justifyContent: "flex-end"/, "clip the oldest bars, keep the newest");
+  });
+
+  test("the where-it-runs label can shrink", async () => {
+    const bar = body(await read("client/mic.tsx"), "BarBody");
+    const place = bar.match(/const place = [^\n]*/)?.[0] ?? "";
+    assert.doesNotMatch(place, /flexShrink: 0/);
+  });
+});
