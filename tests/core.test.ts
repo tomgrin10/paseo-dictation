@@ -25,19 +25,24 @@ function watch(core: DictationCore, id: string, state: DictationEvent["state"]) 
   return { events, arrived };
 }
 
-/** A stand-in engine: answers with the chunk's first byte as a word, or fails as told. */
+/**
+ * A stand-in engine: answers with the chunk's first byte as a word, or fails as told. `failNext(n, fill)` fails only
+ * audio filled with `fill`, so a failure meant for one recording never lands on another still in line (a slow Mac
+ * runner once transcribed an earlier recording after the failures were armed).
+ */
 function fakeEngine() {
   const calls: number[] = [];
   let failures = 0;
+  let failFill: number | undefined;
   let gate: Promise<void> | null = null;
-  const engine: Engine & { calls: number[]; failNext(n: number): void; hold(): () => void } = {
+  const engine: Engine & { calls: number[]; failNext(n: number, fill?: number): void; hold(): () => void } = {
     calls,
-    failNext(n) { failures = n; },
+    failNext(n, fill) { failures = n; failFill = fill; },
     hold() { let open!: () => void; gate = new Promise((resolve) => { open = resolve; }); return () => { gate = null; open(); }; },
     async transcribe(bytes) {
       calls.push(bytes[0]);
       if (gate) await gate;
-      if (failures > 0) { failures--; throw new Error("engine crashed"); }
+      if (failures > 0 && (failFill === undefined || bytes[0] === failFill)) { failures--; throw new Error("engine crashed"); }
       return `word${bytes[0]}`;
     },
   };
@@ -87,6 +92,8 @@ describe("recordings", () => {
     const rec = await core.start();
     const { events, arrived } = watch(core, rec.id, "done");
     await core.addChunk(rec.id, 0, pcm(10, 1));
+    // A partial while still recording: wait for it rather than assume the engine beats finish() (slow runners don't).
+    await until(() => events.some((event) => event.state === "recording" && event.text === "word1"), "the first partial");
     await core.addChunk(rec.id, 1, pcm(10, 2));
     await core.finish(rec.id, 3);
     await core.addChunk(rec.id, 2, pcm(10, 3));
@@ -166,7 +173,7 @@ describe("never lose audio", () => {
     const unused = await core.start();
     await core.addChunk(unused.id, 0, pcm(10, 2));
     await core.finish(unused.id, 1);
-    engine.failNext(3);
+    engine.failNext(3, 3);
     const failed = await core.start();
     await core.addChunk(failed.id, 0, pcm(10, 3));
     await core.finish(failed.id, 1);

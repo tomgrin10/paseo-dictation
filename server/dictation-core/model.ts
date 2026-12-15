@@ -15,6 +15,11 @@ export interface ModelSpec {
   files: Record<string, string>;
 }
 
+/** A model id's name for people ("whisper-turbo" → "Whisper Turbo"); the id itself when it isn't one this plugin knows. */
+export function modelLabel(id: string): string {
+  return catalogEntry(id)?.label ?? id;
+}
+
 /** When neither this plugin's choice nor Paseo's setting names a model, the first of these that's downloaded. */
 const FALLBACK_ORDER = ["whisper-turbo", "parakeet-tdt-0.6b-v2-int8", "parakeet-tdt-0.6b-v3-int8", "whisper-base"];
 

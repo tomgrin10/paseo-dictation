@@ -13,6 +13,7 @@ import { canSaveFiles, desktopHost, downloadFile, isWeb } from "./web";
 import { ModelSettings } from "./models";
 import { transcribeOnRow } from "./choices";
 import type { DesktopHost } from "./devices";
+import { PaseoDictationRow } from "./paseo-dictation-row";
 
 const STATE: Record<RecordingSummary["state"], { label: string; icon: string; tone: "muted" | "warning" | "danger" | "fg" }> = {
   recording: { label: "Interrupted", icon: "CirclePause", tone: "warning" },
@@ -149,7 +150,8 @@ export function SettingsScreen({ theme, host, layout }: PluginSurfaceProps) {
       <SettingsRow label={engine.data?.model ?? "Local speech model"} hint={engine.error ? errorText(engine.error) : engineLine(engine.data)} />
       <ModelSettings theme={theme} compact={layout.compact} />
       <TranscribeOnRow hostId={host.id} hostLabel={host.label} installed={Boolean(device)} />
-      <SettingsRow label="On this device" hint={canRecord() ? "The mic is in the message box. Press it, or Cmd+Alt+D (Ctrl+Alt+D), to dictate; Esc cancels. You can change the keys in Settings → Shortcuts." : "This app doesn't give plugins the microphone yet. Your keyboard's own dictation works in every text box."} />
+      <SettingsRow label="On this device" hint={canRecord() ? "The mic is in the message box. Press it, or Cmd+Alt+D (Ctrl+Alt+D), to dictate; Esc cancels. You can change the keys in Settings → Shortcuts." : "This app doesn't give plugins the microphone yet. Turn on \"Use for Paseo's dictation\" below and Paseo's own mic uses this engine."} />
+      <PaseoDictationRow />
     </SettingsSection>
     <SettingsSection title="Recent recordings">
       <Text style={t.meta}>Every recording is saved before it's transcribed. It's deleted 24 hours after its text is used; anything else stays until you delete it.</Text>

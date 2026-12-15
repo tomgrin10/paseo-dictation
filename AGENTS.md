@@ -22,6 +22,10 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   `tests/core.test.ts`). Anything that asserts on events subscribes first and awaits the event itself (`watch` in
   `tests/core.test.ts`, `lineWhere` in `tests/socket.test.ts`), never polls `get()` or sleeps. Events always carry the
   live state, so the last event is always the final one.
+- **Core tests never assume engine speed.** The engine runs in the background on its own clock, so a test waits
+  for the state it needs (`until`, `watch`) before the next step, and `failNext(n, fill)` names the audio that fails, so
+  a failure never lands on an earlier recording still in line (the 12-15 macOS failure of "only inserted text older
+  than 24 h is deleted"). Check new core tests with a slowed fake engine (a 30 ms wait in `transcribe`).
 - **RPC and subscription names pass the SDK's check.** Paseo validates every `defineRpc`/`defineSubscription` name
   (lowercase letters, digits, `.`, `_`, `-`) and refuses the whole plugin at install on a bad one
   (`dictation.queueWatch`, 2026-12-15). `tests/plugin.test.ts` loads `shared/contracts.ts` and runs each contract back
@@ -31,7 +35,9 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   `NETWORK_EXCEPTIONS` list (each with why, its one allowed import and its own checks; a new one is a row there, never
   a second test). The model download (`server/dictation-core/download.ts`) is one: https only (plain http only to
   127.0.0.1, in tests), it imports only `node:` modules and the model list, never sees audio, and only
-  `server/service.ts` imports it.
+  `server/service.ts` imports it. The local endpoint (`server/endpoint.ts`, "Use for Paseo's dictation") is the
+  other: it imports only `createServer` from `node:http`, listens on `127.0.0.1` only (`LOOPBACK`, never `0.0.0.0`),
+  serves `POST /v1/audio/transcriptions` with a random key to Paseo's daemon on the same host, and makes no calls out.
 - **One engine, memory budget about one Whisper Turbo + 70 MB** (coordinator, 12-15: Turbo plus ivrit.ai's Hebrew
   model for Hebrew + English). One shared worker process per
   Paseo home (`server/dictation-core/engine.ts`), never per agent and never a second copy per plugin. It runs
@@ -69,7 +75,8 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   with no choice it follows Paseo's setting as before: a fresh install uses Paseo's own dictation model, never a mic
   that doesn't work (`tests/models.test.ts`). The language: the person's choice when the model offers it, else
   the model's benchmark default, else Paseo's language setting, else detect; a model that can't do the chosen one says
-  so in plain words (`pickChoice` in `model.ts`). The plugin never writes Paseo's config.
+  so in plain words (`pickChoice` in `model.ts`). While Paseo's dictation points at this plugin, "Paseo's setting" means the
+  model it had before (`PaseoLink.modelSetting`). Only "Use for Paseo's dictation" writes Paseo's config (below).
 - **Downloads.** Tom, 12-15: "make me be able to switch models and stuff and choose languages, I want the best model for
   hebrew + english on my machine". So the plugin may download a model it lists; it shows the size first; a person or an
   agent tool starts the download; files go in the plugin's data dir (`<PASEO_HOME>/dictation/models`); delete removes
@@ -103,6 +110,16 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   `client/capture.ts` feature-detects `recordAudio(onPcm, signal)` on the client context by that exact name (proposed in
   getpaseo/paseo#13375: 16 kHz PCM16, rejects `{reason: "busy"}` while Paseo's dictation has the mic). Never depend on
   it: without it the mic just doesn't show on a phone. The shape may change in review; keep the adapter in one place.
+- **A dropped connection never loses or fails a recording.** Every part is stored on this device (IndexedDB) with
+  the line target of the box it's for (`Target`, from `endTarget`) before it's uploaded, and dropped only once the host
+  has it. `DictationSession.recover()` sends parts an earlier page left (reload, crash, dropped connection) on page load
+  and when the browser is back online, then finishes the recording into the line as "edit" to that target: the line
+  puts the text in that box, never sends it. The target is stored, never the intent. Its text goes **after** the box's draft
+  (`fromEarlierPage` → `appendTo`, joined by `joinPrompt`), never at the cursor: after a reload the cursor sits at the
+  start of the restored draft. The line hands every `insert` the recording id for this (`tests/line.test.ts`).
+  `persist()` turns what's only in memory into a stored part when the page hides (a phone freezes it). Done while
+  offline retries `finish` until the host answers: slow, never failed. Cancel drops this device's copies.
+  `SessionView.offline` and `SessionView.local` show it. Tests: `tests/session.test.ts` ("a dropped connection...").
 - **The mic can end on its own** (a phone locks, a call, Siri or another app takes it, a headset goes, the permission is
   revoked, Paseo's app goes to the background). Every mic source reports that through `openMic`'s `onEnded`, and
   `DictationSession.ended()` stops there and keeps and transcribes what was said (`SessionView.ended` says why, until
@@ -131,6 +148,21 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   a note shows only when the person chose This Mac or the Mac's copy left mid-recording; Auto falls back silently. A recording that moved
   leaves its first parts on the Mac: Settings cancels that leftover once the host's copy is done (`movedLeftovers`),
   so the 24 h cleanup deletes it.
+- **One line across two copies** (`client/across.ts`, rendezvous v2). `DeviceEngine` v2 adds `queue`, `claim`,
+  `fallback`, `park` and `watchQueue` (the copy's own non-hook `client.subscribe` when its Paseo has one, else reads
+  `dictation.queue` only while that line has items or a recording started there is going); a v1 copy counts as absent,
+  so Auto falls back to the host. **Order** is `stampedAt`, the renderer's `Date.now()` at start, passed to
+  `dictation.start` and kept in `QueueItem`: both copies get the same clock, while each host's `createdAt` is its own
+  and they skew. `mergeLines` interleaves the two lines by stamp and keeps each host's own order within it; an id in
+  both lines moved, and the host's row wins. A move passes the same `stampedAt` and `ageMs` (how long ago it started,
+  on the renderer's clock) to the host's `start`, so it joins the host's line where it would have been, whatever the two clocks say.
+  **The gate** is one function, `crossGate`: claim an item on its copy only when that copy says ok AND nothing
+  earlier for the same target sits in the other copy's line or is still unlisted from this window (`Router.pending()`).
+  `Across.claim/inserted/fallback` have `LineDeps`' shapes, so `Line` delivers across both copies unchanged; park,
+  cancel and retry go through `engineFor(item)`. A Mac that unregisters or stops answering drops out of the merge at
+  once (`watchDeviceLine` gives `null`), never a stale snapshot. Text that went in while the Mac vanished before hearing
+  `inserted` is owed: when the id shows up on the host (moved), it's marked inserted there, never delivered twice.
+  `tests/across.test.ts`: skewed clocks both ways, a Mac that vanishes mid-claim, two windows racing, unlisted items.
 - **Settings file**: every plugin setting goes through `server/settings-file.ts` (`SettingsFile.read()`,
   `update(patch)`): it keeps keys it doesn't know, serializes writes, writes atomically (tmp, fsync, rename) and keeps
   an unreadable file aside instead of overwriting it.
@@ -146,10 +178,26 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   dictating pane (`captureEnter` in `client/web.ts`), not with a keybinding. Not on touch screens, where Enter
   in the box is a new line. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
   it over; the harness checked); users can swap them in Settings → Shortcuts.
-- Every action a person has (Retry, Download, Delete, Send, status, the model, language and buttons, model download
-  and delete) is also an agent tool (`server/tools.ts`: `dictation_models`, `dictation_settings`,
-  `dictation_model_delete`). Downloading and deleting a model plan first and act only when called again with the
-  plan's id (10 minutes, once). Every download, delete and settings change, from Settings or a tool, is a line in
+- **Writing Paseo's config: only "Use for Paseo's dictation"** (`server/paseo-link.ts`). It writes only
+  `features.dictation.stt`, through the daemon's config RPC, and it can always be undone:
+  - Paseo's previous provider is saved (to `paseo-link.json`) before ours is written. Enabling refuses when the
+    previous one has a saved API key, because the config RPC never returns it, so it couldn't be put back.
+  - Paseo's dictation never stays pointed at an endpoint that can't answer. The previous provider comes back when the
+    switch is turned off, when the plugin stops or is disabled, and when the engine can't start. After a crash with
+    no cleanup, the next start listens at once (failing fast) and the first call re-checks and restores. A provider
+    someone picked in Paseo since then is never overwritten. `tests/paseo-link.test.ts` covers each case.
+  - Paseo gives plugins its API only inside calls, so every RPC, hook and tool call offers it (`PaseoLink.offer`), and
+    the client calls `dictation.paseo_link.status` once at start.
+  - The endpoint fails fast (503) when the engine can't run. Otherwise there's no timeout, as everywhere else. Audio is
+    saved through the core before it's queued, and the same audio sent twice (the SDK retries) is transcribed once.
+  - Endpoint recordings start with `delivery: "caller"`: Paseo gets their text from the HTTP answer, so they never join
+    the composer's delivery queue (`inLine`), even when failed or retried. They still show under Recent recordings.
+- Every action a person has (Retry, Download, Delete, Send, status, Transcribe on, Use for Paseo's dictation, the
+  model, language and buttons, model download and delete) is also an agent tool (`server/tools.ts`:
+  `dictation_models`, `dictation_settings`, `dictation_model_delete`, `dictation_transcribe_on`;
+  `server/paseo-dictation-tools.ts`: `dictation_use_for_paseo`). Downloading and deleting a model, and Use for Paseo's
+  dictation, plan first and act only when called again with the plan's id (10 minutes, once). Every download, delete,
+  settings change and Use for Paseo's dictation change, from Settings or a tool, is a line in
   `<PASEO_HOME>/dictation/audit.jsonl`. The model in use can't be deleted (pick another first), and Paseo's own
   downloads are never deleted.
 - Offer an action only where it works: Paseo's phone app can't save a file from a plugin, so Download shows only when
@@ -164,16 +212,24 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
 - **The live bar's choices** come from the same settings as Settings → Dictation (`client/models.tsx`, one store per
   window): the chip shows the model and language in use and opens a slim row of choices above the bar (the language's
   short list, the downloaded models). `mainAction` picks the big button (Send by default, like Paseo's), `enterKey` what
-  Enter does while recording; the accessible names stay "Stop and send" and "Stop and insert the text to edit".
+  Enter does while recording; the accessible names stay "Stop and send" and "Stop and insert the text to edit". Settings lists the models you can use now
+  first and folds the rest under one More models row (`splitModels` in `client/choices.ts`; open or closed is
+  `moreModels` in settings.json, settable by `dictation_settings`).
+- **`DictationSession.apply` takes the same event more than once.** Several watches can be mounted for one recording
+  (the mic button's and the bar's), so every event arrives once per watch. Each state change must be safe to repeat:
+  while Send is delivering, further copies are ignored (`delivering`), or the text would also land in the box.
 - **The live bar moves only with data.** The meter is the mic's real levels (`client/wave.ts`), the fill is parts done
   over parts sent; nothing loops on its own, and the meter freezes when the mic stops. Reduced motion stills the glow and
   the landing. A landing runs on a phase change only (`useLanding` keys on `phase`): an idle view changes often, and an
   effect keyed on the view stopped the fade halfway and left an invisible bar in the one-tap mic's place (12-15). Pieces in `client/bar.tsx`, tested maths in `tests/wave.test.ts`.
 - **X only ever cancels a recording** (live or queued; its audio goes after 24 h). Dismissing a failed one, which keeps it in
   Settings, is a "Dismiss" button, never an X; an X on a note only closes the note.
-- **A recording on this Mac takes the direct path** until the Mac copy's line is watched (rendezvous v2): the session
-  waits for its text and inserts or sends it itself (`queue: (id) => !router.where(id).onDevice` in `client/mic.tsx`), and a
-  new start waits for that text, so nothing is stranded in Settings (`tests/session.test.ts`).
+- **Every recording joins a line, this Mac's too** (`queue: true` in `client/mic.tsx`). The bar's line is
+  `MergedLine` (`client/merged.ts`): the host's line from its subscription, this computer's from `watchDeviceLine`
+  (not when the host is this computer: same line), merged and gated by `Across`, delivered by `Line`. Cancel, Retry,
+  Dismiss and Download go to the copy that holds the row. A row names where it runs ("on this Mac", "on dev-box") only
+  when the box's rows run on both. `tests/merged.test.ts`; the session's per-id `queue` (the direct path) stays only
+  for a host without a line.
 - **One mic on screen, always one tap.** When Paseo folds the toolbar mic into a sheet (phones, a narrow panel) and
   doesn't mount it, the bar above the box shows its own mic; it hides again when the toolbar mic is visible
   (`watchToolbarMic` in `client/web.ts`, by MicItem's test id). Not by `layout.compact`: a 600 px panel folds it too.
@@ -205,3 +261,5 @@ clips that ship with the model, or generated audio.
 Betas ship as `X.Y.Z-beta.N` on npm's `beta` tag. Tag the exact main commit; `.github/workflows/publish-npm.yml`
 publishes with npm trusted publishing. It is self-contained, because the kit is not on npm and `allow-git=none` bans git
 dependencies. Keep its filename: npm's trusted publisher names it. Stable tags need `release-notes/<version>.md`.
+Every release tag needs a successful `verify (macos-latest, 24)` run on its exact commit: the workflow's first step
+checks it, because PRs may merge on the Ubuntu legs alone when GitHub cancels queued macOS jobs for lack of runners.

@@ -32,6 +32,36 @@ export interface SessionView {
   sendFailed: boolean;
   /** Why the recording stopped on its own (the phone locked, a call or another app took the mic); null when you stopped it. */
   ended: string | null;
+  /** True after an upload to the host failed, false again on the next one that gets there. */
+  offline: boolean;
+  /** Recordings whose parts are only on this device (a reload or a dropped connection); they go to the host by themselves. */
+  local: LocalRecording[];
+}
+
+/**
+ * Where a recording's text goes: the line's target key for the box it started from (`targetKey` in shared/contracts.ts),
+ * kept with every part on this device so it survives a reload. Only the target, never the intent: a recording sent
+ * after a reload always goes in the box to edit.
+ */
+export type Target = string | null;
+
+export interface LocalRecording {
+  id: string;
+  seconds: number;
+  /** When it was recorded (ms). */
+  since: number;
+  target: Target;
+}
+
+/** A part kept on this device until the host has it. */
+export interface StoredChunk {
+  host: string;
+  id: string;
+  seq: number;
+  pcm: Uint8Array;
+  final: boolean;
+  target?: Target;
+  since?: number;
 }
 
 export type SendResult = { sent: true } | { sent: false; why: string };
@@ -45,7 +75,8 @@ export interface StopOptions {
 }
 
 export interface SessionApi {
-  start(input: { id: string }): Promise<RecordingSummary>;
+  /** `stampedAt`: this renderer's clock at start (orders several hosts' lines as one; client/across.ts). */
+  start(input: { id: string; stampedAt?: number; ageMs?: number }): Promise<RecordingSummary>;
   chunk(input: { id: string; seq: number; pcm: string }): Promise<{ seq: number }>;
   finish(input: { id: string; total: number; intent?: "send" | "edit"; target?: string }): Promise<RecordingSummary>;
   cancel(input: { id: string }): Promise<RecordingSummary>;
@@ -66,7 +97,12 @@ export interface SessionDeps {
    * for a quiet end. It may come any time after the mic opens, even before any audio.
    */
   openMic(onAudio: (samples: Float32Array, rate: number) => void, onLevel: (level: number) => void, onEnded: (problem: string | null) => void): Promise<Mic>;
-  mirror: { put(chunk: { host: string; id: string; seq: number; pcm: Uint8Array; final: boolean }): Promise<void>; drop(chunk: { host: string; id: string; seq: number }): Promise<void> };
+  mirror: {
+    put(chunk: StoredChunk): Promise<void>;
+    drop(chunk: { host: string; id: string; seq: number }): Promise<void>;
+    /** Every part still on this device for `host` (after a reload, a crash or a dropped connection). */
+    pending?(host: string): Promise<StoredChunk[]>;
+  };
   host: string;
   /** Puts the final text in the text box. Returns false when the box is gone. */
   insert(text: string): boolean;
@@ -92,7 +128,7 @@ export const MIC_WENT_QUIET = "The mic stopped sending sound, so the recording s
 /** Said when the page came back and the mic didn't (a phone's lock screen, a call, another app). */
 export const MIC_TAKEN = "The recording stopped when the screen locked or another app took the mic. What you said is kept.";
 
-const IDLE: SessionView = { phase: "idle", id: null, text: "", seconds: 0, level: 0, levels: [], parts: 0, pending: 0, message: null, saved: true, sending: false, sendFailed: false, ended: null };
+const IDLE: SessionView = { phase: "idle", id: null, text: "", seconds: 0, level: 0, levels: [], parts: 0, pending: 0, message: null, saved: true, sending: false, sendFailed: false, ended: null, offline: false, local: [] };
 
 export function randomId(): string {
   const bytes = new Uint8Array(12);
@@ -115,7 +151,15 @@ export class DictationSession {
   private finished = false;
   private generation = 0;
   private sender: StopOptions["send"] | null = null;
+  /** The recording whose text Send is delivering right now. */
+  private delivering: string | null = null;
   private silence = 0;
+  private target: Target = null;
+  private since = 0;
+  private recovering = false;
+  private local: LocalRecording[] = [];
+  /** Recordings this page sent for an earlier one (reload, crash): their text goes after the box's draft. */
+  private earlier = new Set<string>();
   private watchdog: ReturnType<typeof setInterval> | null = null;
 
   private readonly deps: SessionDeps;
@@ -124,8 +168,12 @@ export class DictationSession {
   get state(): SessionView { return this.view; }
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   private set(patch: Partial<SessionView>) {
-    this.view = { ...this.view, ...patch, pending: patch.pending ?? this.uploading + this.serverPending, saved: this.uploading === 0 };
+    this.view = { ...this.view, ...patch, pending: patch.pending ?? this.uploading + this.serverPending, saved: this.uploading === 0, local: this.local };
     for (const listener of this.listeners) listener();
+  }
+
+  private backoff(attempt: number): number {
+    return (this.deps.uploadBackoffMs ?? ((n: number) => Math.min(30_000, 500 * 2 ** n)))(attempt);
   }
 
   get busy(): boolean { return this.view.phase === "starting" || this.view.phase === "recording" || this.view.phase === "transcribing"; }
@@ -142,6 +190,8 @@ export class DictationSession {
     if (this.deps.queue ? this.live || (this.view.phase === "transcribing" && this.view.id !== null && !this.queued(this.view.id)) : this.busy) return;
     const generation = ++this.generation;
     const id = (this.deps.newId ?? randomId)();
+    this.target = this.deps.endTarget?.() ?? null;
+    this.since = (this.deps.now ?? Date.now)();
     this.cutter = new ChunkCutter();
     this.seq = 0;
     this.samples = 0;
@@ -150,12 +200,12 @@ export class DictationSession {
     this.finished = false;
     this.sender = null;
     this.uploads = Promise.resolve();
-    this.set({ ...IDLE, phase: "starting", id });
+    this.set({ ...IDLE, phase: "starting", id, offline: this.view.offline });
     void this.deps.api.warm({}).then((warm) => {
       if (!warm.ok && generation === this.generation && this.busy) this.set({ message: warm.problem });
     }).catch(() => undefined);
     try {
-      await this.deps.api.start({ id });
+      await this.deps.api.start({ id, stampedAt: Math.round((this.deps.now ?? Date.now)()) });
       let endedEarly: { problem: string | null } | null = null;
       let opened = false;
       const mic = await this.deps.openMic(
@@ -235,7 +285,7 @@ export class DictationSession {
     const seq = this.seq++;
     const pcm16 = floatToPcm16(samples);
     const pcm = new Uint8Array(pcm16.buffer, pcm16.byteOffset, pcm16.byteLength);
-    const chunk = { host: this.deps.host, id, seq, pcm, final };
+    const chunk: StoredChunk = { host: this.deps.host, id, seq, pcm, final, target: this.target, since: this.since };
     const track = this.track;
     track.uploading++;
     this.set({ parts: this.seq });
@@ -248,15 +298,27 @@ export class DictationSession {
           await this.deps.api.chunk({ id, seq, pcm: bytesToBase64(pcm) });
           break;
         } catch {
-          // Cancelled or dismissed: stop. Handed to the line: keep trying until the host has it (never lose audio).
+          // Cancelled or dismissed: stop (cancel dropped this device's copies too). Handed to the line: keep trying
+          // until the host has it (never lose audio).
           if (!track.handedOff && (this.view.id !== id || this.view.phase === "idle")) return;
+          if (!this.view.offline) this.set({ offline: true });
           await new Promise((resolve) => setTimeout(resolve, backoff(attempt)));
         }
       }
       await this.deps.mirror.drop(chunk);
       track.uploading--;
-      if (track === this.track) this.set({});
+      this.set({ offline: false });
     });
+  }
+
+  /**
+   * The page may be about to freeze or go away (a phone's lock screen, another app, a closed tab): send what's still
+   * only in memory as a part now, so it's on this device's disk (and on its way to the host) whatever happens next.
+   */
+  persist(): void {
+    if (this.view.phase !== "recording") return;
+    const rest = this.cutter.flush();
+    if (rest && rest.length > 1600) this.send(rest, false);
   }
 
   /**
@@ -284,19 +346,28 @@ export class DictationSession {
       this.generation++;
       this.set({ ...IDLE, ended: note ?? null });
       await uploads;
-      await this.deps.api.finish({ id, total, ...(where ?? {}) });
-      return;
+      // Handed to the line: ask until the host has it, whatever recording the session is on by then.
+      for (let attempt = 0; ; attempt++) {
+        try { await this.deps.api.finish({ id, total, ...(where ?? {}) }); return; }
+        catch { await new Promise((resolve) => setTimeout(resolve, this.backoff(attempt))); }
+      }
     }
     this.set({ phase: "transcribing", level: 0, sending: Boolean(this.sender), ended: note ?? null });
     await this.uploads;
     if (this.view.id !== id) return;
-    try {
-      this.finished = true;
-      const summary = await this.deps.api.finish({ id, total, ...(where ?? {}) });
-      this.apply({ id, state: summary.state, text: summary.text, pending: summary.pending, ...(summary.error ? { error: summary.error } : {}) });
-    } catch (error) {
-      this.sender = null;
-      this.set({ phase: "failed", sending: false, message: `${error instanceof Error ? error.message : String(error)} Your recording is saved.` });
+    // A dropped connection at Done is slow, never failed: ask until the host answers.
+    this.finished = true;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const summary = await this.deps.api.finish({ id, total, ...(where ?? {}) });
+        if (this.view.offline) this.set({ offline: false });
+        this.apply({ id, state: summary.state, text: summary.text, pending: summary.pending, ...(summary.error ? { error: summary.error } : {}) });
+        return;
+      } catch {
+        if (this.view.id !== id || (this.view.phase as Phase) !== "transcribing") return;
+        if (!this.view.offline) this.set({ offline: true });
+        await new Promise((resolve) => setTimeout(resolve, this.backoff(attempt)));
+      }
     }
   }
 
@@ -307,7 +378,66 @@ export class DictationSession {
     this.mic?.stop();
     this.mic = null;
     this.set({ ...IDLE });
-    if (id) await this.deps.api.cancel({ id }).catch(() => undefined);
+    if (!id) return;
+    // Cancelled means gone from this device too, so a reload never sends it again.
+    const parts = (await this.deps.mirror.pending?.(this.deps.host).catch(() => [])) ?? [];
+    for (const part of parts) if (part.id === id) await this.deps.mirror.drop(part);
+    await this.deps.api.cancel({ id }).catch(() => undefined);
+  }
+
+  /**
+   * True for a recording an earlier page left on this device. After a reload the cursor sits at the start of the
+   * restored draft, so its text belongs after the draft, never at the cursor.
+   */
+  fromEarlierPage(id: string): boolean { return this.earlier.has(id); }
+
+  /**
+   * Sends parts left on this device by an earlier page (a reload, a crash, a dropped connection) to the host, in
+   * order, until it has them all; then finishes it into the line as "edit" to the box it started from (its stored
+   * target), so the line puts the text there when it's ready. Without a target it waits in Settings → Dictation.
+   * Safe to call any time (page load, back online); the live recording's own parts are left to its own uploads.
+   */
+  async recover(): Promise<void> {
+    if (this.recovering || !this.deps.mirror.pending) return;
+    this.recovering = true;
+    try {
+      const parts = (await this.deps.mirror.pending(this.deps.host).catch(() => [])).filter((part) => part.id !== this.view.id);
+      const byId = new Map<string, StoredChunk[]>();
+      for (const part of parts) byId.set(part.id, [...(byId.get(part.id) ?? []), part]);
+      this.local = [...byId].map(([id, list]) => ({
+        id,
+        seconds: Math.round(list.reduce((sum, part) => sum + part.pcm.byteLength / 2, 0) / 16_000),
+        since: list.find((part) => part.since)?.since ?? 0,
+        target: list.find((part) => part.target)?.target ?? null,
+      }));
+      this.set({});
+      const backoff = this.deps.uploadBackoffMs ?? ((attempt: number) => Math.min(30_000, 500 * 2 ** attempt));
+      for (const [id, list] of byId) {
+        this.earlier.add(id);
+        list.sort((a, b) => a.seq - b.seq);
+        for (let attempt = 0; ; attempt++) {
+          try {
+            await this.deps.api.start({ id });
+            for (const part of list) {
+              await this.deps.api.chunk({ id, seq: part.seq, pcm: bytesToBase64(part.pcm) });
+              await this.deps.mirror.drop(part);
+            }
+            // Whatever state the old page left it in: the host transcribes every part it has, and the line delivers.
+            const target = this.local.find((item) => item.id === id)?.target ?? null;
+            const total = list[list.length - 1]!.seq + 1;
+            await this.deps.api.finish({ id, total, ...(target ? { intent: "edit" as const, target } : {}) });
+            break;
+          } catch {
+            if (!this.view.offline) this.set({ offline: true });
+            await new Promise((resolve) => setTimeout(resolve, backoff(attempt)));
+          }
+        }
+        this.local = this.local.filter((item) => item.id !== id);
+        this.set({ offline: false });
+      }
+    } finally {
+      this.recovering = false;
+    }
   }
 
   async retry(): Promise<void> {
@@ -333,6 +463,8 @@ export class DictationSession {
   /** An event from the server's watch subscription (or a summary). */
   apply(event: DictationEventInfo): void {
     if (event.id !== this.view.id) return;
+    // The text is on its way to the agent: a second copy of the event (two watches) must not put it in the box too.
+    if (event.id === this.delivering) return;
     this.serverPending = event.pending;
     if (event.state === "cancelled") return;
     if (event.state === "failed" && this.finished) {
@@ -363,6 +495,15 @@ export class DictationSession {
 
   /** Send the text; if that fails it goes in the box instead, so it's never lost. */
   private async deliver(id: string, text: string, send: (text: string) => Promise<SendResult>): Promise<void> {
+    this.delivering = id;
+    try {
+      await this.deliverOnce(id, text, send);
+    } finally {
+      this.delivering = null;
+    }
+  }
+
+  private async deliverOnce(id: string, text: string, send: (text: string) => Promise<SendResult>): Promise<void> {
     try {
       const result = await send(text);
       if (!result.sent) {

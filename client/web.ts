@@ -2,7 +2,7 @@
 // Native clients get no mic here; see capture.ts for how a host recordAudio API plugs in.
 import { Platform } from "react-native";
 import { joinPrompt } from "./text";
-import { MIC_TAKEN } from "./session";
+import { MIC_TAKEN, type StoredChunk } from "./session";
 
 // The plugin's tsconfig has no DOM lib: the few browser APIs used here are typed at the call.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -112,7 +112,7 @@ async function run<T>(mode: "readonly" | "readwrite", op: (store: Any) => Any): 
   });
 }
 
-export interface MirroredChunk { host: string; id: string; seq: number; pcm: Uint8Array; final: boolean }
+export type MirroredChunk = StoredChunk;
 const key = (chunk: Pick<MirroredChunk, "host" | "id" | "seq">) => `${chunk.host}/${chunk.id}/${String(chunk.seq).padStart(4, "0")}`;
 
 export const mirror = {
@@ -123,6 +123,26 @@ export const mirror = {
     return (all ?? []).filter((chunk) => chunk.host === host);
   },
 };
+
+/**
+ * Calls `listener` when the page may be about to freeze or go away: hidden (a phone's lock screen, another app) or
+ * pagehide (a closed tab, a reload). Phones often don't say more before freezing the page.
+ */
+export function whenPageHides(listener: () => void): () => void {
+  const doc = g.document;
+  if (!isWeb || !doc?.addEventListener) return () => undefined;
+  const onVisibility = () => { if (doc.visibilityState === "hidden") listener(); };
+  doc.addEventListener("visibilitychange", onVisibility);
+  g.addEventListener?.("pagehide", listener);
+  return () => { doc.removeEventListener("visibilitychange", onVisibility); g.removeEventListener?.("pagehide", listener); };
+}
+
+/** Calls `listener` when the browser says the network is back. */
+export function whenOnline(listener: () => void): () => void {
+  if (!isWeb || !g.addEventListener) return () => undefined;
+  g.addEventListener("online", listener);
+  return () => g.removeEventListener("online", listener);
+}
 
 /** Can this app save a file for the person? Paseo's phone app can't from a plugin: no Download button there. */
 export function canSaveFiles(): boolean {

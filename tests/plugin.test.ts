@@ -46,6 +46,13 @@ describe("plugin", () => {
     await readFile(join(root, manifest.icon));
   });
 
+  test("every RPC and subscription name is one Paseo accepts (lowercase, as Paseo's plugin-process checks)", async () => {
+    const modules = [await import("../shared/contracts.ts"), await import("../shared/paseo-dictation.ts")];
+    const names = modules.flatMap((mod) => Object.values(mod).filter((value): value is { name: string } => typeof value === "object" && value !== null && typeof (value as { name?: unknown }).name === "string").map((value) => value.name));
+    assert.ok(names.length >= 14, `found ${names.length}`);
+    for (const name of names) assert.match(name, /^[a-z][a-z0-9._-]*$/, name);
+  });
+
   test("the core imports only node: modules and its own files, never Paseo", async () => {
     for (const file of await files("server/dictation-core")) {
       const source = await read(file);
@@ -104,6 +111,16 @@ describe("plugin", () => {
    * else fails on fetch, node:http(s), XMLHttpRequest or WebSocket (AGENTS.md: local only, never audio off the host).
    */
   const NETWORK_EXCEPTIONS: { file: string; why: string; allowedImport: string; check: (source: string) => void }[] = [
+    {
+      file: "server/endpoint.ts",
+      why: "Use for Paseo's dictation: listens on 127.0.0.1 for Paseo's daemon on this host; never calls out.",
+      allowedImport: 'import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";',
+      check(source) {
+        assert.match(source, /export const LOOPBACK = "127\.0\.0\.1";/);
+        assert.deepEqual([...source.matchAll(/\.listen\(([^)]*)\)/g)].map((m) => m[1]), ["options.port, LOOPBACK, ("]);
+        assert.doesNotMatch(source, /\b(request|get|connect)\(\s*\{|https?\.request|node:net"|node:dgram"|node:tls"|\bfetch\(/);
+      },
+    },
     {
       file: "server/dictation-core/download.ts",
       why: "Models: downloads the weights the catalog lists, over https; never sees audio.",

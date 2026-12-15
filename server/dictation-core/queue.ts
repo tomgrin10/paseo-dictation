@@ -27,6 +27,8 @@ export interface QueueItem {
   error?: string;
   source: string;
   createdAt: number;
+  /** The starting client's clock (Recording.stampedAt), for ordering several hosts' lines as one. */
+  stampedAt?: number;
 }
 
 export interface Claim { owner: string; until: number }
@@ -36,7 +38,7 @@ export const secondsOf = (rec: Recording) => Math.round(rec.chunks.reduce((n, ch
 
 /** In line: stopped (or retried), not delivered, not parked, not cancelled. The live recording isn't in it. */
 export function inLine(rec: Recording): boolean {
-  return rec.state !== "recording" && rec.state !== "cancelled" && rec.insertedAt === undefined && rec.parkedAt === undefined;
+  return rec.delivery !== "caller" && rec.state !== "recording" && rec.state !== "cancelled" && rec.insertedAt === undefined && rec.parkedAt === undefined;
 }
 
 /** When a recording joined the line: its start, or its last Retry. Transcription and delivery both follow it. */
@@ -73,6 +75,7 @@ export function queueItems(recordings: Iterable<Recording>, claims: ReadonlyMap<
       ...(rec.error ? { error: rec.error } : {}),
       source: rec.source,
       createdAt: rec.createdAt,
+      ...(rec.stampedAt !== undefined ? { stampedAt: rec.stampedAt } : {}),
     });
     if (rec.target !== undefined) blocked.add(rec.target);
   }
