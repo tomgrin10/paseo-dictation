@@ -208,7 +208,7 @@ function SessionBar({ entry, view, where, wav, theme, layout }: { entry: Shared;
       <RecordingDot theme={theme} level={view.level} />
       <Text style={{ ...t.meta, color: c.foreground, ...tabular }}>{clock(view.seconds)}</Text>
       {layout.compact ? null : <Text numberOfLines={1} style={{ ...t.meta, flexShrink: 0 }}>on {where.label}</Text>}
-      <Text numberOfLines={1} style={{ ...t.meta, flexShrink: 1, minWidth: 0 }} accessibilityHint={where.note ?? undefined}>{view.message ?? (view.text ? tail(view.text) : where.note ?? (view.phase === "starting" ? "Starting the mic…" : "Listening…"))}</Text>
+      <Text numberOfLines={!view.message && !view.text && where.note ? 2 : 1} style={{ ...t.meta, flexShrink: 1, minWidth: 0 }} accessibilityHint={where.note ?? undefined}>{view.message ?? (view.text ? tail(view.text) : where.note ?? (view.phase === "starting" ? "Starting the mic…" : "Listening…"))}</Text>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
         <IconButton icon="X" label="Cancel dictation" onPress={() => void session.cancel()} theme={theme} compact={layout.compact} />
         <Button title="Done" icon="Check" kind="primary" small inRow compact={layout.compact} onPress={() => void session.stop()} theme={theme} accessibilityLabel="Stop and insert the text" />
@@ -221,7 +221,7 @@ function SessionBar({ entry, view, where, wav, theme, layout }: { entry: Shared;
     const left = view.pending > 1 ? ` · ${view.pending} parts left` : "";
     return <>{watch}<Bar theme={theme}>
       <Spinner color={c.foregroundMuted} size={12} label="Transcribing" />
-      <Text numberOfLines={1} style={{ ...t.meta, flexShrink: 1 }} accessibilityHint={where.note ?? undefined}>{where.note ?? (view.saved ? `Still transcribing on ${where.label}, your recording is saved${left}` : `Saving your recording on ${where.label}…`)}</Text>
+      <Text numberOfLines={where.note ? 2 : 1} style={{ ...t.meta, flexShrink: 1 }} accessibilityHint={where.note ?? undefined}>{where.note ?? (view.saved ? `Still transcribing on ${where.label}, your recording is saved${left}` : `Saving your recording on ${where.label}…`)}</Text>
     </Bar></>;
   }
 
