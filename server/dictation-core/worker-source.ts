@@ -25,12 +25,38 @@ function padForWhisper(samples) {
   padded.set(samples);
   return padded;
 }
+// sherpa-onnx strips invalid UTF-8 from each Whisper token on its own before joining them
+// (csrc/offline-recognizer-impl.cc:863, called per token from offline-recognizer-whisper-impl.h:175). Whisper's
+// byte-level tokens split many Hebrew letters in two (" מבין" is " \xd7\x9e\xd7" + "\x91" + "\xd7\x99\xd7\x9f"),
+// so those letters vanished. The worker gives sherpa a copy of the tokens file where every byte is the valid
+// character U+E000+byte, and turns the text back into bytes here.
+function byteTokensFile(source) {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const target = path.join(path.dirname(process.argv[1]), "whisper-byte-tokens-" + config.id + ".txt");
+  const lines = fs.readFileSync(source, "utf8").split("\n").filter(Boolean).map((line) => {
+    const space = line.lastIndexOf(" ");
+    const bytes = Buffer.from(line.slice(0, space), "base64");
+    return Buffer.from(String.fromCodePoint(...Array.from(bytes, (b) => 0xe000 + b)), "utf8").toString("base64") + line.slice(space);
+  });
+  fs.writeFileSync(target + ".tmp", lines.join("\n") + "\n");
+  fs.renameSync(target + ".tmp", target);
+  return target;
+}
+function textFromByteTokens(text) {
+  const bytes = [];
+  for (const char of text) {
+    const code = char.codePointAt(0);
+    if (code >= 0xe000 && code <= 0xe0ff) bytes.push(code - 0xe000);
+  }
+  return new TextDecoder().decode(Uint8Array.from(bytes));
+}
 try {
   const started = Date.now();
   const sherpa = require(config.sherpa);
   const file = (name) => require("node:path").join(config.dir, name);
   const f = config.files;
-  const modelConfig = { tokens: file(f.tokens), numThreads: config.threads || 4, provider: "cpu", debug: 0 };
+  const modelConfig = { tokens: config.family === "whisper" ? byteTokensFile(file(f.tokens)) : file(f.tokens), numThreads: config.threads || 4, provider: "cpu", debug: 0 };
   if (config.family === "whisper") modelConfig.whisper = { encoder: file(f.encoder), decoder: file(f.decoder), language: config.language || "", task: "transcribe", tailPaddings: WHISPER_TAIL_FRAMES };
   else if (config.family === "transducer") { modelConfig.transducer = { encoder: file(f.encoder), decoder: file(f.decoder), joiner: file(f.joiner) }; modelConfig.modelType = "nemo_transducer"; }
   else if (config.family === "sense_voice") modelConfig.senseVoice = { model: file(f.model), language: "", useInverseTextNormalization: 1 };
@@ -53,7 +79,8 @@ lines.on("line", (line) => {
     stream.acceptWaveform({ sampleRate: 16000, samples: config.family === "whisper" ? padForWhisper(samples) : samples });
     recognizer.decode(stream);
     const result = recognizer.getResult(stream);
-    send({ id: job.id, text: typeof result === "string" ? result : (result && result.text) || "" });
+    const text = typeof result === "string" ? result : (result && result.text) || "";
+    send({ id: job.id, text: config.family === "whisper" ? textFromByteTokens(text) : text });
   } catch (error) {
     send({ id: job.id, error: String(error && error.message || error) });
   }

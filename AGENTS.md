@@ -22,6 +22,11 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   the encoder runs on about as many frames as before. Any new path that hands audio to a Whisper recognizer goes through
   `padForWhisper` with that recognizer config. The "whisper token cap" tests in
   `tests/engine.test.ts` run the real worker against a stand-in sherpa with the same cap.
+- **Whisper text is decoded from bytes in the worker.** sherpa-onnx strips invalid UTF-8 from each Whisper token on its
+  own (`csrc/offline-recognizer-impl.cc:863`), and Whisper's byte-level tokens split many Hebrew letters in two, so
+  those letters vanished. The worker hands sherpa a copy of the tokens file where each byte is the character
+  U+E000+byte (`byteTokensFile`) and turns the text back into bytes (`textFromByteTokens`). Never point a Whisper
+  recognizer at the model's own tokens file. Test: "whisper tokens that split a letter" in `tests/engine.test.ts`.
 - **The mic**: web mic in `client/web.ts` (desktop app and browsers). Phones get no mic for plugins yet:
   `client/capture.ts` feature-detects `recordAudio(onPcm, signal)` on the client context by that exact name (proposed in
   getpaseo/paseo#13375: 16 kHz PCM16, rejects `{reason: "busy"}` while Paseo's dictation has the mic). Never depend on
