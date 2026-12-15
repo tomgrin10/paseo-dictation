@@ -9,11 +9,23 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   timeout: slow is "transcribing", never "failed". Recordings are deleted only 24 h after their text was inserted (or
   24 h after cancel); failed, interrupted and never-used ones stay until a person or agent deletes them. The client
   keeps each part in IndexedDB until the server acknowledges it. Keep the tests in `tests/core.test.ts` for all of this.
+- **The recording queue.** Starting a recording never waits for earlier ones (`DictationSession` with `queue: true`;
+  only a live recording blocks a start). Each stopped recording joins the line (`server/dictation-core/queue.ts`,
+  one pure function for state, position and `deliverable`): saved first, transcribed in line order (`queuedAt`: start
+  or last Retry), delivered in line order per target. `claim` is the only gate for delivering (ready, nothing earlier
+  for the same target, no live claim); a claim ends on disconnect or after `LEASE_MS` (30 s), so a closed window never
+  blocks the line. Nothing leaves the line except `inserted`, `park` or `cancel`; parked items stay in Settings.
+  Every queue action has an agent tool (`dictation_status` lists the line, `dictation_dismiss` parks, retry/delete take
+  any id). Guarded by `tests/queue.test.ts`.
 - **Events trail the state.** `core.get()` changes the moment a recording settles; its event goes out only after
   `meta.json` is saved, so a poller can read `done` before the `done` event arrives (the 12-15 macOS CI race in
   `tests/core.test.ts`). Anything that asserts on events subscribes first and awaits the event itself (`watch` in
   `tests/core.test.ts`, `lineWhere` in `tests/socket.test.ts`), never polls `get()` or sleeps. Events always carry the
   live state, so the last event is always the final one.
+- **RPC and subscription names pass the SDK's check.** Paseo validates every `defineRpc`/`defineSubscription` name
+  (lowercase letters, digits, `.`, `_`, `-`) and refuses the whole plugin at install on a bad one
+  (`dictation.queueWatch`, 2026-12-15). `tests/plugin.test.ts` loads `shared/contracts.ts` and runs each contract back
+  through the SDK; name new ones `dictation.kebab-case`.
 - **Local only.** No cloud speech provider, no network call with audio, ever (Tom's ruling). `tests/plugin.test.ts`
   fails on `fetch`, `node:http(s)`, `XMLHttpRequest` or `WebSocket` in plugin code.
 - **The engine** is one shared worker process per Paseo home (`server/dictation-core/engine.ts`), never per agent. It
