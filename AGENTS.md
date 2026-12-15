@@ -31,7 +31,9 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   `NETWORK_EXCEPTIONS` list (each with why, its one allowed import and its own checks; a new one is a row there, never
   a second test). The model download (`server/dictation-core/download.ts`) is one: https only (plain http only to
   127.0.0.1, in tests), it imports only `node:` modules and the model list, never sees audio, and only
-  `server/service.ts` imports it.
+  `server/service.ts` imports it. The local endpoint (`server/endpoint.ts`, "Use for Paseo's dictation") is the
+  other: it imports only `createServer` from `node:http`, listens on `127.0.0.1` only (`LOOPBACK`, never `0.0.0.0`),
+  serves `POST /v1/audio/transcriptions` with a random key to Paseo's daemon on the same host, and makes no calls out.
 - **One engine, memory budget about one Whisper Turbo + 70 MB** (coordinator, 12-15: Turbo plus ivrit.ai's Hebrew
   model for Hebrew + English). One shared worker process per
   Paseo home (`server/dictation-core/engine.ts`), never per agent and never a second copy per plugin. It runs
@@ -69,7 +71,8 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   with no choice it follows Paseo's setting as before: a fresh install uses Paseo's own dictation model, never a mic
   that doesn't work (`tests/models.test.ts`). The language: the person's choice when the model offers it, else
   the model's benchmark default, else Paseo's language setting, else detect; a model that can't do the chosen one says
-  so in plain words (`pickChoice` in `model.ts`). The plugin never writes Paseo's config.
+  so in plain words (`pickChoice` in `model.ts`). While Paseo's dictation points at this plugin, "Paseo's setting" means the
+  model it had before (`PaseoLink.modelSetting`). Only "Use for Paseo's dictation" writes Paseo's config (below).
 - **Downloads.** Tom, 12-15: "make me be able to switch models and stuff and choose languages, I want the best model for
   hebrew + english on my machine". So the plugin may download a model it lists; it shows the size first; a person or an
   agent tool starts the download; files go in the plugin's data dir (`<PASEO_HOME>/dictation/models`); delete removes
@@ -161,10 +164,26 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   dictating pane (`captureEnter` in `client/web.ts`), not with a keybinding. Not on touch screens, where Enter
   in the box is a new line. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
   it over; the harness checked); users can swap them in Settings → Shortcuts.
-- Every action a person has (Retry, Download, Delete, Send, status, the model, language and buttons, model download
-  and delete) is also an agent tool (`server/tools.ts`: `dictation_models`, `dictation_settings`,
-  `dictation_model_delete`). Downloading and deleting a model plan first and act only when called again with the
-  plan's id (10 minutes, once). Every download, delete and settings change, from Settings or a tool, is a line in
+- **Writing Paseo's config: only "Use for Paseo's dictation"** (`server/paseo-link.ts`). It writes only
+  `features.dictation.stt`, through the daemon's config RPC, and it can always be undone:
+  - Paseo's previous provider is saved (to `paseo-link.json`) before ours is written. Enabling refuses when the
+    previous one has a saved API key, because the config RPC never returns it, so it couldn't be put back.
+  - Paseo's dictation never stays pointed at an endpoint that can't answer. The previous provider comes back when the
+    switch is turned off, when the plugin stops or is disabled, and when the engine can't start. After a crash with
+    no cleanup, the next start listens at once (failing fast) and the first call re-checks and restores. A provider
+    someone picked in Paseo since then is never overwritten. `tests/paseo-link.test.ts` covers each case.
+  - Paseo gives plugins its API only inside calls, so every RPC, hook and tool call offers it (`PaseoLink.offer`), and
+    the client calls `dictation.paseo_link.status` once at start.
+  - The endpoint fails fast (503) when the engine can't run. Otherwise there's no timeout, as everywhere else. Audio is
+    saved through the core before it's queued, and the same audio sent twice (the SDK retries) is transcribed once.
+  - Endpoint recordings start with `delivery: "caller"`: Paseo gets their text from the HTTP answer, so they never join
+    the composer's delivery queue (`inLine`), even when failed or retried. They still show under Recent recordings.
+- Every action a person has (Retry, Download, Delete, Send, status, Transcribe on, Use for Paseo's dictation, the
+  model, language and buttons, model download and delete) is also an agent tool (`server/tools.ts`:
+  `dictation_models`, `dictation_settings`, `dictation_model_delete`, `dictation_transcribe_on`;
+  `server/paseo-dictation-tools.ts`: `dictation_use_for_paseo`). Downloading and deleting a model, and Use for Paseo's
+  dictation, plan first and act only when called again with the plan's id (10 minutes, once). Every download, delete,
+  settings change and Use for Paseo's dictation change, from Settings or a tool, is a line in
   `<PASEO_HOME>/dictation/audit.jsonl`. The model in use can't be deleted (pick another first), and Paseo's own
   downloads are never deleted.
 - Offer an action only where it works: Paseo's phone app can't save a file from a plugin, so Download shows only when

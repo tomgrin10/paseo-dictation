@@ -4,10 +4,14 @@ import { joinRendezvous } from "./client/copy";
 import { CANCEL_ACTION, MicFooter, MicItem, MicNewWorkspace, RECORDING_SCOPE, SEND_ACTION, TOGGLE_ACTION } from "./client/mic";
 import { SettingsScreen } from "./client/settings";
 import { SHORTCUT } from "./shared/contracts.ts";
+import { linkStatusRpc } from "./shared/paseo-dictation.ts";
 
 export default function contribute(client: PluginClientContext) {
   // A phone mic for plugins, if this Paseo has one (feature-detected by name; never required).
   detectHostRecorder(client);
+  // Gives the server a Paseo connection soon after start, to re-check "Use for Paseo's dictation" (and restore
+  // Paseo's own provider if this engine can't run).
+  void client.rpc(linkStatusRpc, {}).catch(() => undefined);
   const removers = [
     // Offer this host's engine to the other copies in the app (transcribing on this Mac; client/devices.ts).
     // Its line reaches the other copies through its own subscription when this Paseo has the non-hook one.

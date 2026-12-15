@@ -104,9 +104,30 @@ Downloading a model fetches its files once. Your voice never leaves your machine
   sheet (tap the model name); the live bar still shows above the message box. On the New workspace screen it shows
   with the project and branch fields, right above the message box. In a new agent tab that hasn't started yet, the mic
   button itself shows the state: a stop square while you talk, a spinner while it transcribes, a warning to retry.
-- **The phone apps:** not yet. Paseo doesn't give plugins the microphone on iOS or Android, so the mic doesn't show
-  there. Your keyboard's own dictation works in every text box meanwhile. When Paseo adds a microphone for plugins,
-  the mic shows up on phones with no update needed.
+- **The phone apps:** through Paseo's own mic. Paseo doesn't give plugins the microphone on iOS or Android yet, so
+  this plugin's mic doesn't show there. Turn on **Use for Paseo's dictation** (below) and Paseo's own dictation, on
+  Android and iOS too, transcribes with this engine, and every recording is saved here. When Paseo adds a microphone
+  for plugins, this mic shows up on phones with no update needed.
+
+## Use for Paseo's dictation
+
+Settings → Plugins → Dictation → **Use for Paseo's dictation**. It's off by default.
+
+When it's on, Paseo's own dictation (the mic in Paseo, Cmd+D, and the Android and iOS apps) sends its audio to this
+plugin on your host instead of transcribing it itself. You keep Paseo's dictation screen, with its edit and send
+buttons. The text comes from this engine and model, and each recording shows up under Recent recordings with Retry,
+Copy text and Download.
+
+- **How:** the plugin listens on `127.0.0.1:6790` (only programs on your host can reach it) and points Paseo's
+  dictation setting there, using an OpenAI-style address with a random key. Audio never leaves your host. If another
+  program has the port, set `PASEO_DICTATION_PORT` in the environment Paseo's daemon runs with.
+- **Turning it off** puts Paseo's dictation back to what it was. So does stopping or disabling the plugin, or the engine
+  failing to start: Paseo's dictation never points at something that can't answer. The switch stays on, so it comes
+  back when the plugin starts again.
+- **What's different from this plugin's own mic:** Paseo shows the words in steps of about 15 seconds instead of as you
+  talk. On a very busy machine Paseo may give up waiting. The text is still saved under Recent recordings.
+- It can't be turned on while Paseo's dictation uses a service with a saved API key, because the plugin couldn't put
+  that key back. Switch Paseo's dictation to a local model first.
 
 ## The engine
 
@@ -138,6 +159,8 @@ Downloading a model fetches its files once. Your voice never leaves your machine
 - `dictation_model_delete`: delete a model the plugin downloaded, after a confirm step. The model in use stays until
   another is picked.
 - `dictation_transcribe_on`: show or change where dictation is transcribed (auto, this-device or host).
+- `dictation_use_for_paseo`: turn "Use for Paseo's dictation" on or off. It shows what would change first and does it
+  when called again with the plan's id. Every change is logged.
 
 ## For other plugins
 

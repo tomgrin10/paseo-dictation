@@ -50,6 +50,9 @@ export interface Recording {
   fallback?: QueueFallback;
   /** Left the line without being delivered (its box is gone, or X on the row); it stays in Settings. */
   parkedAt?: number;
+  /** "caller": whoever started it hands the text over itself (Paseo's own dictation through the endpoint), so it
+   *  never joins the delivery queue, even after a failure or a Retry. Default: the queue delivers it. */
+  delivery?: "queue" | "caller";
 }
 
 export interface DictationEvent {
@@ -107,7 +110,7 @@ export interface DictationCore {
    * `ageMs`: how long ago the caller started it, on the caller's own clock (a recording moved here from another host).
    * It joins the line where it would have, in this host's clock, whatever the two clocks say.
    */
-  start(input?: { id?: string; source?: string; stampedAt?: number; ageMs?: number }): Promise<Recording>;
+  start(input?: { id?: string; source?: string; stampedAt?: number; ageMs?: number; delivery?: "queue" | "caller" }): Promise<Recording>;
   addChunk(id: string, seq: number, pcm: Uint8Array): Promise<{ seq: number }>;
   finish(id: string, total: number, where?: { intent?: QueueIntent; target?: string }): Promise<Recording>;
   cancel(id: string): Promise<Recording>;
@@ -316,7 +319,7 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
       const existing = recordings.get(id);
       if (existing) return existing;
       await mkdir(dir, { recursive: true, mode: 0o700 });
-      const rec: Recording = { id, createdAt: now(), updatedAt: now(), state: "recording", total: null, chunks: [], text: "", source: input.source ?? "composer", ...(validStamp(input.stampedAt) ? { stampedAt: input.stampedAt } : {}), ...(validAge(input.ageMs) ? { queuedAt: now() - input.ageMs } : {}) };
+      const rec: Recording = { id, createdAt: now(), updatedAt: now(), state: "recording", total: null, chunks: [], text: "", source: input.source ?? "composer", ...(validStamp(input.stampedAt) ? { stampedAt: input.stampedAt } : {}), ...(validAge(input.ageMs) ? { queuedAt: now() - input.ageMs } : {}), ...(input.delivery === "caller" ? { delivery: "caller" as const } : {}) };
       recordings.set(id, rec);
       await save(rec);
       emit(rec);
