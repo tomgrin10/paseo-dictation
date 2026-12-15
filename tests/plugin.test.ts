@@ -46,6 +46,11 @@ describe("plugin", () => {
     }
   });
 
+  test("RPCs keep their contract's types: no cast around useRpc", async () => {
+    // A cast once let the setting be read with no input; Paseo refused it and every setting read as Auto.
+    for (const file of await files("client")) assert.doesNotMatch(await read(file), /useRpc\([^)]*\)\s*as\b/, file);
+  });
+
   test("DOM access stays in client/web.ts", async () => {
     for (const file of await files("client")) {
       if (file.endsWith("web.ts")) continue;

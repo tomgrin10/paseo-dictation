@@ -5,7 +5,7 @@ import { Animated, Easing, Text, View } from "react-native";
 import { base64ToBytes } from "../shared/audio.ts";
 import { cancelRpc, chunkRpc, finishRpc, insertedRpc, retryRpc, startRpc, transcribeOnGetRpc, warmRpc, watchSubscription, wavRpc, type DictationEventInfo, type TranscribeOn } from "../shared/contracts.ts";
 import { canRecord, openMic } from "./capture";
-import { chooseWhere, deviceName, findThisDevice, isRegistered, onCopiesChange } from "./devices";
+import { chooseWhere, deviceName, findThisDevice, isRegistered, onCopiesChange, savedSetting } from "./devices";
 import { Button, IconButton, text } from "./kit";
 import { useReducedMotion, Spinner } from "./motion";
 import { Router, type HostApi, type Where } from "./route";
@@ -58,7 +58,7 @@ interface Shared {
   router: Router;
   api: { current: Api | null };
   /** The "Transcribe on" setting, read from this host when a recording starts. */
-  setting: { current: (() => Promise<{ transcribeOn: TranscribeOn }>) | null };
+  setting: { current: ((input: Record<string, never>) => Promise<{ transcribeOn: TranscribeOn }>) | null };
   label: { current: string };
   /** The text box the recording started from. */
   target: { current: PluginComposer | null };
@@ -94,8 +94,7 @@ function sharedFor(hostId: string): Shared {
     hostLabel: () => label.current,
     async choose() {
       const desktop = await desktopHost();
-      const read = setting.current;
-      const saved = read ? await read().then((value) => value.transcribeOn, () => "auto" as const) : "auto";
+      const saved = await savedSetting(setting.current);
       const hostIsThisDevice = Boolean(desktop?.serverId && desktop.serverId === hostId);
       return chooseWhere({ setting: saved, copy: findThisDevice(desktop), hostIsThisDevice, hostLabel: label.current, desktop });
     },
@@ -122,7 +121,7 @@ function useShared(host: { id: string; label: string }): { entry: Shared; view: 
     start: useRpc(startRpc), chunk: useRpc(chunkRpc), finish: useRpc(finishRpc), cancel: useRpc(cancelRpc),
     retry: useRpc(retryRpc), inserted: useRpc(insertedRpc), warm: useRpc(warmRpc), wav: useRpc(wavRpc),
   };
-  entry.setting.current = useRpc(transcribeOnGetRpc) as unknown as Shared["setting"]["current"];
+  entry.setting.current = useRpc(transcribeOnGetRpc);
   entry.label.current = useHostLabel(host);
   const view: SessionView = useSyncExternalStore((listener) => entry.session.subscribe(listener), () => entry.session.state, () => entry.session.state);
   useSyncExternalStore((listener) => entry.router.subscribe(listener), () => entry.router.revision, () => entry.router.revision);

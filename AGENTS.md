@@ -46,6 +46,9 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   an unreadable file aside instead of overwriting it.
 - **On screen the host has a name**: its Paseo label ("dev-box") or "this Mac", never the word "host". `host` is only the
   stored `Transcribe on` value and code. `tests/plugin.test.ts` scans `client/` for it.
+- **Every RPC call passes its input** (`{}` for an empty one), and `useRpc` results are never cast: Paseo parses each
+  input against its contract and refuses `undefined`. A cast once hid a no-input read of Transcribe on, so every
+  setting read as Auto (`savedSetting`, `tests/plugin.test.ts`, `tests/devices.test.ts`).
 - Shortcut: `Mod+Alt+D`, Escape cancels while recording. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
   it over; the harness checked); users can swap them in Settings → Shortcuts.
 - Every action a person has (Retry, Download, Delete, status) is also an agent tool (`server/tools.ts`).

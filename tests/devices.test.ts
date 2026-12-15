@@ -7,10 +7,10 @@ import { DictationService } from "../server/service.ts";
 import { SettingsFile } from "../server/settings-file.ts";
 import { dictationTools } from "../server/tools.ts";
 import { describe, test } from "node:test";
-import { chooseWhere, findThisDevice, isRegistered, movedLeftovers, isThisDevice, onCopiesChange, registerCopy, RENDEZVOUS_VERSION, type DesktopHost, type DeviceEngine, type RegisteredCopy } from "../client/devices.ts";
+import { chooseWhere, findThisDevice, isRegistered, movedLeftovers, savedSetting, isThisDevice, onCopiesChange, registerCopy, RENDEZVOUS_VERSION, type DesktopHost, type DeviceEngine, type RegisteredCopy } from "../client/devices.ts";
 import { Router } from "../client/route.ts";
 import { DictationSession } from "../client/session.ts";
-import type { DeviceInfo, DictationEventInfo, RecordingSummary, TranscribeOn } from "../shared/contracts.ts";
+import { transcribeOnGetRpc, type DeviceInfo, type DictationEventInfo, type RecordingSummary, type TranscribeOn } from "../shared/contracts.ts";
 
 const wait = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(check: () => boolean, what = "condition") { for (let i = 0; i < 400; i++) { if (check()) return; await wait(); } throw new Error(`timed out waiting for ${what}`); }
@@ -287,6 +287,14 @@ describe("transcribing on this device", () => {
     assert.equal((await s.router.wav({ id: "rec123456" })).name, "mac-rec123456.wav");
     await s.session.cancel();
     assert.ok(s.mac.calls.includes("cancel"));
+  });
+
+  test("the message box reads the saved Transcribe on: This Mac and dev-box only are kept, not read as Auto", async () => {
+    // Paseo's server parses every RPC input against its contract (plugin/src/rpc.ts), so a call without `{}` is refused.
+    const asPaseo = (saved: TranscribeOn) => async (input: unknown) => { transcribeOnGetRpc.input.parse(input); return { transcribeOn: saved }; };
+    for (const saved of ["auto", "this-device", "host"] as const) assert.equal(await savedSetting(asPaseo(saved) as never), saved);
+    assert.equal(await savedSetting(null), "auto");
+    assert.equal(await savedSetting(async () => { throw new Error("offline"); }), "auto");
   });
 
   test("Transcribe on is saved on the host, and an agent can read and change it", async () => {

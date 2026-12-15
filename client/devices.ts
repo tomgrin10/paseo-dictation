@@ -170,3 +170,12 @@ export function movedLeftovers(host: readonly RecordingSummary[], device: readon
   const finished = new Set(host.filter((rec) => rec.state === "done" || rec.insertedAt !== undefined).map((rec) => rec.id));
   return device.filter((rec) => finished.has(rec.id) && rec.state !== "cancelled" && rec.insertedAt === undefined).map((rec) => rec.id);
 }
+
+/**
+ * The message box's host's "Transcribe on", or "auto" when it can't be read. The RPC takes `{}`: Paseo parses every
+ * input against its contract, so a call with no input is refused, and that once made every setting read as Auto.
+ */
+export async function savedSetting(read: ((input: Record<string, never>) => Promise<{ transcribeOn: TranscribeOn }>) | null): Promise<TranscribeOn> {
+  if (!read) return "auto";
+  return read({}).then((value) => value.transcribeOn, () => "auto" as const);
+}
