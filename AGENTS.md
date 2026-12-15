@@ -39,4 +39,5 @@ clips that ship with the model, or generated audio.
 ## Releases
 
 Betas ship as `X.Y.Z-beta.N` on npm's `beta` tag. Tag the exact main commit; `.github/workflows/publish-npm.yml`
-publishes through the kit's reusable workflow with npm trusted publishing. Stable tags need `release-notes/<version>.md`.
+publishes with npm trusted publishing. It is self-contained, because the kit is not on npm and `allow-git=none` bans git
+dependencies. Keep its filename: npm's trusted publisher names it. Stable tags need `release-notes/<version>.md`.
