@@ -10,7 +10,7 @@ import { findSherpa, resolveModel, whisperLanguage } from "../server/dictation-c
 // A stand-in worker with the real protocol: answers with the byte count; a first byte of 255 crashes it.
 const FAKE = String.raw`
 const rl = require("node:readline").createInterface({ input: process.stdin });
-if (process.env.DICTATION_WORKER_CONFIG.includes("broken-model")) { process.stdout.write(JSON.stringify({ fatal: "bad model file" }) + "\n"); process.exit(1); }
+if (process.env.DICTATION_WORKER_CONFIG.includes("broken-model")) { process.stdout.write(JSON.stringify({ fatal: "bad model file\nRequire stack:\n- /home/user/.paseo/dictation/engine-worker.cjs" }) + "\n"); process.exit(1); }
 process.stdout.write(JSON.stringify({ ready: true, loadMs: 3 }) + "\n");
 rl.on("line", (line) => {
   const job = JSON.parse(line);
@@ -67,7 +67,7 @@ describe("worker engine", () => {
 
   test("a model that won't load says so", async () => {
     const engine = createWorkerEngine({ dir, target: () => target({ spec: { ...spec(), id: "broken-model" } }), script });
-    await assert.rejects(engine.transcribe(new Uint8Array(1)), /didn't load: bad model file/);
+    await assert.rejects(engine.transcribe(new Uint8Array(1)), (error: Error) => error.message === "The speech model didn't load: bad model file");
     assert.match((await engine.status()).problem ?? "", /bad model file/);
   });
 
@@ -137,48 +137,6 @@ describe("switching models", () => {
     } finally {
       engine.unload();
     }
-  });
-});
-
-describe("model choice", () => {
-  const home = "/home/user/.paseo";
-  const all = () => true;
-  test("Paseo's dictation model, from the folder Paseo downloads to", () => {
-    const resolved = resolveModel({ home, env: {}, exists: all, config: { features: { dictation: { stt: { provider: "local", model: "whisper-turbo", language: "english, hebrew" } } } } });
-    assert.equal(resolved.spec?.id, "whisper-turbo");
-    assert.equal(resolved.spec?.dir, "/home/user/.paseo/models/local-speech/sherpa-onnx-whisper-turbo");
-    assert.equal(resolved.language, "", "two languages: Whisper detects");
-  });
-
-  test("a model that isn't downloaded is a plain-words problem", () => {
-    const resolved = resolveModel({ home, env: {}, exists: () => false, config: { features: { dictation: { stt: { provider: "local", model: "whisper-turbo" } } } } });
-    assert.equal(resolved.spec, null);
-    assert.match(resolved.problem!, /isn't downloaded yet/);
-  });
-
-  test("no setting: the first downloaded model", () => {
-    const resolved = resolveModel({ home, env: {}, config: {}, exists: (path) => path.includes("parakeet-tdt-0.6b-v2") });
-    assert.equal(resolved.spec?.id, "parakeet-tdt-0.6b-v2-int8");
-  });
-
-  test("a cloud provider setting never sends audio anywhere: local model or a problem", () => {
-    const resolved = resolveModel({ home, env: {}, exists: () => false, config: { features: { dictation: { stt: { provider: "openai", model: "whisper-1" } } } } });
-    assert.equal(resolved.spec, null);
-    assert.match(resolved.problem!, /No local speech model/);
-  });
-
-  test("a streaming model runs through the same worker script", async () => {
-    const { WORKER_SOURCE } = await import("../server/dictation-core/worker-source.ts");
-    assert.match(WORKER_SOURCE, /OnlineRecognizer/);
-    assert.match(WORKER_SOURCE, /inputFinished/);
-  });
-
-  test("languages", () => {
-    assert.equal(whisperLanguage("hebrew"), "he");
-    assert.equal(whisperLanguage("English"), "en");
-    assert.equal(whisperLanguage("en"), "en");
-    assert.equal(whisperLanguage("english, hebrew"), "");
-    assert.equal(whisperLanguage(undefined), "");
   });
 });
 
@@ -324,6 +282,48 @@ class OnlineRecognizer {
 }
 module.exports = { OfflineRecognizer, OnlineRecognizer };
 `.replace("${JSON.stringify(HELPER_TEXT)}", JSON.stringify(HELPER_TEXT));
+
+describe("model choice", () => {
+  const home = "/home/user/.paseo";
+  const all = () => true;
+  test("Paseo's dictation model, from the folder Paseo downloads to", () => {
+    const resolved = resolveModel({ home, env: {}, exists: all, config: { features: { dictation: { stt: { provider: "local", model: "whisper-turbo", language: "english, hebrew" } } } } });
+    assert.equal(resolved.spec?.id, "whisper-turbo");
+    assert.equal(resolved.spec?.dir, "/home/user/.paseo/models/local-speech/sherpa-onnx-whisper-turbo");
+    assert.equal(resolved.language, "", "two languages: Whisper detects");
+  });
+
+  test("a model that isn't downloaded is a plain-words problem", () => {
+    const resolved = resolveModel({ home, env: {}, exists: () => false, config: { features: { dictation: { stt: { provider: "local", model: "whisper-turbo" } } } } });
+    assert.equal(resolved.spec, null);
+    assert.match(resolved.problem!, /isn't downloaded yet/);
+  });
+
+  test("no setting: the first downloaded model", () => {
+    const resolved = resolveModel({ home, env: {}, config: {}, exists: (path) => path.includes("parakeet-tdt-0.6b-v2") });
+    assert.equal(resolved.spec?.id, "parakeet-tdt-0.6b-v2-int8");
+  });
+
+  test("a cloud provider setting never sends audio anywhere: local model or a problem", () => {
+    const resolved = resolveModel({ home, env: {}, exists: () => false, config: { features: { dictation: { stt: { provider: "openai", model: "whisper-1" } } } } });
+    assert.equal(resolved.spec, null);
+    assert.match(resolved.problem!, /No local speech model/);
+  });
+
+  test("a streaming model runs through the same worker script", async () => {
+    const { WORKER_SOURCE } = await import("../server/dictation-core/worker-source.ts");
+    assert.match(WORKER_SOURCE, /OnlineRecognizer/);
+    assert.match(WORKER_SOURCE, /inputFinished/);
+  });
+
+  test("languages", () => {
+    assert.equal(whisperLanguage("hebrew"), "he");
+    assert.equal(whisperLanguage("English"), "en");
+    assert.equal(whisperLanguage("en"), "en");
+    assert.equal(whisperLanguage("english, hebrew"), "");
+    assert.equal(whisperLanguage(undefined), "");
+  });
+});
 
 describe("Hebrew + English routing", () => {
   const part = (samples: number) => new Uint8Array(new Int16Array(samples).fill(500).buffer);

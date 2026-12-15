@@ -3,7 +3,9 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Animated, Text, useWindowDimensions, View } from "react-native";
 import { base64ToBytes } from "../shared/audio.ts";
-import { cancelRpc, chunkRpc, claimRpc, fallbackRpc, finishRpc, insertedRpc, parkRpc, queueRpc, queueSubscription, retryRpc, startRpc, targetKey, warmRpc, watchSubscription, wavRpc, type DictationEventInfo, type QueueItem } from "../shared/contracts.ts";
+import { cancelRpc, chunkRpc, claimRpc, fallbackRpc, finishRpc, insertedRpc, parkRpc, queueRpc, queueSubscription, retryRpc, startRpc, targetKey, transcribeOnGetRpc, warmRpc, watchSubscription, wavRpc, type DictationEventInfo, type QueueItem, type TranscribeOn } from "../shared/contracts.ts";
+import { chooseWhere, deviceName, findThisDevice, isRegistered, onCopiesChange, savedSetting } from "./devices";
+import { Router, type HostApi, type Where } from "./route";
 import { canRecord, openMic } from "./capture";
 import { micButton } from "./placement";
 import { Button, IconButton, text } from "./kit";
@@ -11,10 +13,10 @@ import { Spinner } from "./motion";
 import { Clock, Landing, LevelDot, LiveWords, Meter, Notes, QueuedRows, Shell, useLanding, type Note } from "./bar";
 import { Line, type Destination, type LandedItem, type LineDeps } from "./line.ts";
 import { doneFraction } from "./wave.ts";
-import { DictationSession, randomId, type SendResult, type SessionApi, type SessionView } from "./session";
+import { DictationSession, randomId, type SendResult, type SessionView } from "./session";
 import { clock, joinPrompt } from "./text";
 import { withAlpha, type Theme } from "./theme";
-import { canSaveFiles, downloadFile, insertNearBox, mirror, paneHasAttachments, watchRailWidth } from "./web";
+import { canSaveFiles, desktopHost, downloadFile, insertNearBox, mirror, paneHasAttachments, watchRailWidth } from "./web";
 
 export const TOGGLE_ACTION = "toggle";
 export const CANCEL_ACTION = "cancel";
@@ -29,10 +31,15 @@ function Watch({ id, onEvent }: { id: string; onEvent: (event: DictationEventInf
   return null;
 }
 
-type Api = SessionApi;
+type Api = HostApi;
 interface Shared {
   session: DictationSession;
+  /** Picks where each recording is transcribed: this computer's copy or this host (client/route.ts). */
+  router: Router;
   api: { current: Api | null };
+  /** The "Transcribe on" setting, read from this host when a recording starts. */
+  setting: { current: ((input: Record<string, never>) => Promise<{ transcribeOn: TranscribeOn }>) | null };
+  label: { current: string };
   /** The text box the recording started from. */
   target: { current: PluginComposer | null };
   /** A box to fall back on when that one is gone (the chat footer's agent). */
@@ -67,40 +74,53 @@ function sharedFor(hostId: string): Shared {
   let entry = shared.get(hostId);
   if (entry) return entry;
   const api: Shared["api"] = { current: null };
-  const call = <K extends keyof Api>(name: K) => ((input: never) => {
-    if (!api.current) return Promise.reject(new Error("Dictation isn't connected to its host yet."));
-    return (api.current[name] as (input: never) => Promise<unknown>)(input);
-  }) as Api[K];
+  const setting: Shared["setting"] = { current: null };
+  const label: Shared["label"] = { current: hostId };
   const target: Shared["target"] = { current: null };
   const fallback: Shared["fallback"] = { current: null };
   const lineApi: Shared["lineApi"] = { current: null };
   const viaLine = <K extends keyof Omit<LineDeps, "owner">>(name: K) => ((input: never) => {
-    if (!lineApi.current) return Promise.reject(new Error("Dictation isn't connected to its host yet."));
+    if (!lineApi.current) return Promise.reject(new Error(`Dictation isn't connected to ${label.current} yet.`));
     return (lineApi.current[name] as (input: never) => Promise<unknown>)(input);
   }) as LineDeps[K];
   const line = new Line({ owner: randomId(), claim: viaLine("claim"), inserted: viaLine("inserted"), fallback: viaLine("fallback") });
-  const session = new DictationSession({
+  let session: DictationSession | null = null;
+  const router = new Router({
+    host: () => api.current,
+    hostLabel: () => label.current,
+    async choose() {
+      const desktop = await desktopHost();
+      const saved = await savedSetting(setting.current);
+      const hostIsThisDevice = Boolean(desktop?.serverId && desktop.serverId === hostId);
+      return chooseWhere({ setting: saved, copy: findThisDevice(desktop), hostIsThisDevice, hostLabel: label.current, desktop });
+    },
+    isRegistered: (copy) => isRegistered(copy),
+    onCopiesChange: (listener) => onCopiesChange(listener),
+    emit: (event) => session?.apply(event),
+  });
+  session = new DictationSession({
     host: hostId,
     // Stopped recordings go to the host's line: you can record the next one at once, and the line delivers in order.
     queue: true,
-    api: { start: call("start"), chunk: call("chunk"), finish: call("finish"), cancel: call("cancel"), retry: call("retry"), inserted: call("inserted"), warm: call("warm") },
+    api: router,
     openMic,
     mirror,
     insert: (value) => insertInto(target.current, value) || insertInto(fallback.current, value),
   });
-  entry = { session, api, target, fallback, views: 0, line, lineApi, destinations: new Map(), chatStop: { current: null }, newBox: { current: null }, onNewWorkspace: { current: false } };
+  entry = { session, router, api, setting, label, target, fallback, views: 0, line, lineApi, destinations: new Map(), chatStop: { current: null }, newBox: { current: null }, onNewWorkspace: { current: false } };
   shared.set(hostId, entry);
   return entry;
 }
 
 /** Mounts one view of the shared session: keeps its RPCs fresh, and stops a recording nobody can see any more. */
-function useShared(hostId: string): { entry: Shared; view: SessionView; wav: ReturnType<typeof useRpc<typeof wavRpc.input, typeof wavRpc.output>> } {
-  const entry = sharedFor(hostId);
+function useShared(host: { id: string; label: string }): { entry: Shared; view: SessionView; where: Where; wav: (input: { id: string }) => Promise<{ wav: string; name: string }> } {
+  const entry = sharedFor(host.id);
   entry.api.current = {
     start: useRpc(startRpc), chunk: useRpc(chunkRpc), finish: useRpc(finishRpc), cancel: useRpc(cancelRpc),
-    retry: useRpc(retryRpc), inserted: useRpc(insertedRpc), warm: useRpc(warmRpc),
+    retry: useRpc(retryRpc), inserted: useRpc(insertedRpc), warm: useRpc(warmRpc), wav: useRpc(wavRpc),
   };
-  const wav = useRpc(wavRpc);
+  entry.setting.current = useRpc(transcribeOnGetRpc);
+  entry.label.current = useHostLabel(host);
   const claim = useRpc(claimRpc);
   const fallback = useRpc(fallbackRpc);
   const inserted = useRpc(insertedRpc);
@@ -110,6 +130,9 @@ function useShared(hostId: string): { entry: Shared; view: SessionView; wav: Ret
   useSubscription(queueSubscription, {}, (event) => refresh(event.items));
   useEffect(() => { void queue({}).then((result) => refresh(result.items)).catch(() => undefined); }, [entry]);
   const view: SessionView = useSyncExternalStore((listener) => entry.session.subscribe(listener), () => entry.session.state, () => entry.session.state);
+  useSyncExternalStore((listener) => entry.router.subscribe(listener), () => entry.router.revision, () => entry.router.revision);
+  const where = entry.router.where(view.id);
+  const wav = (input: { id: string }) => entry.router.wav(input);
   useEffect(() => {
     entry.views++;
     return () => {
@@ -118,7 +141,21 @@ function useShared(hostId: string): { entry: Shared; view: SessionView; wav: Ret
       setTimeout(() => { if (entry.views === 0 && entry.session.state.phase === "recording") void entry.session.stop(); }, 500);
     };
   }, [entry]);
-  return { entry, view, wav };
+  return { entry, view, where, wav };
+}
+
+/** The host's label, or "this Mac" when the message box's host is the computer the app runs on. */
+const thisDeviceLabel = new Map<string, string>();
+function useHostLabel(host: { id: string; label: string }): string {
+  const [, rerender] = useState(0);
+  useEffect(() => {
+    if (thisDeviceLabel.has(host.id)) return;
+    void desktopHost().then((desktop) => {
+      thisDeviceLabel.set(host.id, desktop?.serverId === host.id ? deviceName(desktop.platform) : "");
+      rerender((n) => n + 1);
+    });
+  }, [host.id]);
+  return thisDeviceLabel.get(host.id) || host.label;
 }
 
 /**
@@ -126,14 +163,14 @@ function useShared(hostId: string): { entry: Shared; view: SessionView; wav: Ret
  * Optional here so the bar builds before that lands; the names are the session's own.
  */
 type Mobile = { ended?: string | null; offline?: boolean; local?: { id: string; seconds: number; since: number }[] };
-const OFFLINE_LIVE = "Saved on this device. It goes to your host when you're back online.";
-const OFFLINE_LINE = "Saved on this device, sends when you're back online";
+/** The mobile work's own words (#10), so the live bar, the stopped row and its note match. */
+const OFFLINE = "Saved on this device. It's sent when you're back online.";
 
 /** The notes a box shows above its lines: why the mic stopped, and recordings still only on this device. */
 function notesFor(view: SessionView & Mobile, session: DictationSession): Note[] {
   const notes: Note[] = [];
   if (view.ended && view.phase === "idle") notes.push({ key: "ended", icon: "MicOff", text: view.ended, onDismiss: () => session.dismiss() });
-  for (const local of view.local ?? []) notes.push({ key: `local-${local.id}`, icon: "CloudOff", text: `${OFFLINE_LINE} · ${clock(Math.round(local.seconds))}` });
+  for (const local of view.local ?? []) notes.push({ key: `local-${local.id}`, icon: "CloudOff", text: `${OFFLINE} · ${clock(Math.round(local.seconds))}` });
   return notes;
 }
 
@@ -173,7 +210,7 @@ const NEW_WORKSPACE_BOX = targetKey({ composer: "new-workspace" });
 
 export function MicItem({ theme, host, layout }: PluginComposerItemProps) {
   const composer = useComposer();
-  const { entry, view } = useShared(host.id);
+  const { entry, view } = useShared(host);
   const session = entry.session;
   // This item is always one icon button of one size (client/placement.ts): Paseo measures composer items and moves
   // them out of the toolbar when they grow, so the live bar lives right above the box (the pill slot in a chat, a
@@ -222,7 +259,7 @@ export function MicItem({ theme, host, layout }: PluginComposerItemProps) {
 
 /** The live bar on the New workspace screen, with the setup fields right above its composer. */
 export function MicNewWorkspace({ theme, host, layout }: PluginNewWorkspaceItemProps) {
-  const { entry, view, wav } = useShared(host.id);
+  const { entry, view, where, wav } = useShared(host);
   const here = useRef<View>(null);
   // This screen's box: through its composer when the toolbar mic is mounted, else found next to this item (phones).
   const { items, landed } = useLine(entry, NEW_WORKSPACE_BOX, { insert: (value) => entry.newBox.current ? insertInto(entry.newBox.current, value) : insertNearBox(here.current, value) });
@@ -241,7 +278,7 @@ export function MicNewWorkspace({ theme, host, layout }: PluginNewWorkspaceItemP
   if ((view.phase === "idle" || !mine) && !items.length && !landed.length && !tap) return null;
   const content = <>
     <Rows entry={entry} items={items} landed={landed} theme={theme} compact={layout.compact} wav={wav} />
-    {mine ? <SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} inline={tight && !layout.compact} send={null} stop={() => void entry.session.stop({ intent: "edit", target: NEW_WORKSPACE_BOX })} idle={tap} /> : tap}
+    {mine ? <SessionBar entry={entry} view={view} where={where} wav={wav} theme={theme} layout={layout} inline={tight && !layout.compact} send={null} stop={() => void entry.session.stop({ intent: "edit", target: NEW_WORKSPACE_BOX })} idle={tap} /> : tap}
   </>;
   if (layout.compact) return <View ref={here} style={{ width: "100%" }}>{content}</View>;
   return <View ref={here} onLayout={(event) => { if (!tight && event.nativeEvent.layout.width < FULL_BAR - 1) setTight(true); }}
@@ -263,14 +300,15 @@ function OneTap({ theme, onPress }: { theme: Theme; onPress: () => void }) {
   </View>;
 }
 
+/** This host's recordings come through its subscription; the router reads this computer's on a timer (client/route.ts). */
 function SessionWatch({ entry, view }: { entry: Shared; view: SessionView }) {
-  return view.id && view.phase !== "idle" && view.phase !== "error" ? <Watch id={view.id} onEvent={(event) => entry.session.apply(event)} /> : null;
+  return view.id && !entry.router.where(view.id).onDevice && view.phase !== "idle" && view.phase !== "error" ? <Watch id={view.id} onEvent={(event) => entry.session.apply(event)} /> : null;
 }
 
 /** The live bar above an agent chat's message box: always on screen while you dictate. */
 export function MicFooter({ theme, host, layout, agentId }: Pick<PluginChatFooterItemProps, "theme" | "host" | "layout" | "agentId">) {
   const [composer] = useComposers({ agentId });
-  const { entry, view, wav } = useShared(host.id);
+  const { entry, view, where, wav } = useShared(host);
   entry.fallback.current = composer ?? entry.fallback.current;
   const session = entry.session;
   const live = view.phase === "recording" || view.phase === "starting";
@@ -319,7 +357,7 @@ export function MicFooter({ theme, host, layout, agentId }: Pick<PluginChatFoote
     <Rows entry={entry} items={items} landed={landed} theme={theme} compact={layout.compact} wav={wav} />
     {/* Phones: Paseo moves the toolbar mic into the model sheet (three taps). Here it's one tap, under the thumb,
         right above the box; the live bar takes its place while you talk, and it comes back only once that bar is gone. */}
-    <SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} send={composer ? stopAndSend : null} stop={stopAndEdit}
+    <SessionBar entry={entry} view={view} where={where} wav={wav} theme={theme} layout={layout} send={composer ? stopAndSend : null} stop={stopAndEdit}
       idle={layout.compact && view.phase === "idle" && composer ? <OneTap theme={theme} onPress={() => startFrom(entry, composer)} /> : null} />
 
   </View>;
@@ -330,7 +368,7 @@ export function MicFooter({ theme, host, layout, agentId }: Pick<PluginChatFoote
  * actions on the right. Each state keeps that shape, so nothing jumps: listening is live, transcribing freezes the meter
  * and inks it as parts finish, a failure tints it, and when the text lands in the box the bar fills, drops and fades.
  */
-type BarProps = { entry: Shared; view: SessionView; wav: (input: { id: string }) => Promise<{ wav: string; name: string }>; theme: Theme; layout: PluginComposerItemProps["layout"]; /** In the toolbar of a box with no chat footer (a new agent's). */ inline?: boolean; /** Null where there's no agent to send to yet (a new agent's box). */ send: (() => void) | null; /** Stop into the box to edit (the pencil). */ stop: () => void; /** Shown once no bar is on screen (after its landing). */ idle?: ReactNode };
+type BarProps = { entry: Shared; view: SessionView; /** Where it runs: this Mac or the host (client/route.ts). */ where: Where; wav: (input: { id: string }) => Promise<{ wav: string; name: string }>; theme: Theme; layout: PluginComposerItemProps["layout"]; /** In the toolbar of a box with no chat footer (a new agent's). */ inline?: boolean; /** Null where there's no agent to send to yet (a new agent's box). */ send: (() => void) | null; /** Stop into the box to edit (the pencil). */ stop: () => void; /** Shown once no bar is on screen (after its landing). */ idle?: ReactNode };
 function SessionBar(props: BarProps) {
   const { shown, landing, motion } = useLanding(props.view);
   if (!shown) return <>{props.idle ?? null}</>;
@@ -340,13 +378,13 @@ function SessionBar(props: BarProps) {
   return <View style={{ paddingBottom: 8, width: "100%" }}>{body}</View>;
 }
 
-function BarBody({ entry, view, wav, theme, layout, inline = false, send, stop, landing, motion }: BarProps & { landing: "inserted" | "cancelled" | null; motion: Animated.Value }) {
+function BarBody({ entry, view, where, wav, theme, layout, inline = false, send, stop, landing, motion }: BarProps & { landing: "inserted" | "cancelled" | null; motion: Animated.Value }) {
   const session = entry.session;
   const c = theme.colors;
   const t = text(c);
   const compact = layout.compact;
   const bars = inline ? (compact ? 12 : 20) : compact ? 18 : 36;
-  const watch = !landing && view.id && view.phase !== "idle" && view.phase !== "error" ? <Watch id={view.id} onEvent={(event) => session.apply(event)} /> : null;
+  const watch = !landing && view.id && !where.onDevice && view.phase !== "idle" && view.phase !== "error" ? <Watch id={view.id} onEvent={(event) => session.apply(event)} /> : null;
   // PR B's model and language control sits here, between the words and the actions.
   const slot = null;
 
@@ -355,13 +393,16 @@ function BarBody({ entry, view, wav, theme, layout, inline = false, send, stop, 
     const offline = (view as SessionView & Mobile).offline;
     // Phones get two lines: what you're saying on top, the actions under your thumb (44pt each).
     const stacked = compact && !inline;
+    // Where it runs, unless a note already says so (the note names the host).
+    const place = where.note ? null : <Text numberOfLines={1} style={{ ...t.meta, color: c.foregroundMuted, flexShrink: 0 }}>{`on ${where.label}`}</Text>;
     const line = <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 8 : 10, minHeight: stacked ? 36 : undefined, flex: stacked ? undefined : 1, minWidth: 0 }}>
       <LevelDot theme={theme} level={view.level} live={live} />
       <Meter theme={theme} levels={live ? view.levels : []} count={stacked ? 14 : bars} tone="live" />
       <Clock theme={theme} value={clock(view.seconds)} />
+      {stacked || inline ? null : place}
       <View accessibilityLiveRegion="polite" style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>
         {offline ? <Icon name="CloudOff" size={12} color={c.foregroundMuted} /> : null}
-        <LiveWords theme={theme} value={offline ? OFFLINE_LIVE : view.message ?? view.text} max={inline || compact ? 40 : 96} placeholder={view.phase === "starting" ? "Starting the mic…" : "Listening…"} />
+        <LiveWords theme={theme} value={offline ? OFFLINE : view.message ?? view.text} max={inline || compact ? 40 : 96} placeholder={where.note ?? (view.phase === "starting" ? "Starting the mic…" : "Listening…")} />
       </View>
     </View>;
     const actions = send
@@ -375,7 +416,7 @@ function BarBody({ entry, view, wav, theme, layout, inline = false, send, stop, 
       {line}
       {slot}
       {stacked
-        ? <View style={{ flexDirection: "row", alignItems: "center", marginLeft: -12 }}>{cancel}<View style={{ flex: 1 }} />{actions}</View>
+        ? <View style={{ flexDirection: "row", alignItems: "center", marginLeft: -12 }}>{cancel}<View style={{ flex: 1, minWidth: 0, paddingHorizontal: 4 }}>{place}</View>{actions}</View>
         : <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>{cancel}{actions}</View>}
     </Shell></Landing></>;
   }
@@ -384,7 +425,7 @@ function BarBody({ entry, view, wav, theme, layout, inline = false, send, stop, 
     const landed = landing === "inserted";
     const fill = landed ? 1 : doneFraction(view.parts, view.pending);
     const left = view.pending > 1 ? ` · ${view.pending} parts left` : "";
-    const words = landed ? (view.sending ? "Sent" : "In the message box") : !view.saved ? "Saving your recording…" : view.sending ? `Transcribing, then it sends${left}` : `Transcribing${left}`;
+    const words = landed ? (view.sending ? "Sent" : "In the message box") : !view.saved ? "Saving your recording…" : where.note ?? (view.sending ? `Transcribing on ${where.label}, then it sends${left}` : `Transcribing on ${where.label}${left}`);
     return <>{watch}<Landing motion={motion} landing={landing}><Shell theme={theme} tone="working" compact={compact}>
       <View style={{ width: 16, alignItems: "center" }}>{landed ? <Icon name={view.sending ? "ArrowUp" : "Check"} size={14} color={c.foreground} /> : <Spinner color={c.foregroundMuted} size={12} label="Transcribing" />}</View>
       <View accessibilityRole="progressbar" accessibilityLabel="Transcribed" accessibilityValue={{ min: 0, max: 100, now: Math.round(fill * 100) }}>
@@ -416,8 +457,9 @@ function BarBody({ entry, view, wav, theme, layout, inline = false, send, stop, 
         <Button title="Retry" icon="RotateCw" kind="primary" small inRow compact={compact} onPress={() => void session.retry()} theme={theme} />
         {!canSaveFiles() ? null : compact || inline
           ? <IconButton icon="Download" label="Download the recording (.wav)" onPress={() => void download()} theme={theme} compact={compact} />
-          : <Button title="Download" icon="Download" small inRow kind="ghost" onPress={() => void download()} theme={theme} accessibilityLabel="Download the recording (.wav)" />}
-        <IconButton icon="X" label="Dismiss (it stays in Settings)" onPress={() => session.dismiss()} theme={theme} compact={compact} />
+          : <Button title="Download" icon="Download" small inRow compact={compact} kind="ghost" onPress={() => void download()} theme={theme} accessibilityLabel="Download the recording (.wav)" />}
+        {/* X only ever cancels a recording; a failed one is dismissed with a word, since it stays in Settings. */}
+        <Button title="Dismiss" small inRow kind="ghost" compact={compact} onPress={() => session.dismiss()} theme={theme} accessibilityLabel="Dismiss (it stays in Settings)" />
       </View>
     </Shell></Landing></>;
   }

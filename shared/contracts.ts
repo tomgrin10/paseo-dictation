@@ -197,3 +197,17 @@ export const settingsSetRpc = defineRpc({
 });
 export const modelDownloadRpc = defineRpc({ name: "dictation.model.download", input: z.object({ id: z.string().max(100) }), output: dictationSettings });
 export const modelDeleteRpc = defineRpc({ name: "dictation.model.delete", input: z.object({ id: z.string().max(100) }), output: dictationSettings });
+
+// Transcribing on this device ("This Mac"): see client/devices.ts and AGENTS.md.
+/** Which device this copy of the plugin runs on, so the app can tell which host is the computer it runs on. */
+export const deviceInfo = z.object({ platform: z.string(), home: z.string(), hostname: z.string(), pid: z.number(), ppid: z.number() });
+export type DeviceInfo = z.infer<typeof deviceInfo>;
+export const deviceRpc = defineRpc({ name: "dictation.device", input: z.object({}), output: deviceInfo });
+/** One recording's state, for callers that can't hold a subscription (the other copy's watch polls it). */
+export const getRpc = defineRpc({ name: "dictation.get", input: byId, output: z.object({ recording: recordingSummary.nullable() }) });
+
+/** Where dictation is transcribed: "auto" (this device when it can, else the host), "this-device" or "host". */
+export const transcribeOn = z.enum(["auto", "this-device", "host"]);
+export type TranscribeOn = z.infer<typeof transcribeOn>;
+export const transcribeOnGetRpc = defineRpc({ name: "dictation.transcribe_on.get", input: z.object({}), output: z.object({ transcribeOn }) });
+export const transcribeOnSetRpc = defineRpc({ name: "dictation.transcribe_on.set", input: z.object({ transcribeOn }), output: z.object({ transcribeOn }) });

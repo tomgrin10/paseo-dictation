@@ -96,7 +96,7 @@ function load(sherpa, spec) {
   if (whisper) modelConfig.whisper = { encoder: file(f.encoder), decoder: file(f.decoder), language: spec.language || "", task: "transcribe", tailPaddings: WHISPER_TAIL_FRAMES };
   else if (spec.family === "nemo_transducer") { modelConfig.transducer = transducer(); modelConfig.modelType = "nemo_transducer"; }
   else if (spec.family === "transducer") modelConfig.transducer = transducer();
-  else if (spec.family === "sense_voice") modelConfig.senseVoice = { model: file(f.model), language: spec.language || "auto", useInverseTextNormalization: 1 };
+  else if (spec.family === "sense_voice") modelConfig.senseVoice = { model: file(f.model), language: spec.language || "", useInverseTextNormalization: 1 };
   else if (spec.family === "dolphin") modelConfig.dolphin = { model: file(f.model) };
   else if (spec.family === "nemo_ctc") modelConfig.nemoCtc = { model: file(f.model) };
   else throw new Error("unknown model family " + spec.family);

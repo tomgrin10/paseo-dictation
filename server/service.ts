@@ -1,15 +1,16 @@
 // Puts the core, the engine and the socket together for this plugin's server.
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import { join } from "node:path";
-import { barAction, type BarAction, type DictationSettings, type EngineStatusInfo, type ModelInfo, type RecordingSummary } from "../shared/contracts.ts";
+import { barAction, transcribeOn as transcribeOnSchema, type BarAction, type DeviceInfo, type DictationSettings, type EngineStatusInfo, type ModelInfo, type RecordingSummary, type TranscribeOn } from "../shared/contracts.ts";
 import { CATALOG, catalogEntry, choiceLabel, handlesChoice, type CatalogEntry } from "./dictation-core/catalog.ts";
 import { createDownloader, type Downloader } from "./dictation-core/download.ts";
-import { SettingsFile } from "./settings-file.ts";
 import { createDictationCore, RETENTION_MS, type DictationCore, type Engine, type Recording } from "./dictation-core/index.ts";
 import { createWorkerEngine, type EngineTarget, type WorkerEngine } from "./dictation-core/engine.ts";
 import { findSherpa, locate, megabytes, modelDirs, paseoHome, resolveModel, type PluginChoice, type ResolvedModel } from "./dictation-core/model.ts";
 import { serveSocket, type SocketServer } from "./dictation-core/socket.ts";
 import { secondsOf } from "./dictation-core/queue.ts";
+import { SettingsFile } from "./settings-file.ts";
 
 const SWEEP_MS = 30 * 60_000;
 /** A recording with no new chunk for this long is treated as abandoned for keeping the engine warm. */
@@ -64,13 +65,13 @@ export class DictationService {
   readonly home: string;
   readonly root: string;
   readonly core: DictationCore;
+  /** This plugin's settings file on this host, shared by every setting (server/settings-file.ts). */
+  readonly settings: SettingsFile;
   private readonly engine: Engine & Partial<Pick<WorkerEngine, "status" | "warm" | "unload">>;
   private socket: SocketServer | null = null;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
   private language = "";
   private readonly log: (message: string) => void;
-  /** This plugin's settings file on this host, shared by every setting (server/settings-file.ts). */
-  readonly settings: SettingsFile;
   readonly downloads: Downloader;
   readonly catalog: CatalogEntry[];
   /** Read from settings.json at start and kept current by every change, so the engine reads it without a disk hit. */
@@ -290,6 +291,22 @@ export class DictationService {
   private async audit(entry: Record<string, unknown>): Promise<void> {
     await mkdir(this.root, { recursive: true, mode: 0o700 });
     await appendFile(join(this.root, "audit.jsonl"), `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`, { mode: 0o600 });
+  }
+
+  /** Which computer this copy runs on: the app matches it against its own built-in host (client/devices.ts). */
+  device(): DeviceInfo {
+    return { platform: process.platform, home: this.home, hostname: hostname(), pid: process.pid, ppid: process.ppid };
+  }
+
+  /** "Transcribe on" for dictation started from this host's message boxes (in `settings`). */
+  async transcribeOn(): Promise<TranscribeOn> {
+    return transcribeOnSchema.catch("auto").parse((await this.settings.read()).transcribeOn);
+  }
+
+  async setTranscribeOn(value: TranscribeOn): Promise<TranscribeOn> {
+    const next = transcribeOnSchema.parse(value);
+    await this.settings.update({ transcribeOn: next });
+    return next;
   }
 
   /** Writes the recording as a .wav next to it and returns the path (for agents). */
