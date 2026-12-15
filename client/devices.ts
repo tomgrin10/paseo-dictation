@@ -138,15 +138,17 @@ export interface ChooseInput {
 }
 
 /**
- * Auto: this computer's copy when it's registered, answers and has a model ready; else the host.
- * This Mac: the same, but when it can't the bar says so in plain words. Host: always the host.
+ * Auto: this computer's copy when it's registered, answers and has a model ready; else the host, silently.
+ * This Mac: the same, but when it can't the bar says so in plain words (only in the desktop app). Host: always the host.
  */
 export async function chooseWhere(input: ChooseInput): Promise<Choice> {
   const { setting, copy } = input;
   if (setting === "host" || input.hostIsThisDevice) return { where: "host", copy: null, note: null };
   const name = deviceName(copy?.device.platform ?? input.desktop?.platform ?? "");
   const fallback = (why: string): Choice => ({ where: "host", copy: null, note: setting === "this-device" ? `${why}, so this runs on ${input.hostLabel}.` : null });
-  if (!input.desktop && !copy) return fallback(`Only the desktop app can transcribe on ${name}`);
+  // No desktop app (a phone, a browser): there's no Mac here to talk about. The host does it, with no note, whatever
+  // the setting says (it's kept per host and was likely chosen on the Mac).
+  if (!input.desktop) return { where: "host", copy: null, note: null };
   if (!copy) return fallback(`Dictation isn't installed in ${name === "this Mac" ? "your Mac" : name}'s Paseo`);
   try {
     const status = await copy.engine.status({});

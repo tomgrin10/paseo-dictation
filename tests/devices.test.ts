@@ -149,7 +149,7 @@ describe("transcribing on this device", () => {
     assert.equal((await chooseWhere({ ...base, setting: "this-device", copy: null })).note, "Dictation isn't installed in your Mac's Paseo, so this runs on dev-box.");
     const down = { ...ready, engine: Object.assign(new FakeHost("mac"), { down: true }) };
     assert.equal((await chooseWhere({ ...base, setting: "this-device", copy: down })).note, "This Mac didn't answer, so this runs on dev-box.");
-    assert.equal((await chooseWhere({ ...base, setting: "this-device", copy: null, desktop: null })).note, "Only the desktop app can transcribe on this computer, so this runs on dev-box.");
+    assert.deepEqual(await chooseWhere({ ...base, setting: "this-device", copy: null, desktop: null }), { where: "host", copy: null, note: null }, "no desktop app: never a word about a Mac");
   });
 
   test("a recording on this Mac: every part goes to the Mac, the text comes back and goes in the box", async () => {
@@ -226,13 +226,11 @@ describe("transcribing on this device", () => {
     assert.deepEqual(movedLeftovers(host, [rec("moved1", { state: "done", insertedAt: 3 })]), [], "a Mac recording whose own text was used is left alone");
   });
 
-  test("no Mac copy possible (a phone, a plain browser): Auto runs on the host with no note; This Mac says why", async () => {
+  test("no Mac copy possible (a phone, a plain browser): every setting runs on the host with no note about a Mac", async () => {
     const base = { copy: null, hostIsThisDevice: false, hostLabel: "dev-box", desktop: null };
-    assert.deepEqual(await chooseWhere({ ...base, setting: "auto" }), { where: "host", copy: null, note: null });
-    assert.deepEqual(await chooseWhere({ ...base, setting: "host" }), { where: "host", copy: null, note: null });
-    assert.match((await chooseWhere({ ...base, setting: "this-device" })).note ?? "", /so this runs on dev-box\.$/);
-    // End to end: a browser without the desktop app, nothing registered.
-    for (const [setting, note] of [["auto", null], ["host", null]] as const) {
+    for (const setting of ["auto", "host", "this-device"] as const) assert.deepEqual(await chooseWhere({ ...base, setting }), { where: "host", copy: null, note: null }, setting);
+    // End to end: a phone or browser without the desktop app, nothing registered.
+    for (const [setting, note] of [["auto", null], ["host", null], ["this-device", null]] as const) {
       const r = rig({ setting, desktop: null, withMac: false });
       await r.session.start();
       assert.deepEqual(r.router.where("rec123456"), { onDevice: false, label: "dev-box", note }, setting);

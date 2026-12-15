@@ -33,8 +33,10 @@ Paseo; it never goes over the network to the other host.
 `dev-box`:
 
 - **Auto** (the default): on your Mac when its Paseo has Dictation and a speech model ready, otherwise on dev-box.
-  Where no Mac copy is possible (a phone, a browser), it just runs on dev-box, with no note.
 - **This Mac**: on your Mac. When it can't, the bar says why in plain words and dev-box does it.
+
+On a phone or in a browser there's no Mac to use, so dictation runs on dev-box whatever you chose, and nothing
+mentions your Mac.
 - **dev-box**: always on the workspace's host.
 
 If your Mac's copy goes away mid-recording (a reload, sleep, an uninstall), the rest of the recording finishes on the

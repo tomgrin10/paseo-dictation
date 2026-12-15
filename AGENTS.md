@@ -36,8 +36,9 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   finishes there. Retry, Download and Delete go to the copy that holds the recording; Settings merges both lists.
   "Transcribe on" (`auto` | `this-device` | `host`) lives in `<PASEO_HOME>/dictation/settings.json` on the message
   box's host: `dictation.transcribe_on.get/set` and the `dictation_transcribe_on` agent tool. In the UI the host is
-  always named by its Paseo label (`dev-box`), never the word "Host"; `host` is only the stored value. A note shows only
-  when the person chose This Mac or the Mac's copy left mid-recording; Auto falls back silently. A recording that moved
+  always named by its Paseo label (`dev-box`), never the word "Host"; `host` is only the stored value. Without the desktop
+  app (phones, browsers) nothing ever mentions a Mac: every setting runs on the host with no note. In the desktop app
+  a note shows only when the person chose This Mac or the Mac's copy left mid-recording; Auto falls back silently. A recording that moved
   leaves its first parts on the Mac: Settings cancels that leftover once the host's copy is done (`movedLeftovers`),
   so the 24 h cleanup deletes it.
 - **Settings file**: every plugin setting goes through `server/settings-file.ts` (`SettingsFile.read()`,
