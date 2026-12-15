@@ -33,6 +33,20 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   the model Paseo already downloaded (`<PASEO_HOME>/models/local-speech`, chosen by Paseo's `features.dictation.stt`).
   This plugin never downloads models and never writes Paseo's config. 4 threads, loaded on first use, unloaded after
   10 idle minutes. `PASEO_DICTATION_LAUNCH` (a command prefix) can start it in its own cgroup; see README.
+- **Whisper never gets a part without trailing silence.** sherpa-onnx stops Whisper after 6 tokens per second of audio
+  (`csrc/offline-whisper-greedy-search-decoder.cc:193`, v1.12.28), and Hebrew needs 7 to 10, so dense Hebrew was cut off
+  mid-word. The worker adds 10 s of silence to every Whisper part (at most 29 s in all) and sets `tailPaddings` to 50, so
+  the encoder runs on about as many frames as before. Any new path that hands audio to a Whisper recognizer goes through
+  `padForWhisper` with that recognizer config. The "whisper token cap" tests in
+  `tests/engine.test.ts` run the real worker against a stand-in sherpa with the same cap.
+- **Whisper text is decoded from bytes in the worker.** sherpa-onnx strips invalid UTF-8 from each Whisper token on its
+  own (`csrc/offline-recognizer-impl.cc:863`), and Whisper's byte-level tokens split many Hebrew letters in two, so
+  those letters vanished. The worker hands sherpa a copy of the tokens file where each byte is the character
+  U+E000+byte (`byteTokensFile`) and turns the text back into bytes (`textFromByteTokens`). Never point a Whisper
+  recognizer at the model's own tokens file. The copy lives in the plugin's data dir (the engine's `dir`), named by the
+  hash of the model's tokens file, so a changed model gets a new copy and old copies are removed; the worker refuses to
+  write it inside the model's folder (Paseo's files stay untouched). Tests: "whisper tokens that split a letter" in
+  `tests/engine.test.ts`.
 - **The mic**: web mic in `client/web.ts` (desktop app and browsers). Phones get no mic for plugins yet:
   `client/capture.ts` feature-detects `recordAudio(onPcm, signal)` on the client context by that exact name (proposed in
   getpaseo/paseo#13375: 16 kHz PCM16, rejects `{reason: "busy"}` while Paseo's dictation has the mic). Never depend on
@@ -46,6 +60,13 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   the native message.
 - Shortcut: `Mod+Alt+D`, Escape cancels while recording. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
   it over; the harness checked); users can swap them in Settings → Shortcuts.
+- **The live bar never lives in the composer item.** Paseo measures composer items and moves them out of the toolbar
+  (hidden, or into a closed sheet) when they don't fit, so an item that grows vanishes mid-recording (the New workspace
+  bug, 2026-12-15). `MicItem` is one icon button of one size in every phase (`client/placement.ts`); the bar shows in a
+  surface that's always on screen beside the composer: the chat footer (agent chats) and a New workspace item. A
+  composer with no such surface (a draft agent tab) gets the button's states only. The watch subscription is mounted
+  by `MicItem` too, so text arrives with no bar on screen. A new composer context in Paseo gets a row in `LIVE_BAR`;
+  `tests/placement.test.ts` holds this.
 - Every action a person has (Retry, Download, Delete, status) is also an agent tool (`server/tools.ts`).
 - Offer an action only where it works: Paseo's phone app can't save a file from a plugin, so Download shows only when
   `canSaveFiles()` (client/web.ts) says so; the recording stays in Settings → Dictation and `dictation_wav` serves
