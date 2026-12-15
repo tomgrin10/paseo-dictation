@@ -1,6 +1,6 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { detectHostRecorder } from "./client/capture";
-import { CANCEL_ACTION, MicFooter, MicItem, RECORDING_SCOPE, SEND_ACTION, TOGGLE_ACTION } from "./client/mic";
+import { CANCEL_ACTION, MicFooter, MicItem, MicNewWorkspace, RECORDING_SCOPE, SEND_ACTION, TOGGLE_ACTION } from "./client/mic";
 import { SettingsScreen } from "./client/settings";
 import { SHORTCUT } from "./shared/contracts.ts";
 
@@ -9,11 +9,13 @@ export default function contribute(client: PluginClientContext) {
   detectHostRecorder(client);
   const removers = [
     client.addComposerItem({ id: "mic", Component: MicItem }),
-    // The live bar sits right above the message box: Paseo's pill slot is anchored to the composer on every size,
-    // while the chat footer slot ends the timeline (in a short chat that's far above the box). Older Paseo: footer.
+    // The live bar lives beside the composer, never in the composer item (client/placement.ts). In a chat it's
+    // Paseo's pill slot, anchored right above the message box on every size; the chat footer slot ends the timeline
+    // (in a short chat, far above the box), so it's only the fallback for Paseo without pill items.
     typeof client.addComposerPillItem === "function"
       ? client.addComposerPillItem({ id: "live", title: "Dictation", Component: MicFooter })
       : client.addChatFooterItem({ id: "live", Component: MicFooter }),
+    client.addNewWorkspaceItem({ id: "live", Component: MicNewWorkspace }),
     client.addAction({ id: TOGGLE_ACTION, title: "Start/stop local dictation", icon: "Mic", context: "global" }),
     client.addKeybinding({ action: TOGGLE_ACTION, combo: SHORTCUT }),
     client.addAction({ id: CANCEL_ACTION, title: "Cancel local dictation", icon: "X", context: "global" }),
