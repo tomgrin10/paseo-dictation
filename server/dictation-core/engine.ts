@@ -58,6 +58,18 @@ interface Worker {
   ready: Promise<number>;
   pending: Map<number, { resolve: (text: string) => void; reject: (error: Error) => void }>;
   model: string;
+  /** Which model and language it holds (targetKey). */
+  key: string;
+  /** Jobs sent and not yet answered. */
+  jobs: Set<Promise<unknown>>;
+  /** Set when a switch retires it: no new jobs go to it. */
+  retiring: boolean;
+  exited: Promise<void>;
+}
+
+/** What the worker holds: a different key means a switch. */
+export function targetKey(target: EngineTarget): string {
+  return JSON.stringify([target.spec?.id ?? null, target.spec?.dir ?? null, target.language, target.sherpa]);
 }
 
 export function createWorkerEngine(options: WorkerEngineOptions): WorkerEngine {
@@ -107,15 +119,35 @@ export function createWorkerEngine(options: WorkerEngineOptions): WorkerEngine {
   }
 
   let starting: Promise<Worker> | null = null;
-  /** Single flight: jobs that arrive together share one worker. */
+  /**
+   * One start at a time, so there's never a second model in memory. A start reads the target; when it differs from the
+   * loaded worker's (a model or language switch), the old worker finishes the jobs it already has, exits, and only then
+   * the new one loads. Queued parts that weren't sent yet go to the new model.
+   */
   function start(): Promise<Worker> {
-    if (worker) return Promise.resolve(worker);
-    starting ??= spawnWorker().finally(() => { starting = null; });
-    return starting;
+    const next = (starting ?? Promise.resolve(null)).catch(() => null).then(async () => {
+      const target = options.target();
+      const key = targetKey(target);
+      if (worker && worker.key === key && !worker.retiring) return worker;
+      if (worker) await retire(worker);
+      return spawnWorker(target, key);
+    });
+    starting = next;
+    return next;
   }
 
-  async function spawnWorker(): Promise<Worker> {
-    const target = options.target();
+  async function retire(current: Worker): Promise<void> {
+    current.retiring = true;
+    log(`switching models: ${current.model} finishes ${current.jobs.size} part(s), then unloads`);
+    while (current.jobs.size) await Promise.allSettled([...current.jobs]);
+    if (worker === current) stop();
+    const kill = setTimeout(() => current.child.kill("SIGKILL"), 5_000);
+    kill.unref?.();
+    await current.exited;
+    clearTimeout(kill);
+  }
+
+  async function spawnWorker(target: EngineTarget, key: string): Promise<Worker> {
     if (!target.spec) {
       problem = target.problem ?? "No local speech model is set up.";
       state = "failed";
@@ -137,7 +169,9 @@ export function createWorkerEngine(options: WorkerEngineOptions): WorkerEngine {
     let settleReady!: { resolve: (ms: number) => void; reject: (error: Error) => void };
     const ready = new Promise<number>((resolve, reject) => { settleReady = { resolve, reject }; });
     ready.catch(() => undefined);
-    const current: Worker = { child, ready, pending, model: target.spec.label };
+    let settleExit!: () => void;
+    const exited = new Promise<void>((resolve) => { settleExit = resolve; });
+    const current: Worker = { child, ready, pending, model: target.spec.label, key, jobs: new Set(), retiring: false, exited };
     worker = current;
     state = "loading";
     problem = null;
@@ -156,6 +190,7 @@ export function createWorkerEngine(options: WorkerEngineOptions): WorkerEngine {
     });
     child.on("error", (error) => { problem = `The speech engine didn't start: ${error.message}`; settleReady.reject(new Error(problem)); });
     child.on("exit", (code, signal) => {
+      settleExit();
       const reason = problem ?? `The speech engine stopped (${signal ?? `code ${code}`})${stderr.trim() ? `: ${stderr.trim().split("\n").at(-1)}` : ""}.`;
       settleReady.reject(new Error(reason));
       for (const job of pending.values()) job.reject(new Error(reason));
@@ -179,14 +214,18 @@ export function createWorkerEngine(options: WorkerEngineOptions): WorkerEngine {
 
   return {
     async transcribe(pcm) {
-      const current = await start();
+      let current = await start();
       await current.ready;
+      // A switch that started meanwhile retired this worker: this part goes to the new model.
+      while (current.retiring) { current = await start(); await current.ready; }
       const id = nextId++;
       const started = Date.now();
-      const text = await new Promise<string>((resolve, reject) => {
+      const job = new Promise<string>((resolve, reject) => {
         current.pending.set(id, { resolve, reject });
         current.child.stdin!.write(`${JSON.stringify({ id, pcm: Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength).toString("base64") })}\n`);
       });
+      current.jobs.add(job);
+      const text = await job.finally(() => current.jobs.delete(job));
       lastMs = Date.now() - started;
       armIdle();
       return text;

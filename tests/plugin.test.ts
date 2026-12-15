@@ -59,10 +59,24 @@ describe("plugin", () => {
     }
   });
 
-  test("no network calls with audio: no fetch, http or sockets beyond the local one", async () => {
+  test("no network calls with audio: no fetch, http or sockets beyond the local one, except the model download", async () => {
+    // One file may reach the network: the model download, which fetches catalog weights and never sees audio.
+    const DOWNLOAD = "server/dictation-core/download.ts";
+    const network = /\bfetch\(|node:https?"|XMLHttpRequest|WebSocket\(/;
     for (const file of [...(await files("server")), ...(await files("client")), ...(await files("shared"))]) {
       const source = await read(file);
-      assert.doesNotMatch(source, /\bfetch\(|node:https?"|XMLHttpRequest|WebSocket\(/, file);
+      if (file === DOWNLOAD) continue;
+      assert.doesNotMatch(source, network, file);
+    }
+    const download = await read(DOWNLOAD);
+    assert.match(download, network, "the exemption is still needed (drop it if the download moves)");
+    for (const [, spec] of download.matchAll(/from "([^"]+)"/g)) assert.ok(spec.startsWith("node:") || spec === "./catalog.ts", `${DOWNLOAD} imports ${spec}: it may only see the model list`);
+    const code = download.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+    assert.doesNotMatch(code, /\b(pcm|wav|audio|chunk|recording)s?\b/i, `${DOWNLOAD} never handles audio`);
+    // And nothing hands it audio: only the service uses it.
+    for (const file of [...(await files("server")), ...(await files("client")), ...(await files("shared"))]) {
+      if (file === DOWNLOAD || file === "server/service.ts") continue;
+      assert.doesNotMatch(await read(file), /download\.ts"/, `${file} imports the download module`);
     }
   });
 

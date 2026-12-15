@@ -17,6 +17,10 @@ import {
   warmRpc,
   watchSubscription,
   wavRpc,
+  settingsGetRpc,
+  settingsSetRpc,
+  modelDownloadRpc,
+  modelDeleteRpc,
 } from "./shared/contracts.ts";
 import { base64ToBytes, bytesToBase64 } from "./shared/audio.ts";
 import { DictationService, summarize } from "./server/service.ts";
@@ -47,6 +51,10 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(statusRpc, async () => { await ready(); return service.status(); });
   server.handle(warmRpc, async () => { await ready(); return service.warm(); });
+  server.handle(settingsGetRpc, async () => { await ready(); return service.dictationSettings(); });
+  server.handle(settingsSetRpc, async (patch) => { await ready(); return service.setDictationSettings(patch); });
+  server.handle(modelDownloadRpc, async ({ id }) => { await ready(); return service.downloadModel(id); });
+  server.handle(modelDeleteRpc, async ({ id }) => { await ready(); return service.deleteModel(id); });
   server.handle(watchSubscription, async ({ id }, { push }) => {
     await ready();
     const rec = service.core.get(id);

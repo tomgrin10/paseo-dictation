@@ -1,10 +1,13 @@
 // Puts the core, the engine and the socket together for this plugin's server.
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { EngineStatusInfo, RecordingSummary } from "../shared/contracts.ts";
+import { barAction, type BarAction, type DictationSettings, type EngineStatusInfo, type ModelInfo, type RecordingSummary } from "../shared/contracts.ts";
+import { CATALOG, catalogEntry, choiceLabel, handlesChoice, type CatalogEntry } from "./dictation-core/catalog.ts";
+import { createDownloader, type Downloader } from "./dictation-core/download.ts";
+import { SettingsFile } from "./settings-file.ts";
 import { createDictationCore, RETENTION_MS, type DictationCore, type Engine, type Recording } from "./dictation-core/index.ts";
 import { createWorkerEngine, type EngineTarget, type WorkerEngine } from "./dictation-core/engine.ts";
-import { findSherpa, paseoHome, resolveModel } from "./dictation-core/model.ts";
+import { findSherpa, locate, megabytes, modelDirs, paseoHome, resolveModel, type PluginChoice, type ResolvedModel } from "./dictation-core/model.ts";
 import { serveSocket, type SocketServer } from "./dictation-core/socket.ts";
 import { secondsOf } from "./dictation-core/queue.ts";
 
@@ -47,6 +50,14 @@ export interface DictationServiceOptions {
   engine?: Engine & Partial<Pick<WorkerEngine, "status" | "warm" | "unload">>;
   serveSocket?: boolean;
   log?: (message: string) => void;
+  /** Tests swap in their own models. */
+  catalog?: CatalogEntry[];
+}
+
+/** This plugin's settings that aren't "Transcribe on" (#7 owns that key in the same file). */
+interface Choices extends PluginChoice {
+  mainAction: BarAction;
+  enterKey: BarAction;
 }
 
 export class DictationService {
@@ -58,6 +69,12 @@ export class DictationService {
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
   private language = "";
   private readonly log: (message: string) => void;
+  /** This plugin's settings file on this host, shared by every setting (server/settings-file.ts). */
+  readonly settings: SettingsFile;
+  readonly downloads: Downloader;
+  readonly catalog: CatalogEntry[];
+  /** Read from settings.json at start and kept current by every change, so the engine reads it without a disk hit. */
+  private choices: Choices = { mainAction: "send", enterKey: "send" };
 
   private readonly options: DictationServiceOptions;
 
@@ -74,11 +91,22 @@ export class DictationService {
       ...(launch ? { launch } : {}),
       log: this.log,
     });
+    this.settings = new SettingsFile(join(this.root, "settings.json"));
+    this.catalog = options.catalog ?? CATALOG;
+    this.downloads = createDownloader({
+      dir: modelDirs(this.home).plugin,
+      entry: (id) => catalogEntry(id, this.catalog),
+      onProgress: (progress) => { if (progress.state === "done" || progress.state === "failed") this.log(`download ${progress.id}: ${progress.state}${progress.error ? ` (${progress.error})` : ""}`); },
+    });
     this.core = createDictationCore({ root: this.root, engine: this.engine, log: this.log });
   }
 
+  private resolve(): ResolvedModel {
+    return resolveModel({ home: this.home, choice: this.choices, catalog: this.catalog });
+  }
+
   private target(): EngineTarget {
-    const resolved = resolveModel({ home: this.home });
+    const resolved = this.resolve();
     this.language = resolved.language;
     return { spec: resolved.spec, language: resolved.language, sherpa: findSherpa(), ...(resolved.problem ? { problem: resolved.problem } : {}) };
   }
@@ -90,6 +118,7 @@ export class DictationService {
   }
 
   async start(): Promise<void> {
+    this.choices = parseChoices(await this.settings.read());
     await this.core.ready();
     await this.sweep();
     this.sweepTimer = setInterval(() => void this.sweep(), SWEEP_MS);
@@ -129,12 +158,14 @@ export class DictationService {
 
   async status(): Promise<EngineStatusInfo> {
     const engine = await this.engine.status?.();
-    const resolved = resolveModel({ home: this.home });
+    const resolved = this.resolve();
     this.language = resolved.language;
     return {
       state: engine?.state ?? (resolved.spec ? "unloaded" : "failed"),
       model: engine?.model ?? resolved.spec?.label ?? null,
       language: resolved.language,
+      languageChoice: resolved.choice,
+      mismatch: resolved.mismatch ?? null,
       pid: engine?.pid ?? null,
       rssBytes: engine?.rssBytes ?? null,
       loadMs: engine?.loadMs ?? null,
@@ -145,6 +176,95 @@ export class DictationService {
       root: this.root,
       socket: this.socket?.path ?? null,
     };
+  }
+
+  /** The model and language choices, the buttons, and every model with whether it's downloaded. */
+  dictationSettings(): DictationSettings {
+    const resolved = this.resolve();
+    const dirs = modelDirs(this.home);
+    const progress = new Map(this.downloads.progress().map((item) => [item.id, item]));
+    const choice = resolved.choice ?? this.choices.language ?? "auto";
+    const models: ModelInfo[] = this.catalog.map((entry) => {
+      const found = locate(entry, dirs);
+      const download = progress.get(entry.id);
+      return {
+        id: entry.id,
+        label: entry.label,
+        description: entry.description,
+        bytes: entry.bytes,
+        handles: entry.handles,
+        choices: entry.choices.map((item) => ({ id: item.id, label: choiceLabel(item.id) })),
+        handlesChoice: handlesChoice(entry, this.choices.language ?? choice),
+        files: found?.owner ?? "none",
+        ...(download && download.state !== "done" ? { download: { state: download.state, received: download.received, total: download.total, ...(download.error ? { error: download.error } : {}) } } : {}),
+      };
+    });
+    return {
+      model: this.choices.model ?? null,
+      language: this.choices.language ?? null,
+      mainAction: this.choices.mainAction,
+      enterKey: this.choices.enterKey,
+      effective: {
+        model: resolved.spec?.id ?? null,
+        label: resolved.spec?.label ?? null,
+        language: resolved.choice,
+        languageLabel: resolved.choice ? choiceLabel(resolved.choice) : null,
+        from: resolved.from,
+        ...(resolved.mismatch ? { mismatch: resolved.mismatch } : {}),
+        ...(resolved.problem ? { problem: resolved.problem } : {}),
+      },
+      models,
+    };
+  }
+
+  /**
+   * Changes this plugin's choices (null clears one, back to Paseo's setting). A model or language change switches the
+   * engine now when it's loaded: parts it already has finish on the old model, which unloads before the new one loads.
+   */
+  async setDictationSettings(patch: { model?: string | null; language?: string | null; mainAction?: BarAction; enterKey?: BarAction }): Promise<DictationSettings> {
+    if (patch.model && !catalogEntry(patch.model, this.catalog)) throw new Error(`"${patch.model}" isn't a model this plugin lists. dictation_models lists them.`);
+    if (patch.language && !this.catalog.some((entry) => entry.choices.some((item) => item.id === patch.language))) throw new Error(`"${patch.language}" isn't a language choice any model offers.`);
+    const saved = await this.settings.update({
+      ...(patch.model !== undefined ? { model: patch.model ?? undefined } : {}),
+      ...(patch.language !== undefined ? { language: patch.language ?? undefined } : {}),
+      ...(patch.mainAction ? { mainAction: barAction.parse(patch.mainAction) } : {}),
+      ...(patch.enterKey ? { enterKey: barAction.parse(patch.enterKey) } : {}),
+    });
+    const before = JSON.stringify([this.choices.model, this.choices.language]);
+    this.choices = parseChoices(saved);
+    if (before !== JSON.stringify([this.choices.model, this.choices.language])) void this.switchEngine();
+    return this.dictationSettings();
+  }
+
+  /** Loads the new choice now if a model is loaded; otherwise it loads on the next dictation. */
+  private async switchEngine(): Promise<void> {
+    const engine = await this.engine.status?.();
+    if (engine?.state !== "ready" && engine?.state !== "loading") return;
+    const result = await this.warm();
+    if (!result.ok) this.log(`switch: ${result.problem}`);
+  }
+
+  /** Starts downloading a listed model into this plugin's folder. Returns at once; the settings show progress. */
+  downloadModel(id: string): DictationSettings {
+    const entry = catalogEntry(id, this.catalog);
+    if (!entry) throw new Error(`"${id}" isn't a model this plugin lists.`);
+    if (locate(entry, modelDirs(this.home))) throw new Error(`${entry.label} is already downloaded.`);
+    this.downloads.start(id);
+    return this.dictationSettings();
+  }
+
+  /** Deletes this plugin's copy of a model. Paseo's own downloads are Paseo's to delete. */
+  async deleteModel(id: string): Promise<DictationSettings> {
+    const entry = catalogEntry(id, this.catalog);
+    if (!entry) throw new Error(`"${id}" isn't a model this plugin lists.`);
+    const found = locate(entry, modelDirs(this.home));
+    if (found?.owner === "paseo") throw new Error(`${entry.label} is Paseo's own download; delete it in Paseo's Settings, under Dictation.`);
+    if (this.resolve().spec?.id === id) {
+      if (this.core.queued() > 0) throw new Error(`${entry.label} is transcribing; delete it when the queue is empty.`);
+      this.engine.unload?.();
+    }
+    await this.downloads.remove(id);
+    return this.dictationSettings();
   }
 
   /** Writes the recording as a .wav next to it and returns the path (for agents). */
@@ -164,3 +284,14 @@ export class DictationService {
     await this.core.close();
   }
 }
+
+/** settings.json as this plugin's choices; anything unreadable falls back to the defaults. */
+export function parseChoices(values: Record<string, unknown>): Choices {
+  const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+  const action = (value: unknown): BarAction => (value === "edit" ? "edit" : "send");
+  const model = text(values.model);
+  const language = text(values.language);
+  return { ...(model ? { model } : {}), ...(language ? { language } : {}), mainAction: action(values.mainAction), enterKey: action(values.enterKey) };
+}
+
+export { megabytes };

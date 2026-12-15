@@ -83,6 +83,61 @@ describe("worker engine", () => {
   });
 });
 
+// A stand-in that names its model, answers slowly when asked, and logs when it starts and stops.
+const NAMED = String.raw`
+const fs = require("node:fs");
+const config = JSON.parse(process.env.DICTATION_WORKER_CONFIG);
+const log = (line) => fs.appendFileSync(process.env.SWITCH_LOG, line + "\n");
+log("start " + config.id);
+process.on("SIGTERM", () => { log("exit " + config.id); process.exit(0); });
+process.stdout.write(JSON.stringify({ ready: true, loadMs: 1 }) + "\n");
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const job = JSON.parse(line);
+  const bytes = Buffer.from(job.pcm, "base64");
+  setTimeout(() => process.stdout.write(JSON.stringify({ id: job.id, text: config.id + "/" + config.language + " " + bytes.length }) + "\n"), bytes[0] === 9 ? 150 : 0);
+});
+`;
+
+describe("switching models", () => {
+  test("a part in flight finishes on the old model, which exits before the new one loads; later parts use the new one", async () => {
+    const named = join(dir, "named-worker.cjs");
+    const logFile = join(dir, "switch.log");
+    await writeFile(named, NAMED);
+    process.env.SWITCH_LOG = logFile;
+    let current = target({ spec: { ...spec(), id: "model-a" }, language: "en" });
+    const engine = createWorkerEngine({ dir, target: () => current, script: named });
+    try {
+      await engine.warm();
+      const slow = engine.transcribe(new Uint8Array([9, 0, 0]));
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      current = target({ spec: { ...spec(), id: "model-b" }, language: "he" });
+      const next = engine.transcribe(new Uint8Array(5));
+      assert.equal(await slow, "model-a/en 3", "the part already sent finishes on the old model");
+      assert.equal(await next, "model-b/he 5", "the next part runs on the new model and language");
+      assert.deepEqual((await readFile(logFile, "utf8")).trim().split("\n"), ["start model-a", "exit model-a", "start model-b"], "never two models in memory");
+    } finally {
+      engine.unload();
+      delete process.env.SWITCH_LOG;
+    }
+  });
+
+  test("a language change alone switches too; the same choice keeps the loaded worker", async () => {
+    let current = target({ language: "en" });
+    const engine = createWorkerEngine({ dir, target: () => current, script });
+    try {
+      await engine.transcribe(new Uint8Array(1));
+      const first = (await engine.status()).pid;
+      await engine.transcribe(new Uint8Array(1));
+      assert.equal((await engine.status()).pid, first, "nothing changed: same worker");
+      current = target({ language: "he" });
+      await engine.warm();
+      assert.notEqual((await engine.status()).pid, first, "a new language reloads");
+    } finally {
+      engine.unload();
+    }
+  });
+});
+
 describe("model choice", () => {
   const home = "/home/user/.paseo";
   const all = () => true;
@@ -108,6 +163,12 @@ describe("model choice", () => {
     const resolved = resolveModel({ home, env: {}, exists: () => false, config: { features: { dictation: { stt: { provider: "openai", model: "whisper-1" } } } } });
     assert.equal(resolved.spec, null);
     assert.match(resolved.problem!, /No local speech model/);
+  });
+
+  test("a streaming model runs through the same worker script", async () => {
+    const { WORKER_SOURCE } = await import("../server/dictation-core/worker-source.ts");
+    assert.match(WORKER_SOURCE, /OnlineRecognizer/);
+    assert.match(WORKER_SOURCE, /inputFinished/);
   });
 
   test("languages", () => {
