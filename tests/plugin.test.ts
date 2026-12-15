@@ -51,6 +51,12 @@ describe("plugin", () => {
     for (const file of await files("client")) assert.doesNotMatch(await read(file), /useRpc\([^)]*\)\s*as\b/, file);
   });
 
+  test("touch targets: every Button and IconButton takes the layout's compact (44 px on phones)", async () => {
+    for (const file of await files("client")) {
+      for (const [element] of (await read(file)).matchAll(/<(?:Button|IconButton)\b[\s\S]*?\/>/g)) assert.match(element, /\bcompact\b/, `${file}: ${element.slice(0, 80)}`);
+    }
+  });
+
   test("DOM access stays in client/web.ts", async () => {
     for (const file of await files("client")) {
       if (file.endsWith("web.ts")) continue;

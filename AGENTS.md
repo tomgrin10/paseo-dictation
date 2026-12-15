@@ -49,6 +49,8 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
 - **Every RPC call passes its input** (`{}` for an empty one), and `useRpc` results are never cast: Paseo parses each
   input against its contract and refuses `undefined`. A cast once hid a no-input read of Transcribe on, so every
   setting read as Auto (`savedSetting`, `tests/plugin.test.ts`, `tests/devices.test.ts`).
+- **44 px touch targets on phones**: every `Button` and `IconButton` takes the layout's `compact` (44 px tall there);
+  `tests/plugin.test.ts` checks it. Errors on screen are one line (`firstLine` in the engine), never a stack.
 - Shortcut: `Mod+Alt+D`, Escape cancels while recording. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
   it over; the harness checked); users can swap them in Settings → Shortcuts.
 - Every action a person has (Retry, Download, Delete, status) is also an agent tool (`server/tools.ts`).

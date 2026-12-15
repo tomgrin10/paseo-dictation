@@ -42,7 +42,7 @@ export function engineLine(status: EngineStatusInfo | undefined): string {
 /** Retry, Delete and Download go to the copy that holds the recording. */
 type RowApi = Pick<DeviceEngine, "retry" | "remove" | "wav">;
 
-function Row({ rec, api, where, theme, onChange }: { rec: RecordingSummary; api: RowApi; where: string | null; theme: Theme; onChange: () => void }) {
+function Row({ rec, api, where, theme, compact, onChange }: { rec: RecordingSummary; api: RowApi; where: string | null; theme: Theme; compact: boolean; onChange: () => void }) {
   const c = theme.colors;
   const t = text(c);
   const { retry, remove, wav } = api;
@@ -67,14 +67,14 @@ function Row({ rec, api, where, theme, onChange }: { rec: RecordingSummary; api:
     {rec.state === "failed" && rec.error ? <Text style={{ ...t.meta, color: c.statusWarning }}>{rec.error}</Text> : null}
     {error ? <Text style={{ ...t.meta, color: c.statusDanger }}>{error}</Text> : null}
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-      {rec.state === "failed" || rec.state === "recording" || rec.state === "cancelled" ? <Button title={rec.state === "failed" ? "Retry" : "Transcribe"} icon="RotateCw" small loading={busy === "retry"} onPress={act("retry", () => retry({ id: rec.id }))} theme={theme} /> : null}
-      {rec.text ? <Button title="Copy text" icon="Copy" small kind="ghost" onPress={act("copy", () => copyText(rec.text))} theme={theme} /> : null}
-      {isWeb ? <Button title="Download" icon="Download" small kind="ghost" loading={busy === "download"} accessibilityLabel="Download the recording (.wav)" onPress={act("download", async () => { const file = await wav({ id: rec.id }); downloadFile(base64ToBytes(file.wav), file.name); })} theme={theme} /> : null}
+      {rec.state === "failed" || rec.state === "recording" || rec.state === "cancelled" ? <Button title={rec.state === "failed" ? "Retry" : "Transcribe"} icon="RotateCw" small compact={compact} loading={busy === "retry"} onPress={act("retry", () => retry({ id: rec.id }))} theme={theme} /> : null}
+      {rec.text ? <Button title="Copy text" icon="Copy" small compact={compact} kind="ghost" onPress={act("copy", () => copyText(rec.text))} theme={theme} /> : null}
+      {isWeb ? <Button title="Download" icon="Download" small compact={compact} kind="ghost" loading={busy === "download"} accessibilityLabel="Download the recording (.wav)" onPress={act("download", async () => { const file = await wav({ id: rec.id }); downloadFile(base64ToBytes(file.wav), file.name); })} theme={theme} /> : null}
       <View style={{ flexGrow: 1 }} />
       <Text style={{ ...t.small }}>{kept}</Text>
       {confirm
-        ? <Button title="Delete for good" icon="Trash2" small loading={busy === "delete"} onPress={act("delete", () => remove({ id: rec.id }))} theme={theme} />
-        : <Button title="Delete" small kind="ghost" onPress={() => setConfirm(true)} theme={theme} accessibilityLabel="Delete this recording and its audio" />}
+        ? <Button title="Delete for good" icon="Trash2" small compact={compact} loading={busy === "delete"} onPress={act("delete", () => remove({ id: rec.id }))} theme={theme} />
+        : <Button title="Delete" small compact={compact} kind="ghost" onPress={() => setConfirm(true)} theme={theme} accessibilityLabel="Delete this recording and its audio" />}
     </View>
   </View>;
 }
@@ -95,7 +95,7 @@ function useThisDeviceCopy(hostId: string): RegisteredCopy | null {
   return copy;
 }
 
-export function SettingsScreen({ theme, host }: PluginSurfaceProps) {
+export function SettingsScreen({ theme, host, layout }: PluginSurfaceProps) {
   const t = text(theme.colors);
   const list = useRpc(listRpc);
   const status = useRpc(statusRpc);
@@ -130,7 +130,7 @@ export function SettingsScreen({ theme, host }: PluginSurfaceProps) {
       <Text style={t.meta}>Every recording is saved before it's transcribed. It's deleted 24 hours after its text is used; anything else stays until you delete it.</Text>
       {recordings.error ? <Text style={{ ...t.meta, color: theme.colors.statusDanger }}>{errorText(recordings.error)}</Text> : null}
       {recordings.isLoading ? <Text style={t.meta}>Loading…</Text> : items.length === 0 ? <Text style={t.meta}>No recordings yet.</Text> : null}
-      <View style={{ gap: 8 }}>{items.map((item) => <Row key={`${item.where ?? ""}/${item.rec.id}`} rec={item.rec} api={item.api} where={item.where} theme={theme} onChange={refresh} />)}</View>
+      <View style={{ gap: 8 }}>{items.map((item) => <Row key={`${item.where ?? ""}/${item.rec.id}`} rec={item.rec} api={item.api} where={item.where} theme={theme} compact={layout.compact} onChange={refresh} />)}</View>
     </SettingsSection>
   </View>;
 }

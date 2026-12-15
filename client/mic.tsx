@@ -237,7 +237,7 @@ function SessionBar({ entry, view, where, wav, theme, layout }: { entry: Shared;
       <Button title="Retry" icon="RotateCw" small inRow compact={layout.compact} onPress={() => void session.retry()} theme={theme} />
       {layout.compact
         ? <IconButton icon="Download" label="Download the recording (.wav)" onPress={() => void download()} theme={theme} compact />
-        : <Button title="Download" icon="Download" small inRow kind="ghost" onPress={() => void download()} theme={theme} accessibilityLabel="Download the recording (.wav)" />}
+        : <Button title="Download" icon="Download" small inRow compact={layout.compact} kind="ghost" onPress={() => void download()} theme={theme} accessibilityLabel="Download the recording (.wav)" />}
       <IconButton icon="X" label="Dismiss (it stays in Settings)" onPress={() => session.dismiss()} theme={theme} compact={layout.compact} />
     </Bar></>;
   }
