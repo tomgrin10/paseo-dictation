@@ -9,7 +9,7 @@ import { barHeights, doneFraction, queuedWords } from "./wave.ts";
 import type { QueueItem } from "../shared/contracts.ts";
 import type { Landed, LandedItem } from "./line.ts";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { IconButton } from "./kit";
+import { Button, IconButton } from "./kit";
 
 const native = () => Platform.OS !== "web";
 const out = () => Easing.bezier(0.16, 1, 0.3, 1);
@@ -215,7 +215,7 @@ export function QueuedRows({ theme, items, landed, compact, onCancel, onRetry, o
         {failed ? <>
           <IconButton icon="RotateCw" label="Retry" onPress={() => onRetry(item.id)} theme={theme} compact={compact} size={compact ? 44 : 24} />
           {onDownload ? <IconButton icon="Download" label="Download the recording (.wav)" onPress={() => onDownload(item.id)} theme={theme} compact={compact} size={compact ? 44 : 24} /> : null}
-          <IconButton icon="X" label="Dismiss (it stays in Settings)" onPress={() => onPark(item.id)} theme={theme} compact={compact} size={compact ? 44 : 24} />
+          <Button title="Dismiss" small inRow kind="ghost" compact={compact} onPress={() => onPark(item.id)} theme={theme} accessibilityLabel="Dismiss (it stays in Settings)" />
         </> : <IconButton icon="X" label="Cancel this recording" onPress={() => onCancel(item.id)} theme={theme} compact={compact} size={compact ? 44 : 24} />}
       </Row>;
     })}

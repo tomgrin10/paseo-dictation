@@ -7,6 +7,10 @@ import {
   queueRpc,
   queueSubscription,
   chunkRpc,
+  deviceRpc,
+  getRpc,
+  transcribeOnGetRpc,
+  transcribeOnSetRpc,
   finishRpc,
   insertedRpc,
   listRpc,
@@ -55,6 +59,10 @@ export default function contribute(server: PluginServerContext) {
   server.handle(settingsSetRpc, async (patch) => { await ready(); return service.setDictationSettings(patch); });
   server.handle(modelDownloadRpc, async ({ id }) => { await ready(); return service.downloadModel(id, "settings"); });
   server.handle(modelDeleteRpc, async ({ id }) => { await ready(); return service.deleteModel(id, "settings"); });
+  server.handle(getRpc, async ({ id }) => { await ready(); const rec = service.core.get(id); return { recording: rec ? summarize(rec) : null }; });
+  server.handle(deviceRpc, async () => service.device());
+  server.handle(transcribeOnGetRpc, async () => ({ transcribeOn: await service.transcribeOn() }));
+  server.handle(transcribeOnSetRpc, async ({ transcribeOn }) => ({ transcribeOn: await service.setTranscribeOn(transcribeOn) }));
   server.handle(watchSubscription, async ({ id }, { push }) => {
     await ready();
     const rec = service.core.get(id);

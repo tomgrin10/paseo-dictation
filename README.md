@@ -29,6 +29,27 @@ You need Paseo 0.21 or later. The plugin uses a local speech model you already d
 Dictation, so there's no second copy. To use a different one, pick it in Settings → Plugins → Dictation (see
 [Models and languages](#models-and-languages)).
 
+### Transcribe on your Mac
+
+When your agents run on another host (a dev box or a VM), install Dictation in your Mac's Paseo too: in the desktop
+app, pick your Mac's own host and run the same install there. Then dictation is transcribed on your Mac, with the
+speech model your Mac's Paseo downloaded, and the bar says "on this Mac". The audio goes from the app to your Mac's own
+Paseo; it never goes over the network to the other host.
+
+"Transcribe on" decides where it runs. The choices name the workspace's host by its Paseo label, for example
+`dev-box`:
+
+- **Auto** (the default): on your Mac when its Paseo has Dictation and a speech model ready, otherwise on dev-box.
+- **This Mac**: on your Mac. When it can't, the bar says why in plain words and dev-box does it.
+
+On a phone or in a browser there's no Mac to use, so dictation runs on dev-box whatever you chose, and nothing
+mentions your Mac.
+- **dev-box**: always on the workspace's host.
+
+If your Mac's copy goes away mid-recording (a reload, sleep, an uninstall), the rest of the recording finishes on the
+host with every part, so nothing is lost. Settings → Dictation lists the recordings from both places, and Retry,
+Download and Delete go to whichever one holds the recording.
+
 ## How it works
 
 1. **The mic records in parts.** The app cuts the audio at a pause every 6 to 10 seconds. Each part is kept in the
@@ -116,6 +137,7 @@ Downloading a model fetches its files once. Your voice never leaves your machine
 - `dictation_settings`: change the model, the language, the main button (Send or the pencil) and what Enter does.
 - `dictation_model_delete`: delete a model the plugin downloaded, after a confirm step. The model in use stays until
   another is picked.
+- `dictation_transcribe_on`: show or change where dictation is transcribed (auto, this-device or host).
 
 ## For other plugins
 
