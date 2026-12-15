@@ -82,10 +82,25 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   hash of the model's tokens file, so a changed model gets a new copy and old copies are removed; the worker refuses to
   write it inside the model's folder (Paseo's files stay untouched). Tests: "whisper tokens that split a letter" in
   `tests/engine.test.ts`.
+- **Parts are cut in the quiet of a pause, not where it starts.** `ChunkCutter` finds the first quiet 100 ms window,
+  then cuts at the quietest window of the next 0.5 s, so a word's fading end stays with the word. Cut at the first quiet
+  window, the next part held a scrap of the fade: not silent enough for `isSilent`, and Whisper made up text for it
+  ("Thank you.", "… … …"). Tests: "a word's fading end stays with the word" in `tests/audio.test.ts`.
+- **Whisper text never ends in dots on their own.** Whisper fills silence with standalone dots ("The end. … … …"),
+  and every Whisper part ends in silence (`padForWhisper`). The worker drops dots standing alone at the very end
+  (`dropTrailingDots`); dots attached to a word or inside the text are the speaker's and stay. Any new Whisper decode
+  path runs its text through it. Tests: "whisper dots over silence" in `tests/engine.test.ts`.
 - **The mic**: web mic in `client/web.ts` (desktop app and browsers). Phones get no mic for plugins yet:
   `client/capture.ts` feature-detects `recordAudio(onPcm, signal)` on the client context by that exact name (proposed in
   getpaseo/paseo#13375: 16 kHz PCM16, rejects `{reason: "busy"}` while Paseo's dictation has the mic). Never depend on
   it: without it the mic just doesn't show on a phone. The shape may change in review; keep the adapter in one place.
+- **The mic can end on its own** (a phone locks, a call, Siri or another app takes it, a headset goes, the permission is
+  revoked, Paseo's app goes to the background). Every mic source reports that through `openMic`'s `onEnded`, and
+  `DictationSession.ended()` stops there and keeps and transcribes what was said (`SessionView.ended` says why, until
+  the next start or dismiss); with nothing said yet it's an error. A silence watchdog (awake time only) catches a mic
+  that goes quiet without saying so. The bar never says "Listening" over a dead mic. Tests: `tests/session.test.ts`
+  ("the mic can end on its own") and `tests/host-mic.test.ts`. Host rejections map to words by `reason`, never by
+  the native message.
 - **Transcribing on this device** ("This Mac", `client/devices.ts`, `client/route.ts`). It relies on Paseo evaluating
   every connected host's copy of this plugin in **one renderer realm** (app `plugins/registry.ts`, `evaluate.ts`'s
   `globalThis.eval`), each with an `rpc` bound to its own host. Every copy registers its engine on
@@ -117,7 +132,10 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   setting read as Auto (`savedSetting`, `tests/plugin.test.ts`, `tests/devices.test.ts`).
 - **44 px touch targets on phones**: every `Button` and `IconButton` takes the layout's `compact` (44 px tall there);
   `tests/plugin.test.ts` checks it. Errors on screen are one line (`firstLine` in the engine), never a stack.
-- Shortcut: `Mod+Alt+D` (stops into the box, like the pencil), Enter sends and Escape cancels while recording. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
+- Shortcut: `Mod+Alt+D` (stops into the box, like the pencil), Enter sends and Escape cancels while recording. Paseo's
+  box handles Enter itself (it would send the typed text alone), so Enter is taken in the capture phase, scoped to the
+  dictating pane (`captureEnter` in `client/web.ts`), not with a keybinding. Not on touch screens, where Enter
+  in the box is a new line. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
   it over; the harness checked); users can swap them in Settings → Shortcuts.
 - Every action a person has (Retry, Download, Delete, Send, status, the model, language and buttons, model download
   and delete) is also an agent tool (`server/tools.ts`: `dictation_models`, `dictation_settings`,
@@ -144,6 +162,12 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   effect keyed on the view stopped the fade halfway and left an invisible bar in the one-tap mic's place (12-15). Pieces in `client/bar.tsx`, tested maths in `tests/wave.test.ts`.
 - **X only ever cancels a recording** (live or queued; its audio goes after 24 h). Dismissing a failed one, which keeps it in
   Settings, is a "Dismiss" button, never an X; an X on a note only closes the note.
+- **A recording on this Mac takes the direct path** until the Mac copy's line is watched (rendezvous v2): the session
+  waits for its text and inserts or sends it itself (`queue: (id) => !router.where(id).onDevice` in `client/mic.tsx`), and a
+  new start waits for that text, so nothing is stranded in Settings (`tests/session.test.ts`).
+- **One mic on screen, always one tap.** When Paseo folds the toolbar mic into a sheet (phones, a narrow panel) and
+  doesn't mount it, the bar above the box shows its own mic; it hides again when the toolbar mic is visible
+  (`watchToolbarMic` in `client/web.ts`, by MicItem's test id). Not by `layout.compact`: a 600 px panel folds it too.
 - **Every stop names where the text goes** (`targetKey`, intent send or edit), so the host's line can deliver it; the
   toolbar mic in a chat goes through the footer's pencil. Delivery happens only after `dictation.claim` says ok, in
   `client/line.ts` (`tests/line.test.ts`); a box that can't take the text leaves it in the line, never dropped.
