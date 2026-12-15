@@ -44,6 +44,9 @@ describe("plugin", () => {
       const said = source.match(/\b(?:this|its|the|your|a|on|to) host\b/i);
       assert.equal(said, null, `${file} says "${said?.[0]}" on screen`);
     }
+    // Paseo shows the manifest's description and OVERVIEW.md on the plugin's page.
+    const manifest = JSON.parse(await read("paseo-plugin.json"));
+    for (const [name, words] of [["paseo-plugin.json", manifest.description], ["OVERVIEW.md", await read("OVERVIEW.md")]]) assert.doesNotMatch(words, /\b(?:this|its|your|the|on|to) host\b/i, name);
   });
 
   test("RPCs keep their contract's types: no cast around useRpc", async () => {
