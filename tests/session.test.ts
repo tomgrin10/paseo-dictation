@@ -7,8 +7,10 @@ const summary = (id: string, patch: Partial<RecordingSummary> = {}): RecordingSu
 const wait = () => new Promise((resolve) => setTimeout(resolve, 5));
 async function until(check: () => boolean) { for (let i = 0; i < 300; i++) { if (check()) return; await wait(); } throw new Error("timed out"); }
 
-function harness(options: { finishFailures?: number; stored?: StoredChunk[]; chunkFailures?: number; micError?: Error; insert?: boolean; silentAfterMs?: number; now?: () => number } = {}) {
+function harness(options: { finishFailures?: number; stored?: StoredChunk[]; chunkFailures?: number; micError?: Error; insert?: boolean; silentAfterMs?: number; now?: () => number; queue?: boolean; ids?: string[] } = {}) {
   const calls: string[] = [];
+  /** This session's own recordings (logged without their id); parts left by an earlier page show theirs. */
+  const own = (id: string) => id === "rec123456" || (options.ids ?? []).includes(id);
   const sent: number[] = [];
   const mirrored = new Set<string>();
   let failures = options.chunkFailures ?? 0;
@@ -20,18 +22,19 @@ function harness(options: { finishFailures?: number; stored?: StoredChunk[]; chu
   let micOpen = false;
   const inserted: string[] = [];
   const api: SessionApi = {
-    async start({ id }) { calls.push(`start ${id}`); return summary(id); },
-    async chunk({ id, seq }) { if (failures > 0) { failures--; throw new Error("offline"); } sent.push(seq); calls.push(`chunk ${id === "rec123456" ? "" : `${id} `}${seq}`); return { seq }; },
-    async finish({ id, total }) { if (finishFailures > 0) { finishFailures--; calls.push("finish failed"); throw new Error("offline"); } calls.push(`finish ${total}`); return summary(id, { state: "transcribing", pending: 1 }); },
+    async start({ id }) { calls.push(own(id) ? "start" : `start ${id}`); return summary(id); },
+    async chunk({ id, seq }) { if (failures > 0) { failures--; throw new Error("offline"); } sent.push(seq); calls.push(`chunk ${own(id) ? "" : `${id} `}${seq}`); return { seq }; },
+    async finish({ id, total, intent, target }) { if (finishFailures > 0) { finishFailures--; calls.push("finish failed"); throw new Error("offline"); } calls.push(`finish ${total}${intent ? ` ${intent} ${target}` : ""}${options.queue ? ` ${id}` : ""}`); return summary(id, { state: "transcribing", pending: 1 }); },
     async cancel({ id }) { calls.push("cancel"); return summary(id, { state: "cancelled" }); },
-    async retry({ id }) { calls.push(id === "rec123456" ? "retry" : `retry ${id}`); return summary(id, { state: "transcribing" }); },
+    async retry({ id }) { calls.push(own(id) ? "retry" : `retry ${id}`); return summary(id, { state: "transcribing" }); },
     async inserted({ id }) { calls.push("inserted"); return summary(id, { state: "done" }); },
     async warm() { return { ok: true, problem: null }; },
   };
   const session = new DictationSession({
     api,
     host: "dev-box",
-    newId: () => "rec123456",
+    newId: () => options.ids?.shift() ?? "rec123456",
+    queue: options.queue,
     uploadBackoffMs: () => 1,
     ...(options.silentAfterMs ? { silentAfterMs: options.silentAfterMs } : {}),
     ...(options.now ? { now: options.now } : {}),
@@ -59,6 +62,23 @@ function harness(options: { finishFailures?: number; stored?: StoredChunk[]; chu
 }
 
 describe("dictation session", () => {
+  test("queue mode: stop hands the recording to the line and the next one starts at once", async () => {
+    const h = harness({ queue: true, ids: ["recA00001", "recB00001"], chunkFailures: 2 });
+    await h.session.start();
+    h.speak(12);
+    const stopped = h.session.stop({ intent: "send", target: "agent:dev-box:a1" });
+    assert.equal(h.session.state.phase, "idle", "free for the next recording before the first is transcribed");
+    await h.session.start();
+    assert.equal(h.session.state.phase, "recording");
+    assert.equal(h.session.state.id, "recB00001");
+    await stopped;
+    assert.ok(h.calls.includes("finish 2 send agent:dev-box:a1 recA00001"), "where the text goes is fixed at stop");
+    assert.deepEqual(h.sent, [0, 1], "the first's parts kept retrying until the host had them");
+    assert.equal(h.mirrored.size, 0);
+    assert.deepEqual(h.inserted, [], "the line delivers it (claim), not the session");
+  });
+
+
   test("record, stop, text in the box", async () => {
     const h = harness();
     await h.session.start();
@@ -247,6 +267,19 @@ describe("dictation session", () => {
       assert.ok(h.session.state.seconds >= 59);
       await h.session.cancel();
     });
+
+    test("queue mode: the session is free at once, and the note stays until the next start", async () => {
+      const h = harness({ queue: true, ids: ["recA00001", "recB00001"] });
+      await h.session.start();
+      h.speak(3);
+      h.endMic("The recording stopped when the screen locked or another app took the mic. What you said is kept.");
+      await until(() => h.calls.some((call) => call.startsWith("finish")));
+      assert.equal(h.session.state.phase, "idle");
+      assert.match(h.session.state.ended ?? "", /screen locked/);
+      await h.session.start();
+      assert.equal(h.session.state.ended, null);
+      await h.session.cancel();
+    });
   });
 
   // A dropped connection never loses or fails a recording: parts stay on this device until the host has them, a
@@ -337,6 +370,15 @@ describe("dictation session", () => {
       await until(() => h.mirrored.size === 1);
       assert.deepEqual(h.stored.get("rec123456/0")?.target, { agentId: "agent-7" });
       await h.session.cancel();
+    });
+
+    test("queue mode: Done offline hands it to the line, which keeps asking until the host has it", async () => {
+      const h = harness({ queue: true, ids: ["recA00001", "recB00001"], finishFailures: 3 });
+      await h.session.start();
+      h.speak(3);
+      await h.session.stop({ intent: "edit", target: "box-1" });
+      await until(() => h.calls.some((call) => call.startsWith("finish 1 edit box-1")));
+      assert.equal(h.calls.filter((call) => call === "finish failed").length, 3);
     });
   });
 });

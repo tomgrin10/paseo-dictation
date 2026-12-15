@@ -12,6 +12,18 @@ async function until(check: () => boolean | Promise<boolean>, label = "condition
   for (let i = 0; i < 2000; i++) { if (await check()) return; await tick(); }
   throw new Error(`timed out waiting for ${label}`);
 }
+/**
+ * Every event for a recording, and a promise for the first one in `state`. Subscribe before acting. The state
+ * changes before its event goes out (the event waits for meta.json to be saved), so a test that reads events waits
+ * on the event itself, never on `core.get()` (AGENTS.md "Events trail the state").
+ */
+function watch(core: DictationCore, id: string, state: DictationEvent["state"]) {
+  const events: DictationEvent[] = [];
+  let reached!: () => void;
+  const arrived = new Promise<void>((resolve) => { reached = resolve; });
+  core.subscribe(id, (event) => { events.push(event); if (event.state === state) reached(); });
+  return { events, arrived };
+}
 
 /** A stand-in engine: answers with the chunk's first byte as a word, or fails as told. */
 function fakeEngine() {
@@ -72,14 +84,13 @@ describe("recordings", () => {
   });
 
   test("partials arrive in order and the final joins every chunk", async () => {
-    const events: DictationEvent[] = [];
     const rec = await core.start();
-    core.subscribe(rec.id, (event) => events.push(event));
+    const { events, arrived } = watch(core, rec.id, "done");
     await core.addChunk(rec.id, 0, pcm(10, 1));
     await core.addChunk(rec.id, 1, pcm(10, 2));
     await core.finish(rec.id, 3);
     await core.addChunk(rec.id, 2, pcm(10, 3));
-    await until(() => core.get(rec.id)?.state === "done", "done");
+    await arrived;
     assert.equal(core.get(rec.id)!.text, "word1 word2 word3");
     assert.deepEqual(engine.calls, [1, 2, 3], "FIFO");
     assert.ok(events.some((event) => event.state === "recording" && event.text === "word1"));

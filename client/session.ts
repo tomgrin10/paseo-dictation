@@ -2,6 +2,9 @@
 import { ChunkCutter, bytesToBase64, floatToPcm16, resampleTo16k } from "../shared/audio.ts";
 import type { DictationEventInfo, RecordingSummary } from "../shared/contracts.ts";
 
+/** Where the text goes, fixed when recording stops (queue mode). */
+export interface StopWhere { intent: "send" | "edit"; target: string }
+
 export type Phase = "idle" | "starting" | "recording" | "transcribing" | "done" | "failed" | "error";
 
 export interface SessionView {
@@ -51,7 +54,7 @@ export interface StoredChunk {
 export interface SessionApi {
   start(input: { id: string }): Promise<RecordingSummary>;
   chunk(input: { id: string; seq: number; pcm: string }): Promise<{ seq: number }>;
-  finish(input: { id: string; total: number }): Promise<RecordingSummary>;
+  finish(input: { id: string; total: number; intent?: "send" | "edit"; target?: string }): Promise<RecordingSummary>;
   cancel(input: { id: string }): Promise<RecordingSummary>;
   retry(input: { id: string }): Promise<RecordingSummary>;
   inserted(input: { id: string }): Promise<RecordingSummary>;
@@ -87,6 +90,12 @@ export interface SessionDeps {
   now?: () => number;
   /** No audio for this long while recording means the mic went quiet for good (a page back from the lock screen). */
   silentAfterMs?: number;
+  /**
+   * The recording queue: stop() hands the recording to the host's line (saved, transcribed in order, delivered by
+   * whoever claims it: dictation.queue-watch / dictation.claim) and the session is free for the next one at once.
+   * Without it, stop() waits for the text and inserts it, as before.
+   */
+  queue?: boolean;
 }
 
 /** Said when the mic went quiet with no reason given. */
@@ -110,7 +119,9 @@ export class DictationSession {
   private seq = 0;
   private samples = 0;
   private uploads: Promise<void> = Promise.resolve();
-  private uploading = 0;
+  /** This recording's uploads; a recording handed to the line keeps its own until every part is on the host. */
+  private track = { uploading: 0, handedOff: false };
+  private get uploading(): number { return this.track.uploading; }
   private serverPending = 0;
   private finished = false;
   private generation = 0;
@@ -131,11 +142,17 @@ export class DictationSession {
     for (const listener of this.listeners) listener();
   }
 
+  private backoff(attempt: number): number {
+    return (this.deps.uploadBackoffMs ?? ((n: number) => Math.min(30_000, 500 * 2 ** n)))(attempt);
+  }
+
   get busy(): boolean { return this.view.phase === "starting" || this.view.phase === "recording" || this.view.phase === "transcribing"; }
+  /** Recording now (the mic is open or opening): the only thing that blocks a new start in queue mode. */
+  get live(): boolean { return this.view.phase === "starting" || this.view.phase === "recording"; }
 
   /** `target` is where the text goes; it's kept with the parts on this device, so it outlives a reload. */
   async start(options: { target?: Target } = {}): Promise<void> {
-    if (this.busy) return;
+    if (this.deps.queue ? this.live : this.busy) return;
     const generation = ++this.generation;
     const id = (this.deps.newId ?? randomId)();
     this.target = options.target ?? null;
@@ -143,7 +160,7 @@ export class DictationSession {
     this.cutter = new ChunkCutter();
     this.seq = 0;
     this.samples = 0;
-    this.uploading = 0;
+    this.track = { uploading: 0, handedOff: false };
     this.serverPending = 0;
     this.finished = false;
     this.uploads = Promise.resolve();
@@ -187,7 +204,7 @@ export class DictationSession {
       return;
     }
     // TODO(#5/#6): once intents exist, this self-stop hands the text over as "edit", never "send".
-    await this.stop(problem ?? MIC_WENT_QUIET);
+    await this.stop(undefined, problem ?? MIC_WENT_QUIET);
   }
 
   /**
@@ -232,7 +249,8 @@ export class DictationSession {
     const pcm16 = floatToPcm16(samples);
     const pcm = new Uint8Array(pcm16.buffer, pcm16.byteOffset, pcm16.byteLength);
     const chunk: StoredChunk = { host: this.deps.host, id, seq, pcm, final, target: this.target, since: this.since };
-    this.uploading++;
+    const track = this.track;
+    track.uploading++;
     this.set({});
     const backoff = this.deps.uploadBackoffMs ?? ((attempt: number) => Math.min(30_000, 500 * 2 ** attempt));
     // The browser copy first; uploads go one at a time, in order, and retry until the server has it.
@@ -243,14 +261,15 @@ export class DictationSession {
           await this.deps.api.chunk({ id, seq, pcm: bytesToBase64(pcm) });
           break;
         } catch {
-          // Cancelled: the part stays nowhere (cancel dropped this device's copies too).
-          if (this.view.id !== id || this.view.phase === "idle") return;
+          // Cancelled or dismissed: stop (cancel dropped this device's copies too). Handed to the line: keep trying
+          // until the host has it (never lose audio).
+          if (!track.handedOff && (this.view.id !== id || this.view.phase === "idle")) return;
           if (!this.view.offline) this.set({ offline: true });
           await new Promise((resolve) => setTimeout(resolve, backoff(attempt)));
         }
       }
       await this.deps.mirror.drop(chunk);
-      this.uploading--;
+      track.uploading--;
       this.set({ offline: false });
     });
   }
@@ -265,8 +284,11 @@ export class DictationSession {
     if (rest && rest.length > 1600) this.send(rest, false);
   }
 
-  /** Stop recording; the text goes in the box when the last part is transcribed. `note` says why it stopped early. */
-  async stop(note?: string): Promise<void> {
+  /**
+   * Stop recording; the text goes in the box when the last part is transcribed (queue mode: to `where`, in line).
+   * `note` says why it stopped on its own (SessionView.ended); it stays until the next start() or dismiss().
+   */
+  async stop(where?: StopWhere, note?: string): Promise<void> {
     if (this.view.phase === "starting") { await this.cancel(); return; }
     if (this.view.phase !== "recording") return;
     this.unwatch();
@@ -276,22 +298,34 @@ export class DictationSession {
     if (rest && rest.length > 1600) this.send(rest, true);
     const id = this.view.id!;
     const total = this.seq;
+    if (this.deps.queue) {
+      // The line has it from here: parts keep uploading in order (each already in IndexedDB), and the mic is free.
+      const uploads = this.uploads;
+      this.track.handedOff = true;
+      this.generation++;
+      this.set({ ...IDLE, ended: note ?? null });
+      await uploads;
+      // Handed to the line: ask until the host has it, whatever recording the session is on by then.
+      for (let attempt = 0; ; attempt++) {
+        try { await this.deps.api.finish({ id, total, ...(where ?? {}) }); return; }
+        catch { await new Promise((resolve) => setTimeout(resolve, this.backoff(attempt))); }
+      }
+    }
     this.set({ phase: "transcribing", level: 0, ended: note ?? null });
     await this.uploads;
     if (this.view.id !== id) return;
     // A dropped connection at Done is slow, never failed: ask until the host answers.
-    const backoff = this.deps.uploadBackoffMs ?? ((attempt: number) => Math.min(30_000, 500 * 2 ** attempt));
     this.finished = true;
     for (let attempt = 0; ; attempt++) {
       try {
-        const summary = await this.deps.api.finish({ id, total });
+        const summary = await this.deps.api.finish({ id, total, ...(where ?? {}) });
         if (this.view.offline) this.set({ offline: false });
         this.apply({ id, state: summary.state, text: summary.text, pending: summary.pending, ...(summary.error ? { error: summary.error } : {}) });
         return;
       } catch {
         if (this.view.id !== id || (this.view.phase as Phase) !== "transcribing") return;
         if (!this.view.offline) this.set({ offline: true });
-        await new Promise((resolve) => setTimeout(resolve, backoff(attempt)));
+        await new Promise((resolve) => setTimeout(resolve, this.backoff(attempt)));
       }
     }
   }
