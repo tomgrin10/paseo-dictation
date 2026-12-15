@@ -82,7 +82,8 @@ The keys: Paseo's own dictation keeps Cmd+D (Ctrl+D), so this mic uses Cmd+Alt+D
 - `dictation_retry`: transcribe a saved recording again.
 - `dictation_export_audio`: save a recording as a `.wav` and return its path.
 - `dictation_delete`: delete a recording and its audio.
-- `dictation_status`: the engine's model, memory, queue and any problem.
+- `dictation_dismiss`: take a recording out of the queue without sending it (it stays in Settings).
+- `dictation_status`: the engine's model, memory and any problem, and the recording queue in order.
 
 ## For other plugins
 
