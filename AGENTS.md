@@ -10,11 +10,16 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   24 h after cancel); failed, interrupted and never-used ones stay until a person or agent deletes them. The client
   keeps each part in IndexedDB until the server acknowledges it. Keep the tests in `tests/core.test.ts` for all of this.
 - **Local only.** No cloud speech provider, no network call with audio, ever (Tom's ruling). `tests/plugin.test.ts`
-  fails on `fetch`, `node:http(s)`, `XMLHttpRequest` or `WebSocket` in plugin code.
+  fails on `fetch`, `node:http(s)`, `XMLHttpRequest` or `WebSocket` in plugin code. **One exception:**
+  `server/endpoint.ts` may import `createServer` from `node:http` to listen on `127.0.0.1` only (never `0.0.0.0`, never
+  an outgoing request). It serves `POST /v1/audio/transcriptions` with a random key for Paseo's daemon on the same
+  host. The test checks that it imports only that, binds only `LOOPBACK` and makes no calls out. No other file gets
+  this exception.
 - **The engine** is one shared worker process per Paseo home (`server/dictation-core/engine.ts`), never per agent. It
   runs `sherpa-onnx-node` from Paseo's own install (resolved from the plugin process's entry, `process.argv[1]`) with
   the model Paseo already downloaded (`<PASEO_HOME>/models/local-speech`, chosen by Paseo's `features.dictation.stt`).
-  This plugin never downloads models and never writes Paseo's config. 4 threads, loaded on first use, unloaded after
+  This plugin never downloads models. While Paseo's dictation points at this plugin, the engine runs the model
+  Paseo had before (`PaseoLink.modelSetting`). 4 threads, loaded on first use, unloaded after
   10 idle minutes. `PASEO_DICTATION_LAUNCH` (a command prefix) can start it in its own cgroup; see README.
 - **The mic**: web mic in `client/web.ts` (desktop app and browsers). Phones get no mic for plugins yet:
   `client/capture.ts` feature-detects `recordAudio(onPcm, signal)` on the client context by that exact name (proposed in
@@ -22,7 +27,21 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   it: without it the mic just doesn't show on a phone. The shape may change in review; keep the adapter in one place.
 - Shortcut: `Mod+Alt+D`, Escape cancels while recording. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
   it over; the harness checked); users can swap them in Settings → Shortcuts.
-- Every action a person has (Retry, Download, Delete, status) is also an agent tool (`server/tools.ts`).
+- **Writing Paseo's config: only "Use for Paseo's dictation"** (`server/paseo-link.ts`). It writes only
+  `features.dictation.stt`, through the daemon's config RPC, and it can always be undone:
+  - Paseo's previous provider is saved (to `paseo-link.json`) before ours is written. Enabling refuses when the
+    previous one has a saved API key, because the config RPC never returns it, so it couldn't be put back.
+  - Paseo's dictation never stays pointed at an endpoint that can't answer. The previous provider comes back when the
+    switch is turned off, when the plugin stops or is disabled, and when the engine can't start. After a crash with
+    no cleanup, the next start listens at once (failing fast) and the first call re-checks and restores. A provider
+    someone picked in Paseo since then is never overwritten. `tests/paseo-link.test.ts` covers each case.
+  - Paseo gives plugins its API only inside calls, so every RPC, hook and tool call offers it (`PaseoLink.offer`), and
+    the client calls `dictation.paseoLink.status` once at start.
+  - The endpoint fails fast (503) when the engine can't run. Otherwise there's no timeout, as everywhere else. Audio is
+    saved through the core before it's queued, and the same audio sent twice (the SDK retries) is transcribed once.
+- Every action a person has (Retry, Download, Delete, status, Use for Paseo's dictation) is also an agent tool
+  (`server/tools.ts`, `server/paseo-dictation-tools.ts`). `dictation_use_for_paseo` plans first and changes Paseo's
+  config only when called again with the plan's id; every change (switch or tool) is written to `audit.jsonl`.
 - Client code: React Native primitives only; DOM access only in `client/web.ts`.
 - `docs/socket.md` is the socket's contract for other plugins (Follow-up). Change it with the code, and bump
   `SOCKET_VERSION` on a breaking change.

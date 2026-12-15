@@ -4,7 +4,9 @@ import { join } from "node:path";
 import type { EngineStatusInfo, RecordingSummary } from "../shared/contracts.ts";
 import { createDictationCore, RETENTION_MS, type DictationCore, type Engine, type Recording } from "./dictation-core/index.ts";
 import { createWorkerEngine, type EngineTarget, type WorkerEngine } from "./dictation-core/engine.ts";
-import { findSherpa, paseoHome, resolveModel } from "./dictation-core/model.ts";
+import { findSherpa, paseoHome, readPaseoConfig, resolveModel, type ResolvedModel } from "./dictation-core/model.ts";
+import { endpointPort, startEndpoint } from "./endpoint.ts";
+import { PaseoLink, type SttSetting } from "./paseo-link.ts";
 import { serveSocket, type SocketServer } from "./dictation-core/socket.ts";
 
 const SWEEP_MS = 30 * 60_000;
@@ -45,6 +47,8 @@ export interface DictationServiceOptions {
   home?: string;
   engine?: Engine & Partial<Pick<WorkerEngine, "status" | "warm" | "unload">>;
   serveSocket?: boolean;
+  /** The local endpoint's port (default PASEO_DICTATION_PORT or 6790). */
+  port?: number;
   log?: (message: string) => void;
 }
 
@@ -59,6 +63,7 @@ export class DictationService {
   private readonly log: (message: string) => void;
 
   private readonly options: DictationServiceOptions;
+  readonly link: PaseoLink;
 
   constructor(options: DictationServiceOptions = {}) {
     this.options = options;
@@ -73,11 +78,60 @@ export class DictationService {
       ...(launch ? { launch } : {}),
       log: this.log,
     });
-    this.core = createDictationCore({ root: this.root, engine: this.engine, log: this.log });
+    const engine = this.engine;
+    this.core = createDictationCore({
+      root: this.root,
+      engine: { transcribe: (pcm) => engine.transcribe(pcm).catch(async (error) => { await this.checkEngine(); throw error; }) },
+      log: this.log,
+    });
+    const port = options.port ?? endpointPort();
+    this.link = new PaseoLink({
+      root: this.root,
+      port,
+      engineProblem: () => this.engineProblem(),
+      listen: (key) => startEndpoint({ core: this.core, key, port, problem: () => this.servable(), log: this.log }),
+      log: this.log,
+    });
+  }
+
+  /** Paseo's model setting; while Paseo's dictation points at this plugin, the model it had before. */
+  resolved(): ResolvedModel {
+    const config = readPaseoConfig(this.home);
+    const stt = this.link.modelSetting(config.features?.dictation?.stt as SttSetting | undefined);
+    return resolveModel({ home: this.home, config: { ...config, features: { ...config.features, dictation: { ...config.features?.dictation, stt: stt as { provider?: string; model?: string; language?: string } | undefined } } } });
+  }
+
+  /** Why the engine can't transcribe right now, or null. */
+  async engineProblem(): Promise<string | null> {
+    const engine = await this.engine.status?.();
+    if (engine?.state === "failed") return engine.problem ?? "The speech engine couldn't start.";
+    if (!this.options.engine) {
+      const resolved = this.resolved();
+      if (resolved.problem) return resolved.problem;
+      if (!findSherpa()) return "The speech engine that ships with Paseo wasn't found.";
+    }
+    return null;
+  }
+
+  /** Before the endpoint queues audio: a failed engine gets one fresh start, so a fixed problem clears on its own. */
+  async servable(): Promise<string | null> {
+    let problem = await this.engineProblem();
+    if (problem && (await this.engine.status?.())?.state === "failed") {
+      problem = await this.engine.warm?.().then(() => null, (error: Error) => error.message) ?? problem;
+    }
+    // Paseo's dictation must not keep pointing at an engine that can't run: let go of it now.
+    // Deferred, so this request still gets its answer before the endpoint closes.
+    if (problem) setImmediate(() => void this.link.engineDown(problem));
+    return problem;
+  }
+
+  private async checkEngine(): Promise<void> {
+    const engine = await this.engine.status?.();
+    if (engine?.state === "failed") await this.link.engineDown(engine.problem ?? "The speech engine couldn't start.");
   }
 
   private target(): EngineTarget {
-    const resolved = resolveModel({ home: this.home });
+    const resolved = this.resolved();
     this.language = resolved.language;
     return { spec: resolved.spec, language: resolved.language, sherpa: findSherpa(), ...(resolved.problem ? { problem: resolved.problem } : {}) };
   }
@@ -90,6 +144,7 @@ export class DictationService {
 
   async start(): Promise<void> {
     await this.core.ready();
+    await this.link.load();
     await this.sweep();
     this.sweepTimer = setInterval(() => void this.sweep(), SWEEP_MS);
     this.sweepTimer.unref?.();
@@ -128,7 +183,7 @@ export class DictationService {
 
   async status(): Promise<EngineStatusInfo> {
     const engine = await this.engine.status?.();
-    const resolved = resolveModel({ home: this.home });
+    const resolved = this.resolved();
     this.language = resolved.language;
     return {
       state: engine?.state ?? (resolved.spec ? "unloaded" : "failed"),
@@ -157,6 +212,7 @@ export class DictationService {
 
   async stop(): Promise<void> {
     if (this.sweepTimer) clearInterval(this.sweepTimer);
+    await this.link.stop();
     await this.socket?.close();
     this.engine.unload?.();
     await this.core.close();

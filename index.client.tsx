@@ -3,10 +3,14 @@ import { detectHostRecorder } from "./client/capture";
 import { CANCEL_ACTION, MicFooter, MicItem, RECORDING_SCOPE, TOGGLE_ACTION } from "./client/mic";
 import { SettingsScreen } from "./client/settings";
 import { SHORTCUT } from "./shared/contracts.ts";
+import { linkStatusRpc } from "./shared/paseo-dictation.ts";
 
 export default function contribute(client: PluginClientContext) {
   // A phone mic for plugins, if this Paseo has one (feature-detected by name; never required).
   detectHostRecorder(client);
+  // Gives the server a Paseo connection soon after start, to re-check "Use for Paseo's dictation" (and restore
+  // Paseo's own provider if this engine can't run).
+  void client.rpc(linkStatusRpc, {}).catch(() => undefined);
   const removers = [
     client.addComposerItem({ id: "mic", Component: MicItem }),
     client.addChatFooterItem({ id: "live", Component: MicFooter }),

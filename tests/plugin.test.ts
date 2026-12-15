@@ -44,11 +44,24 @@ describe("plugin", () => {
     }
   });
 
-  test("no network calls with audio: no fetch, http or sockets beyond the local one", async () => {
+  test("no network calls with audio: no fetch, http or sockets beyond the local ones", async () => {
     for (const file of [...(await files("server")), ...(await files("client")), ...(await files("shared"))]) {
       const source = await read(file);
-      assert.doesNotMatch(source, /\bfetch\(|node:https?"|XMLHttpRequest|WebSocket\(/, file);
+      // The one exception: server/endpoint.ts listens on 127.0.0.1 for Paseo's daemon (checked below).
+      const allowed = file === "server/endpoint.ts" ? source.replace('import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";', "") : source;
+      assert.doesNotMatch(allowed, /\bfetch\(|node:https?"|XMLHttpRequest|WebSocket\(/, file);
     }
+  });
+
+  test("the local endpoint only listens on 127.0.0.1 and never calls out", async () => {
+    const source = await read("server/endpoint.ts");
+    assert.match(source, /export const LOOPBACK = "127\.0\.0\.1";/);
+    const listens = [...source.matchAll(/\.listen\(([^)]*)\)/g)].map((m) => m[1]);
+    assert.deepEqual(listens, ["options.port, LOOPBACK, ("]);
+    assert.doesNotMatch(source, /\b(request|get|connect)\(\s*\{|https?\.request|node:net"|node:dgram"|node:tls"/);
+    const httpImports = [...source.matchAll(/from "node:http"/g)];
+    assert.equal(httpImports.length, 1);
+    assert.match(source, /import \{ createServer, type IncomingMessage, type Server, type ServerResponse \} from "node:http";/);
   });
 
   test("summaries say when a recording is deleted, and only then", () => {

@@ -1,0 +1,1 @@
+- New switch in Settings → Plugins → Dictation: **Use for Paseo's dictation**. Turn it on and Paseo's own mic, on every device including the Android and iOS apps, transcribes with this plugin's local engine, and every recording is saved here with Retry and Download. Turn it off and Paseo's dictation goes back to what it was. Agents can do the same with `dictation_use_for_paseo`.
