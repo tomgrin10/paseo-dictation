@@ -67,3 +67,26 @@ export function recommendWords(model: ModelInfo | undefined, current: string | n
 export function downloading(settings: DictationSettings | undefined): boolean {
   return Boolean(settings?.models.some((model) => model.download && model.download.state !== "failed"));
 }
+
+/**
+ * Settings' "Transcribe on" row (#7's setting, per host): null hides it where there's no choice to make: on a phone or
+ * in a browser (no desktop app, so the host always does it) and when the host is this computer. The words name the
+ * computer ("This Mac") and the host by its Paseo label, never "host".
+ */
+export function transcribeOnRow(input: { desktopPlatform: string | null; hostIsThisDevice: boolean; hostLabel: string; installed: boolean }): {
+  options: { label: string; value: "auto" | "this-device" | "host" }[];
+  hint: (value: "auto" | "this-device" | "host") => string;
+} | null {
+  if (!input.desktopPlatform || input.hostIsThisDevice) return null;
+  const name = input.desktopPlatform === "darwin" ? "this Mac" : input.desktopPlatform === "win32" ? "this PC" : "this computer";
+  const title = name.charAt(0).toUpperCase() + name.slice(1);
+  const missing = input.installed ? "" : ` Dictation isn't installed in ${name === "this Mac" ? "your Mac" : name}'s Paseo yet.`;
+  return {
+    options: [{ label: "Auto", value: "auto" }, { label: title, value: "this-device" }, { label: input.hostLabel, value: "host" }],
+    hint: (value) => value === "host"
+      ? `Always on ${input.hostLabel}, also when you dictate from ${name}.`
+      : value === "this-device"
+        ? `On ${name}. When it can't, ${input.hostLabel} does it and the live bar says why.${missing}`
+        : `${title} when its Dictation has a model ready, otherwise ${input.hostLabel}.${missing}`,
+  };
+}

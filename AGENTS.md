@@ -68,10 +68,55 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   catalog that Paseo already downloaded keep using Paseo's files, and the plugin never deletes those. A download
   resumes (Range) or restarts safely, checks the catalog's size and sha256, writes to a temp file and unpacks into a
   temp folder, then renames into place; one at a time; https only. `tests/models.test.ts` covers each of these.
+- **Whisper never gets a part without trailing silence.** sherpa-onnx stops Whisper after 6 tokens per second of audio
+  (`csrc/offline-whisper-greedy-search-decoder.cc:193`, v1.12.28), and Hebrew needs 7 to 10, so dense Hebrew was cut off
+  mid-word. The worker adds 10 s of silence to every Whisper part (at most 29 s in all) and sets `tailPaddings` to 50, so
+  the encoder runs on about as many frames as before. Any new path that hands audio to a Whisper recognizer goes through
+  `padForWhisper` with that recognizer config. The "whisper token cap" tests in
+  `tests/engine.test.ts` run the real worker against a stand-in sherpa with the same cap.
+- **Whisper text is decoded from bytes in the worker.** sherpa-onnx strips invalid UTF-8 from each Whisper token on its
+  own (`csrc/offline-recognizer-impl.cc:863`), and Whisper's byte-level tokens split many Hebrew letters in two, so
+  those letters vanished. The worker hands sherpa a copy of the tokens file where each byte is the character
+  U+E000+byte (`byteTokensFile`) and turns the text back into bytes (`textFromByteTokens`). Never point a Whisper
+  recognizer at the model's own tokens file. The copy lives in the plugin's data dir (the engine's `dir`), named by the
+  hash of the model's tokens file, so a changed model gets a new copy and old copies are removed; the worker refuses to
+  write it inside the model's folder (Paseo's files stay untouched). Tests: "whisper tokens that split a letter" in
+  `tests/engine.test.ts`.
 - **The mic**: web mic in `client/web.ts` (desktop app and browsers). Phones get no mic for plugins yet:
   `client/capture.ts` feature-detects `recordAudio(onPcm, signal)` on the client context by that exact name (proposed in
   getpaseo/paseo#13375: 16 kHz PCM16, rejects `{reason: "busy"}` while Paseo's dictation has the mic). Never depend on
   it: without it the mic just doesn't show on a phone. The shape may change in review; keep the adapter in one place.
+- **Transcribing on this device** ("This Mac", `client/devices.ts`, `client/route.ts`). It relies on Paseo evaluating
+  every connected host's copy of this plugin in **one renderer realm** (app `plugins/registry.ts`, `evaluate.ts`'s
+  `globalThis.eval`), each with an `rpc` bound to its own host. Every copy registers its engine on
+  `globalThis[Symbol.for("paseo-dictation.rendezvous")]` and unregisters on cleanup. The handshake is
+  `RENDEZVOUS_VERSION`: bump it on any change to `DeviceEngine` or `RegisteredCopy`; copies with another number never
+  see each other, and that means "not available" (the host transcribes), never an error. The container's own shape
+  (`shape: 1`, `copies`, `listeners`) never changes. "This device" = the copy's `dictation.device` (home + machine
+  name or parent pid) matches the desktop app's built-in host (`desktop_daemon_status`, read only in `client/web.ts`).
+  `findThisDevice` is the one lookup, so it can move to an upstream `hosts()` + `rpc({ host })` later. If Paseo ever
+  isolates plugin realms the registry stays empty and everything runs on the host with the bar saying so;
+  `tests/devices.test.ts` checks that, two fake copies, and the Mac copy vanishing mid-recording and mid-transcribing.
+  **Never lose audio across copies**: a recording stays on the copy it started on; while it's on this device the
+  client keeps every part, and if that copy goes away or stops answering, every part is sent to the host and it
+  finishes there. Retry, Download and Delete go to the copy that holds the recording; Settings merges both lists.
+  "Transcribe on" (`auto` | `this-device` | `host`) lives in `<PASEO_HOME>/dictation/settings.json` on the message
+  box's host: `dictation.transcribe_on.get/set` and the `dictation_transcribe_on` agent tool. In the UI the host is
+  always named by its Paseo label (`dev-box`), never the word "Host"; `host` is only the stored value. Without the desktop
+  app (phones, browsers) nothing ever mentions a Mac: every setting runs on the host with no note. In the desktop app
+  a note shows only when the person chose This Mac or the Mac's copy left mid-recording; Auto falls back silently. A recording that moved
+  leaves its first parts on the Mac: Settings cancels that leftover once the host's copy is done (`movedLeftovers`),
+  so the 24 h cleanup deletes it.
+- **Settings file**: every plugin setting goes through `server/settings-file.ts` (`SettingsFile.read()`,
+  `update(patch)`): it keeps keys it doesn't know, serializes writes, writes atomically (tmp, fsync, rename) and keeps
+  an unreadable file aside instead of overwriting it.
+- **On screen the host has a name**: its Paseo label ("dev-box") or "this Mac", never the word "host". `host` is only the
+  stored `Transcribe on` value and code. `tests/plugin.test.ts` scans `client/` for it.
+- **Every RPC call passes its input** (`{}` for an empty one), and `useRpc` results are never cast: Paseo parses each
+  input against its contract and refuses `undefined`. A cast once hid a no-input read of Transcribe on, so every
+  setting read as Auto (`savedSetting`, `tests/plugin.test.ts`, `tests/devices.test.ts`).
+- **44 px touch targets on phones**: every `Button` and `IconButton` takes the layout's `compact` (44 px tall there);
+  `tests/plugin.test.ts` checks it. Errors on screen are one line (`firstLine` in the engine), never a stack.
 - Shortcut: `Mod+Alt+D` (stops into the box, like the pencil), Enter sends and Escape cancels while recording. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
   it over; the harness checked); users can swap them in Settings → Shortcuts.
 - Every action a person has (Retry, Download, Delete, Send, status, the model, language and buttons, model download
@@ -97,6 +142,8 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   over parts sent; nothing loops on its own, and the meter freezes when the mic stops. Reduced motion stills the glow and
   the landing. A landing runs on a phase change only (`useLanding` keys on `phase`): an idle view changes often, and an
   effect keyed on the view stopped the fade halfway and left an invisible bar in the one-tap mic's place (12-15). Pieces in `client/bar.tsx`, tested maths in `tests/wave.test.ts`.
+- **X only ever cancels a recording** (live or queued; its audio goes after 24 h). Dismissing a failed one, which keeps it in
+  Settings, is a "Dismiss" button, never an X; an X on a note only closes the note.
 - **Every stop names where the text goes** (`targetKey`, intent send or edit), so the host's line can deliver it; the
   toolbar mic in a chat goes through the footer's pencil. Delivery happens only after `dictation.claim` says ok, in
   `client/line.ts` (`tests/line.test.ts`); a box that can't take the text leaves it in the line, never dropped.

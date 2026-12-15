@@ -161,7 +161,7 @@ export function createWorkerEngine(options: WorkerEngineOptions): WorkerEngine {
       throw new Error(problem);
     }
     const script = await writeScript();
-    const config = { ...target.spec, language: target.language, sherpa: target.sherpa, threads: options.threads ?? THREADS };
+    const config = { ...target.spec, language: target.language, sherpa: target.sherpa, threads: options.threads ?? THREADS, dataDir: options.dir };
     const [command, ...args] = [...(options.launch ?? []), process.execPath, script];
     const child = spawn(command, args, {
       stdio: ["pipe", "pipe", "pipe"],
@@ -183,7 +183,7 @@ export function createWorkerEngine(options: WorkerEngineOptions): WorkerEngine {
       let message: { ready?: boolean; loadMs?: number; fatal?: string; id?: number; text?: string; error?: string };
       try { message = JSON.parse(line); } catch { return; }
       if (message.ready) { loadMs = message.loadMs ?? null; if (worker === current) state = "ready"; settleReady.resolve(message.loadMs ?? 0); return; }
-      if (message.fatal) { problem = `The speech model didn't load: ${message.fatal}`; settleReady.reject(new Error(problem)); return; }
+      if (message.fatal) { problem = `The speech model didn't load: ${firstLine(message.fatal)}`; settleReady.reject(new Error(problem)); return; }
       const job = message.id !== undefined ? pending.get(message.id) : undefined;
       if (!job) return;
       pending.delete(message.id!);
@@ -242,4 +242,9 @@ export function createWorkerEngine(options: WorkerEngineOptions): WorkerEngine {
       return { state, model: worker?.model ?? options.target().spec?.label ?? null, pid, rssBytes: pid ? await rss(pid) : null, loadMs, lastMs, problem };
     },
   };
+}
+
+/** The first line of a loader error: Node's "Require stack" and file paths below it mean nothing on screen. */
+export function firstLine(text: string): string {
+  return text.split(/\r?\n/)[0].trim().replace(/[.:]$/, "") || text;
 }

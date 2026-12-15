@@ -1,5 +1,6 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { detectHostRecorder } from "./client/capture";
+import { joinRendezvous } from "./client/copy";
 import { CANCEL_ACTION, MicFooter, MicItem, MicNewWorkspace, RECORDING_SCOPE, SEND_ACTION, TOGGLE_ACTION } from "./client/mic";
 import { SettingsScreen } from "./client/settings";
 import { SHORTCUT } from "./shared/contracts.ts";
@@ -8,6 +9,8 @@ export default function contribute(client: PluginClientContext) {
   // A phone mic for plugins, if this Paseo has one (feature-detected by name; never required).
   detectHostRecorder(client);
   const removers = [
+    // Offer this host's engine to the other copies in the app (transcribing on this Mac; client/devices.ts).
+    joinRendezvous(client.rpc.bind(client)),
     client.addComposerItem({ id: "mic", Component: MicItem }),
     // The live bar lives beside the composer, never in the composer item (client/placement.ts). In a chat it's
     // Paseo's pill slot, anchored right above the message box on every size; the chat footer slot ends the timeline

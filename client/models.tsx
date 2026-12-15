@@ -56,7 +56,7 @@ export function useDictationSettings(): SettingsApi {
 const ACTIONS = [{ label: "Send", value: "send" as const }, { label: "Edit first (the pencil)", value: "edit" as const }];
 
 /** Settings → Dictation, Engine: the model list, the language, and what the buttons do. */
-export function ModelSettings({ theme }: { theme: Theme }) {
+export function ModelSettings({ theme, compact = false }: { theme: Theme; compact?: boolean }) {
   const api = useDictationSettings();
   const t = text(theme.colors);
   const data = api.data;
@@ -74,12 +74,12 @@ export function ModelSettings({ theme }: { theme: Theme }) {
   const recommend = data.effective.helper ? null : recommendWords(model, current, data.models.find((item) => item.id === needs && item.files === "none")?.bytes);
   const hint = [recommend, languageHint].filter(Boolean).join(" ") || undefined;
   return <>
-    <ModelList theme={theme} api={api} data={data} />
+    <ModelList theme={theme} api={api} data={data} compact={compact} />
     {options.length > 1
       ? <SettingsSelect label="Language" hint={hint} value={current ?? ""} options={options.map((choice) => ({ label: choice.label, value: choice.id }))}
         onValueChange={(value) => void api.change({ language: value }).catch(() => undefined)} />
       : <SettingsRow label="Language" hint={hint} />}
-    <PairRow theme={theme} api={api} data={data} />
+    <PairRow theme={theme} api={api} data={data} compact={compact} />
     {data.language && !data.effective.mismatch
       ? <Text style={{ ...t.meta }}>You picked this language. <Text accessibilityRole="button" onPress={() => void api.change({ language: null }).catch(() => undefined)} style={{ color: theme.colors.foreground, textDecorationLine: "underline" }}>Use Paseo's language setting instead</Text></Text>
       : null}
@@ -97,7 +97,7 @@ function chosenLabel(data: DictationSettings): string | null {
 }
 
 /** Every model the plugin can run: pick one, download one (size first), see which ones understand your language. */
-function ModelList({ theme, api, data }: { theme: Theme; api: SettingsApi; data: DictationSettings }) {
+function ModelList({ theme, api, data, compact }: { theme: Theme; api: SettingsApi; data: DictationSettings; compact: boolean }) {
   const c = theme.colors;
   const t = text(c);
   const paseo = data.effective.from !== "plugin";
@@ -108,13 +108,13 @@ function ModelList({ theme, api, data }: { theme: Theme; api: SettingsApi; data:
     <View style={{ ...raised(c), backgroundColor: c.surface1, borderRadius: 8, overflow: "hidden" } as ViewStyle}>
       <Choice theme={theme} picked={data.model === null} onPress={() => void api.change({ model: null }).catch(() => undefined)} title={followLabel}
         detail={paseo ? "Changes when you change it in Paseo's Settings." : "Use the model you picked in Paseo's Settings, under Dictation."} />
-      {data.models.map((model) => <ModelRow key={model.id} theme={theme} model={model} picked={data.model === model.id} language={chosenLabel(data)} api={api} />)}
+      {data.models.map((model) => <ModelRow key={model.id} theme={theme} model={model} picked={data.model === model.id} language={chosenLabel(data)} api={api} compact={compact} />)}
     </View>
     {api.error ? <Text style={{ ...t.meta, color: c.statusDanger }}>{api.error}</Text> : null}
   </View>;
 }
 
-function ModelRow({ theme, model, picked, language, api }: { theme: Theme; model: ModelInfo; picked: boolean; language: string | null; api: SettingsApi }) {
+function ModelRow({ theme, model, picked, language, api, compact }: { theme: Theme; model: ModelInfo; picked: boolean; language: string | null; api: SettingsApi; compact: boolean }) {
   const c = theme.colors;
   const t = text(c);
   const [confirm, setConfirm] = useState(false);
@@ -125,12 +125,12 @@ function ModelRow({ theme, model, picked, language, api }: { theme: Theme; model
   const trailing = progress && progress.state !== "failed"
     ? null
     : !have
-      ? <Button title={progress ? "Try again" : `Download · ${megabytes(model.bytes)}`} icon={progress ? "RotateCw" : "Download"} small inRow loading={busy} onPress={() => act(() => api.download(model.id))} theme={theme}
+      ? <Button title={progress ? "Try again" : `Download · ${megabytes(model.bytes)}`} icon={progress ? "RotateCw" : "Download"} small compact={compact} inRow loading={busy} onPress={() => act(() => api.download(model.id))} theme={theme}
         accessibilityLabel={`Download ${model.label} (${megabytes(model.bytes)})`} />
       : model.files === "plugin" && !picked
         ? confirm
-          ? <Button title="Delete for good" icon="Trash2" small inRow loading={busy} onPress={() => act(() => api.remove(model.id))} theme={theme} />
-          : <Button title="Delete" small inRow kind="ghost" onPress={() => setConfirm(true)} theme={theme} accessibilityLabel={`Delete ${model.label}'s files (${megabytes(model.bytes)})`} />
+          ? <Button title="Delete for good" icon="Trash2" small compact={compact} inRow loading={busy} onPress={() => act(() => api.remove(model.id))} theme={theme} />
+          : <Button title="Delete" small compact={compact} inRow kind="ghost" onPress={() => setConfirm(true)} theme={theme} accessibilityLabel={`Delete ${model.label}'s files (${megabytes(model.bytes)})`} />
         : null;
   const facts = [languagesWords(model), megabytes(model.bytes), model.files === "paseo" ? "Paseo's download" : null].filter(Boolean).join(" · ");
   return <Choice theme={theme} picked={picked} disabled={!have} onPress={() => void api.change({ model: model.id }).catch(() => undefined)} title={model.label} detail={model.description} facts={facts}

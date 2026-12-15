@@ -1,2 +1,3 @@
 - Pick the speech model and the language in Settings → Dictation, from the live bar while you dictate, or by asking an agent. Models you don't have yet download from Settings, with the size shown first. Whisper can listen for Hebrew or English instead of guessing.
 - Choose which button is the main one on the live bar (Send, or the pencil to edit first) and what Enter does while you dictate.
+- In the desktop app, Settings → Dictation has a Transcribe on row: Auto, This Mac, or your host by its name.

@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, test } from "node:test";
-import { chipWords, recommendWords, downloadFraction, downloading, downloadWords, hasMoreLanguages, languageOptions, languagesWords } from "../client/choices.ts";
+import { chipWords, recommendWords, transcribeOnRow, downloadFraction, downloading, downloadWords, hasMoreLanguages, languageOptions, languagesWords } from "../client/choices.ts";
 import type { DictationSettings, ModelInfo } from "../shared/contracts.ts";
 
 const whisper: ModelInfo = {
@@ -53,5 +53,18 @@ describe("model and language words", () => {
     assert.equal(downloading(busy), true);
     busy.models = [{ ...parakeet, download: { state: "failed", received: 1, total: 2, error: "x" } }];
     assert.equal(downloading(busy), false);
+  });
+});
+
+describe("Transcribe on row", () => {
+  test("hidden on phones and browsers, and when the host is this computer", () => {
+    assert.equal(transcribeOnRow({ desktopPlatform: null, hostIsThisDevice: false, hostLabel: "dev-box", installed: true }), null);
+    assert.equal(transcribeOnRow({ desktopPlatform: "darwin", hostIsThisDevice: true, hostLabel: "dev-box", installed: true }), null);
+  });
+  test("names the computer and the host's label, never 'host'", () => {
+    const row = transcribeOnRow({ desktopPlatform: "darwin", hostIsThisDevice: false, hostLabel: "dev-box", installed: false });
+    assert.deepEqual(row?.options.map((option) => option.label), ["Auto", "This Mac", "dev-box"]);
+    for (const value of ["auto", "this-device", "host"] as const) assert.doesNotMatch(row!.hint(value), /\bhost\b/i);
+    assert.match(row!.hint("auto"), /isn't installed in your Mac's Paseo/);
   });
 });
