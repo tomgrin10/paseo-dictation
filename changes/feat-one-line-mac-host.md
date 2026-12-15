@@ -1,0 +1,1 @@
+- Recording on your Mac works like recording on your agents' machine: you can start the next one while the last is still transcribing, and the text lands in the order you spoke, whichever machine transcribed it. When the waiting recordings run on both, each row says where ("on this Mac", "on dev-box").

@@ -173,8 +173,10 @@ function Row({ theme, compact, tone, landing, children }: { theme: Theme; compac
  * Where it goes (Send or the pencil), how far it is (the same meter, frozen, inked as parts finish), its newest words,
  * and X. Two at most; the rest are counted. A delivered one says so for a beat and drops into the box.
  */
-export function QueuedRows({ theme, items, landed, compact, onCancel, onRetry, onDownload, onPark, onForget }: {
-  theme: Theme; items: readonly QueueItem[]; landed: readonly LandedItem[]; compact: boolean;
+export function QueuedRows<Item extends QueueItem>({ theme, items, landed, compact, place = null, onCancel, onRetry, onDownload, onPark, onForget }: {
+  theme: Theme; items: readonly Item[]; landed: readonly LandedItem[]; compact: boolean;
+  /** Where a row runs ("on this Mac"), when the rows run on more than one copy; null shows no place. */
+  place?: ((item: Item) => string) | null;
   onCancel: (id: string) => void; onRetry: (id: string) => void; /** Null where a file can't be saved (Paseo's phone app). */ onDownload: ((id: string) => void) | null; onPark: (id: string) => void; onForget: (id: string) => void;
 }) {
   const c = theme.colors;
@@ -212,6 +214,7 @@ export function QueuedRows({ theme, items, landed, compact, onCancel, onRetry, o
           <Meter theme={theme} levels={[]} count={bars} tone={failed ? "warning" : "working"} fill={doneFraction(item.parts, item.pending)} />
         </View>
         <Text numberOfLines={1} accessibilityHint={failed ? item.error : undefined} style={{ ...words, color: failed ? c.foreground : c.foregroundMuted }}>{tail(queuedWords(item), compact ? 32 : 80)}</Text>
+        {place && !failed ? <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, color: c.foregroundMuted, flexShrink: 1, minWidth: 0 }}>{place(item)}</Text> : null}
         {failed ? <>
           <IconButton icon="RotateCw" label="Retry" onPress={() => onRetry(item.id)} theme={theme} compact={compact} size={compact ? 44 : 24} />
           {onDownload ? <IconButton icon="Download" label="Download the recording (.wav)" onPress={() => onDownload(item.id)} theme={theme} compact={compact} size={compact ? 44 : 24} /> : null}

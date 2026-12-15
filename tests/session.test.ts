@@ -71,8 +71,8 @@ describe("dictation session", () => {
 
 
   test("queue mode, a recording on this Mac: the session waits for its text and puts it in the box itself", async () => {
-    // Until the Mac copy's line is watched (rendezvous v2), its recordings take the direct path; a host one still
-    // goes to the line. Nothing is left stranded in Settings.
+    // The direct path, for a copy without a line (the bar queues every recording since rendezvous v2,
+    // tests/merged.test.ts). Nothing is left stranded in Settings.
     const onMac = new Set(["recMac0001"]);
     const h = harness({ queue: (id) => !onMac.has(id), ids: ["recMac0001", "recHost001"] });
     await h.session.start();
