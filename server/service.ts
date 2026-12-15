@@ -108,7 +108,7 @@ export class DictationService {
   private target(): EngineTarget {
     const resolved = this.resolve();
     this.language = resolved.language;
-    return { spec: resolved.spec, language: resolved.language, sherpa: findSherpa(), ...(resolved.problem ? { problem: resolved.problem } : {}) };
+    return { spec: resolved.spec, helper: resolved.helper ?? null, language: resolved.language, sherpa: findSherpa(), ...(resolved.problem ? { problem: resolved.problem } : {}) };
   }
 
   private busy(): boolean {
@@ -184,6 +184,7 @@ export class DictationService {
     const dirs = modelDirs(this.home);
     const progress = new Map(this.downloads.progress().map((item) => [item.id, item]));
     const choice = resolved.choice ?? this.choices.language ?? "auto";
+    const needs = resolved.helperMissing ? catalogEntry(resolved.helperMissing, this.catalog) : undefined;
     const models: ModelInfo[] = this.catalog.map((entry) => {
       const found = locate(entry, dirs);
       const download = progress.get(entry.id);
@@ -193,7 +194,8 @@ export class DictationService {
         description: entry.description,
         bytes: entry.bytes,
         handles: entry.handles,
-        choices: entry.choices.map((item) => ({ id: item.id, label: choiceLabel(item.id) })),
+        choices: entry.choices.map((item) => ({ id: item.id, label: choiceLabel(item.id), ...(item.helper ? { needs: item.helper.model } : {}), ...(item.recommended ? { recommended: true } : {}) })),
+        ...(entry.credit ? { credit: entry.credit } : {}),
         handlesChoice: handlesChoice(entry, this.choices.language ?? choice),
         files: found?.owner ?? "none",
         ...(download && download.state !== "done" ? { download: { state: download.state, received: download.received, total: download.total, ...(download.error ? { error: download.error } : {}) } } : {}),
@@ -212,6 +214,8 @@ export class DictationService {
         from: resolved.from,
         ...(resolved.mismatch ? { mismatch: resolved.mismatch } : {}),
         ...(resolved.problem ? { problem: resolved.problem } : {}),
+        ...(needs ? { needs: { id: needs.id, label: needs.label, bytes: needs.bytes } } : {}),
+        ...(resolved.helper ? { helper: resolved.helper.label } : {}),
       },
       models,
     };
@@ -253,7 +257,8 @@ export class DictationService {
     if (action === "download") {
       if (found) throw new Error(`${entry.label} is already downloaded.`);
       const from = "archive" in entry.source ? entry.source.archive.url : entry.source.files[0]?.url ?? "";
-      return `Downloads ${entry.label} (${megabytes(entry.bytes)}) from ${new URL(from).host} into this plugin's models folder. Model weights only: audio never leaves this machine.`;
+      const credit = entry.credit ? ` By ${entry.credit.name}, ${entry.credit.license} (${entry.credit.url}).` : "";
+      return `Downloads ${entry.label} (${megabytes(entry.bytes)}) from ${new URL(from).host} into this plugin's models folder.${credit} Model weights only: audio never leaves this machine.`;
     }
     this.checkDelete(entry, found?.owner);
     if (!found) return `${entry.label} isn't downloaded; there's nothing to delete.`;

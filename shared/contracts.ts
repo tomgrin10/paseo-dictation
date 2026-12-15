@@ -141,7 +141,9 @@ export const downloadProgress = z.object({
   total: z.number(),
   error: z.string().optional(),
 });
-export const languageChoiceInfo = z.object({ id: z.string(), label: z.string() });
+/** A model's language choice; `needs` names a second model it runs with (Hebrew + English), `recommended` is benchmark-backed. */
+export const languageChoiceInfo = z.object({ id: z.string(), label: z.string(), needs: z.string().optional(), recommended: z.boolean().optional() });
+export const modelCredit = z.object({ name: z.string(), license: z.string(), url: z.string() });
 export const modelInfo = z.object({
   id: z.string(),
   label: z.string(),
@@ -157,6 +159,7 @@ export const modelInfo = z.object({
   /** Where its files are: Paseo's own download, this plugin's, or not downloaded. */
   files: z.enum(["paseo", "plugin", "none"]),
   download: downloadProgress.optional(),
+  credit: modelCredit.optional(),
 });
 export type ModelInfo = z.infer<typeof modelInfo>;
 /** Which of Send and the pencil is the main button, and what Enter does while recording. */
@@ -177,6 +180,10 @@ export const dictationSettings = z.object({
     from: z.enum(["plugin", "paseo", "fallback"]),
     mismatch: z.string().optional(),
     problem: z.string().optional(),
+    /** The language choice's second model, when it isn't downloaded yet: the main model runs alone until it is. */
+    needs: z.object({ id: z.string(), label: z.string(), bytes: z.number() }).optional(),
+    /** The second model in use beside the main one. */
+    helper: z.string().optional(),
   }),
   models: z.array(modelInfo),
 });

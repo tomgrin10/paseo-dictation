@@ -34,6 +34,15 @@ describe("the model list is data", () => {
     }
   });
 
+  test("Hebrew + English is Whisper plus ivrit.ai's Hebrew model, credited, recommended, never a default on its own", () => {
+    const ivrit = CATALOG.find((entry) => entry.id === "ivrit-zipformer-he")!;
+    assert.equal(ivrit.family, "online_transducer");
+    assert.equal(ivrit.bytes, 72_316_960);
+    assert.deepEqual(ivrit.credit, { name: "ivrit.ai", license: "CC BY 4.0", url: "https://huggingface.co/ivrit-ai/zipformer2-66m-streaming-he" });
+    const pair = CATALOG.find((entry) => entry.id === "whisper-turbo")!.choices.find((choice) => choice.id === "he+en")!;
+    assert.deepEqual(pair, { id: "he+en", code: "", covers: ["he", "en"], helper: { model: "ivrit-zipformer-he", route: "non-latin" }, recommended: true });
+  });
+
   test("no model picks a language default on its own until the benchmark says (12-15 ruling)", () => {
     assert.deepEqual(CATALOG.filter((entry) => entry.defaultChoice).map((entry) => entry.id), []);
   });
@@ -46,7 +55,8 @@ describe("the model list is data", () => {
     assert.equal(handlesChoice(parakeet, "auto"), true);
     assert.deepEqual(turbo.choices.find((choice) => choice.id === "he"), { id: "he", code: "he", covers: ["he"] });
     assert.equal(turbo.choices.find((choice) => choice.id === "auto")!.code, "", "detect = an empty code");
-    assert.equal(turbo.choices.some((choice) => choice.id.includes("+")), false, "no mixed choice without benchmark data");
+    const mixed = CATALOG.flatMap((entry) => entry.choices.filter((choice) => choice.id.includes("+")).map((choice) => [entry.id, choice.id, choice.helper?.model]));
+    assert.deepEqual(mixed, [["whisper-turbo", "he+en", "ivrit-zipformer-he"], ["whisper-base", "he+en", "ivrit-zipformer-he"]], "the only mixed choice is the benchmarked pair");
   });
 
   test("choices read as plain words", () => {
@@ -86,6 +96,22 @@ describe("which model runs", () => {
     assert.equal(ours.spec?.family, "online_transducer");
     const paseoFolderOnly = resolveModel({ home, env: {}, config: {}, exists: (path) => path.startsWith(`${home}/models/local-speech/example-he-streaming/`), choice: { model: streaming.id }, catalog: [...CATALOG, streaming] });
     assert.equal(paseoFolderOnly.spec, null, "a model Paseo doesn't list is never read from Paseo's folder");
+  });
+
+  test("Hebrew + English: the helper loads with Whisper when it's here; until then Whisper detects alone, and says what's missing", () => {
+    const ivritDir = `${home}/dictation/models/ivrit-zipformer2-66m-streaming-he`;
+    const both = resolveModel({ home, env: {}, config, exists: (path) => paseoHas("sherpa-onnx-whisper-turbo")(path) || path.startsWith(`${ivritDir}/`), choice: { language: "he+en" } });
+    assert.equal(both.spec?.id, "whisper-turbo");
+    assert.equal(both.choice, "he+en");
+    assert.equal(both.language, "", "Whisper decodes each part first, detecting");
+    assert.equal(both.helper?.id, "ivrit-zipformer-he");
+    assert.equal(both.helper?.dir, ivritDir);
+    assert.equal(both.helper?.route, "non-latin");
+    const alone = resolveModel({ home, env: {}, config, exists: paseoHas("sherpa-onnx-whisper-turbo"), choice: { language: "he+en" } });
+    assert.equal(alone.spec?.id, "whisper-turbo", "the mic keeps working");
+    assert.equal(alone.helper, undefined);
+    assert.equal(alone.helperMissing, "ivrit-zipformer-he");
+    assert.equal(alone.problem, undefined);
   });
 
   test("a chosen model that isn't downloaded says so with its size", () => {
@@ -224,6 +250,13 @@ describe("no choice, plans and the audit", () => {
     assert.deepEqual(service.downloads.progress(), [], "a plan starts nothing");
     const audit = (await readFile(join(home, "dictation", "audit.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
     assert.deepEqual(audit.map((entry) => [entry.what, entry.by]), [["settings", "settings"], ["settings", "settings"], ["model-delete", "agent agent-1"]]);
+    // Picking Hebrew + English plans its second model's download (72 MB) and starts nothing.
+    const pair = await tool("dictation_settings").execute({ language: "he+en" }, context) as { text: string; structuredContent: { planId?: string } };
+    assert.match(pair.text, /Needs: Hebrew \(ivrit\.ai\) \(72 MB\)/);
+    assert.match(pair.text, /Downloads Hebrew \(ivrit\.ai\) \(72 MB\) from huggingface\.co.*By ivrit\.ai, CC BY 4\.0/);
+    assert.ok(pair.structuredContent.planId);
+    assert.deepEqual(service.downloads.progress(), []);
+    await service.setDictationSettings({ language: null });
     await service.stop();
   });
 });
