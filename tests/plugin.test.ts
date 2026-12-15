@@ -53,6 +53,20 @@ describe("plugin", () => {
     }
   });
 
+  // Paseo's phone app can't save a file from a plugin: a Download button there would do nothing. Every place that
+  // offers one asks canSaveFiles() first (the recording stays in Settings → Dictation, and dictation_wav for agents).
+  test("Download is offered only where a file can be saved", async () => {
+    for (const file of await files("client")) {
+      if (file.endsWith("web.ts")) continue;
+      const source = await read(file);
+      if (/downloadFile\(/.test(source)) assert.match(source, /canSaveFiles\(\)/, `${file} offers Download without asking canSaveFiles()`);
+      // A piece that only draws the button (the live bar's queued rows) takes the handler as optional, and its caller asks.
+      if (/label="Download the recording/.test(source) && !/canSaveFiles\(\)/.test(source)) {
+        assert.match(source, /onDownload\?:/, `${file} draws a recording Download whose handler isn't optional`);
+      }
+    }
+  });
+
   test("DOM access stays in client/web.ts", async () => {
     for (const file of await files("client")) {
       if (file.endsWith("web.ts")) continue;
