@@ -28,7 +28,7 @@ export default function contribute(server: PluginServerContext) {
   const configOf = (context: { paseo: { config: unknown } }) => context.paseo.config as ConfigApi;
   const offer = (context: { paseo: { config: unknown } }) => { void started.then(() => service.link.offer(configOf(context))); };
   const handle = ((contract: never, handler: (input: unknown, context: { paseo: { config: unknown } }) => unknown) =>
-    handle(contract, (input: unknown, context: { paseo: { config: unknown } }) => { offer(context); return handler(input, context); })) as unknown as typeof server.handle;
+    server.handle(contract, (input: unknown, context: { paseo: { config: unknown } }) => { offer(context); return handler(input, context); })) as unknown as typeof server.handle;
 
   handle(startRpc, async ({ id }) => { await ready(); return summarize(await service.core.start({ id, source: "composer" })); });
   handle(chunkRpc, async ({ id, seq, pcm }) => { await ready(); return service.core.addChunk(id, seq, base64ToBytes(pcm)); });
