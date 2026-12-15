@@ -1,0 +1,1 @@
+- On a phone, locking the screen, a call or another app taking the mic no longer leaves Dictation listening to nothing: the recording stops there, what you said is kept and goes in, and the bar says why.

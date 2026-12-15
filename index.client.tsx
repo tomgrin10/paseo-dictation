@@ -24,7 +24,6 @@ export default function contribute(client: PluginClientContext) {
     client.addAction({ id: CANCEL_ACTION, title: "Cancel local dictation", icon: "X", context: "global" }),
     client.addKeybinding({ action: CANCEL_ACTION, combo: "Escape", when: { scope: RECORDING_SCOPE } }),
     client.addAction({ id: SEND_ACTION, title: "Send local dictation", icon: "ArrowUp", context: "global" }),
-    client.addKeybinding({ action: SEND_ACTION, combo: "Enter", when: { scope: RECORDING_SCOPE } }),
     client.addSettingsScreen({ id: "settings", title: "Dictation", icon: "Mic", Component: SettingsScreen }),
   ];
   return () => {

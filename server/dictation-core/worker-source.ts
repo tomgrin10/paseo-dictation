@@ -62,6 +62,11 @@ function textFromByteTokens(text) {
   }
   return new TextDecoder().decode(Uint8Array.from(bytes));
 }
+// Whisper fills silence with standalone dots ("The end. … … …"), and every Whisper part ends in silence (padForWhisper).
+// Dots on their own at the very end are dropped; dots attached to a word ("I don't know…") or inside the text stay.
+function dropTrailingDots(text) {
+  return text.replace(/(?:^|\s)(?:…|\.{3,})[….]*(?:\s+(?:…|\.{3,})[….]*)*\s*$/u, "");
+}
 // Hebrew + English (12-15 benchmark, FLEURS + mixed clips): Whisper decodes every part first. A part whose text has no
 // Latin word (two or more letters) is decoded again by the helper, a Hebrew-only model, and the helper's text is used.
 // "No Latin word" rather than "is Hebrew": Whisper sometimes writes Hebrew speech as Arabic, and any English word in
@@ -106,7 +111,7 @@ function load(sherpa, spec) {
     stream.acceptWaveform({ sampleRate: 16000, samples: whisper ? padForWhisper(samples) : samples });
     recognizer.decode(stream);
     const text = resultText(recognizer.getResult(stream));
-    return whisper ? textFromByteTokens(text) : text;
+    return whisper ? dropTrailingDots(textFromByteTokens(text)) : text;
   };
 }
 function resultText(result) {
