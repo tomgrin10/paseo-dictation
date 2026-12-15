@@ -54,13 +54,35 @@ export function effectiveModel(settings: DictationSettings | undefined): ModelIn
   return settings?.models.find((model) => model.id === settings.effective.model);
 }
 
-/** A choice's name in a menu: "Hebrew + English (recommended)". */
-/** The recommended choice the person hasn't picked, in words: "Speak Hebrew and English? Hebrew + English is recommended (72 MB more)." */
+/** The recommended choice the person hasn't picked, in words: "Hebrew + English is best when you mix the two in one sentence (72 MB more)." */
 export function recommendWords(model: ModelInfo | undefined, current: string | null, helperBytes?: number): string | null {
   const choice = model?.choices.find((item) => item.recommended && item.id !== current);
   if (!choice) return null;
   const size = choice.needs && helperBytes ? ` (${megabytes(helperBytes)} more)` : "";
-  return `${choice.label} is recommended if you mix the two${size}.`;
+  return `${choice.label} is best when you mix the two in one sentence${size}.`;
+}
+
+/** The Language row's hint, one short sentence: what runs, what's wrong, the recommendation, or how to pick. */
+export function languageHint(data: DictationSettings, model: ModelInfo | undefined, helperBytes?: number): string | undefined {
+  if (data.effective.helper) return `${data.effective.label} hears both; the Hebrew parts go through ${data.effective.helper} too.`;
+  if (data.effective.mismatch) return data.effective.mismatch;
+  const recommend = recommendWords(model, data.effective.language, helperBytes);
+  if (recommend) return recommend;
+  if (!model) return undefined;
+  return model.choices.length > 2 ? "Name the language you speak, or pick Detect." : `${model.label} understands ${languagesWords(model).replace(/ only$/, "")} only.`;
+}
+
+/**
+ * Settings' model list: up front the models you can use now or are about to (the one in use or picked, any on disk or
+ * downloading, and a second model a language choice of the model in use needs); the rest folds under "More models".
+ */
+export function splitModels(data: DictationSettings): { front: ModelInfo[]; more: ModelInfo[] } {
+  const model = effectiveModel(data);
+  const keep = new Set<string>([data.model, data.effective.model, ...(model?.choices.map((choice) => choice.needs) ?? [])].filter((id): id is string => Boolean(id)));
+  const front: ModelInfo[] = [];
+  const more: ModelInfo[] = [];
+  for (const item of data.models) (keep.has(item.id) || item.files !== "none" || item.download ? front : more).push(item);
+  return { front, more };
 }
 
 /** Any download in flight, so the screen refreshes often only then. */

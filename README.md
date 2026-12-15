@@ -28,8 +28,8 @@ Send adds the text to the box with them and you press Enter: a plugin can't send
 paseo plugin install npm:paseo-dictation
 ```
 
-You need Paseo 0.21 or later. The plugin uses a local speech model you already downloaded in Paseo's Settings, under
-Dictation, so there's no second copy. To use a different one, pick it in Settings → Plugins → Dictation (see
+You need Paseo 0.21 or later. The plugin starts with the local speech model you downloaded in Paseo's Settings,
+under Dictation, so there's no second copy. Or pick another in Settings → Plugins → Dictation (see
 [Models and languages](#models-and-languages)).
 
 ### Transcribe on your Mac
@@ -87,7 +87,8 @@ cancels.
 ## Models and languages
 
 Settings → Plugins → Dictation lists the models the plugin can run, with their size, the languages each one handles,
-and whether it's downloaded.
+and whether it's downloaded. The ones you can use now (and Hebrew (ivrit.ai), for Hebrew + English) come first; the
+rest are under More models, which stays open or closed the way you left it.
 
 - **Pick a model.** Your pick overrides Paseo's dictation setting for this plugin; until you pick one, it uses Paseo's.
   A model Paseo already downloaded is used where it is. Any other model downloads into the plugin's own folder. You see

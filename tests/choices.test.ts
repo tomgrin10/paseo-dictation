@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, test } from "node:test";
-import { chipWords, recommendWords, transcribeOnRow, downloadFraction, downloading, downloadWords, hasMoreLanguages, languageOptions, languagesWords } from "../client/choices.ts";
+import { chipWords, languageHint, recommendWords, splitModels, transcribeOnRow, downloadFraction, downloading, downloadWords, hasMoreLanguages, languageOptions, languagesWords } from "../client/choices.ts";
 import type { DictationSettings, ModelInfo } from "../shared/contracts.ts";
 
 const whisper: ModelInfo = {
@@ -9,7 +9,7 @@ const whisper: ModelInfo = {
 };
 const parakeet: ModelInfo = { id: "parakeet-tdt-0.6b-v2-int8", label: "Parakeet v2", description: "", bytes: 482_440_461, handles: ["en"], handlesChoice: false, files: "none", choices: [{ id: "en", label: "English" }] };
 const settings = (language: string | null, mismatch?: string): DictationSettings => ({
-  model: null, language, mainAction: "send", enterKey: "send", models: [whisper, parakeet],
+  model: null, language, mainAction: "send", enterKey: "send", moreModels: false, models: [whisper, parakeet],
   effective: { model: "whisper-turbo", label: "Whisper Turbo", language: language ?? "auto", languageLabel: language === "he" ? "Hebrew" : "Detect", from: "paseo", ...(mismatch ? { mismatch } : {}) },
 });
 
@@ -19,7 +19,7 @@ describe("model and language words", () => {
     assert.deepEqual(languageOptions(whisper, "fr").map((choice) => choice.id), ["he+en", "auto", "he", "en", "fr"]);
     assert.deepEqual(languageOptions(whisper, null, true).map((choice) => choice.id), ["he+en", "auto", "he", "en", "ar", "fr"], "all: pinned first, then by name");
     assert.equal(languageOptions(whisper, null)[0].id, "he+en");
-    assert.equal(recommendWords(whisper, null, 72_316_960), "Hebrew + English is recommended if you mix the two (72 MB more).");
+    assert.equal(recommendWords(whisper, null, 72_316_960), "Hebrew + English is best when you mix the two in one sentence (72 MB more).");
     assert.equal(recommendWords(whisper, "he+en", 72_316_960), null);
     assert.equal(hasMoreLanguages(whisper, "auto"), true);
     assert.deepEqual(languageOptions(parakeet, "en").map((choice) => choice.id), ["en"]);
@@ -53,6 +53,37 @@ describe("model and language words", () => {
     assert.equal(downloading(busy), true);
     busy.models = [{ ...parakeet, download: { state: "failed", received: 1, total: 2, error: "x" } }];
     assert.equal(downloading(busy), false);
+  });
+});
+
+describe("the model list up front and under More models", () => {
+  const ivrit: ModelInfo = { id: "ivrit-zipformer-he", label: "Hebrew (ivrit.ai)", description: "", bytes: 72_316_960, handles: ["he"], handlesChoice: true, files: "none", choices: [{ id: "he", label: "Hebrew" }] };
+  const sense: ModelInfo = { id: "sense-voice", label: "SenseVoice", description: "", bytes: 166_000_000, handles: ["zh", "en"], handlesChoice: false, files: "none", choices: [{ id: "auto", label: "Detect" }] };
+  const base: ModelInfo = { ...whisper, id: "whisper-base", label: "Whisper Base", files: "paseo" };
+  const ids = (list: ModelInfo[]) => list.map((model) => model.id);
+
+  test("up front: the model in use, models on disk, and the second model a language choice needs; the rest folds", () => {
+    const data = { ...settings(null), models: [whisper, base, parakeet, sense, ivrit] };
+    const { front, more } = splitModels(data);
+    assert.deepEqual(ids(front), ["whisper-turbo", "whisper-base", "ivrit-zipformer-he"]);
+    assert.deepEqual(ids(more), ["parakeet-tdt-0.6b-v2-int8", "sense-voice"]);
+  });
+
+  test("a picked model and one downloading stay up front even without files", () => {
+    const data = { ...settings(null), model: "sense-voice", models: [whisper, { ...parakeet, download: { state: "downloading" as const, received: 1, total: 2 } }, sense] };
+    assert.deepEqual(ids(splitModels(data).front), ["whisper-turbo", "parakeet-tdt-0.6b-v2-int8", "sense-voice"]);
+    assert.deepEqual(ids(splitModels(data).more), []);
+  });
+});
+
+describe("the language hint", () => {
+  test("one short sentence: the recommendation, else how to pick", () => {
+    assert.equal(languageHint(settings(null), whisper, 72_316_960), "Hebrew + English is best when you mix the two in one sentence (72 MB more).");
+    assert.equal(languageHint(settings("he+en"), whisper), "Name the language you speak, or pick Detect.");
+    assert.equal(languageHint({ ...settings("he+en"), effective: { ...settings("he+en").effective, helper: "Hebrew (ivrit.ai)" } }, whisper), "Whisper Turbo hears both; the Hebrew parts go through Hebrew (ivrit.ai) too.");
+    assert.equal(languageHint(settings("he", "Parakeet v2 doesn't handle Hebrew; it uses English."), parakeet), "Parakeet v2 doesn't handle Hebrew; it uses English.");
+    assert.equal(languageHint(settings("en"), parakeet), "Parakeet v2 understands English only.");
+    for (const value of [settings(null), settings("he+en")]) assert.doesNotMatch(languageHint(value, whisper) ?? "", /drop|translate/);
   });
 });
 

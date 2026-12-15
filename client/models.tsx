@@ -1,15 +1,15 @@
 // Picking the model and the language, in Settings (the Engine section) and on the live bar. Same data, same words.
 import { useRpc } from "@getpaseo/plugin/client";
 import { ExternalLink, Icon, SettingsRow, SettingsSelect } from "@getpaseo/plugin/client/ui";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ScrollView, Text, View, type ViewStyle } from "react-native";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { ScrollView, Text, View, type LayoutChangeEvent, type ViewStyle } from "react-native";
 import { modelDeleteRpc, modelDownloadRpc, settingsGetRpc, settingsSetRpc, type BarAction, type DictationSettings, type ModelInfo } from "../shared/contracts.ts";
-import { chipWords, recommendWords, downloadFraction, downloading, downloadWords, effectiveModel, hasMoreLanguages, languageOptions, languagesWords, megabytes } from "./choices";
+import { chipWords, languageHint, splitModels, downloadFraction, downloading, downloadWords, effectiveModel, hasMoreLanguages, languageOptions, languagesWords, megabytes } from "./choices";
 import { Button, errorText, IconButton, text } from "./kit";
 import { PressScale } from "./motion";
 import { raised, tabular, withAlpha, type Theme } from "./theme";
 
-type Patch = { model?: string | null; language?: string | null; mainAction?: BarAction; enterKey?: BarAction };
+type Patch = { model?: string | null; language?: string | null; mainAction?: BarAction; enterKey?: BarAction; moreModels?: boolean };
 
 /** One copy of the settings per window, shared by Settings and every live bar, refreshed while anything shows it. */
 const store = { data: undefined as DictationSettings | undefined, error: null as string | null, version: 0, listeners: new Set<() => void>() };
@@ -64,15 +64,8 @@ export function ModelSettings({ theme, compact = false }: { theme: Theme; compac
   const model = effectiveModel(data);
   const current = data.effective.language;
   const options = languageOptions(model, current, true);
-  const languageHint = data.effective.helper
-    ? `${data.effective.label} hears both; the Hebrew parts go through ${data.effective.helper} too.`
-    : data.effective.mismatch
-    ?? (model && model.choices.length > 2
-      ? "Name the language you speak. Detect works it out for each part, and can drop or translate one language when you mix two."
-      : model ? `${model.label} understands ${languagesWords(model).replace(/ only$/, "")} only.` : undefined);
   const needs = model?.choices.find((choice) => choice.recommended)?.needs;
-  const recommend = data.effective.helper ? null : recommendWords(model, current, data.models.find((item) => item.id === needs && item.files === "none")?.bytes);
-  const hint = [recommend, languageHint].filter(Boolean).join(" ") || undefined;
+  const hint = languageHint(data, model, data.models.find((item) => item.id === needs && item.files === "none")?.bytes);
   return <>
     <ModelList theme={theme} api={api} data={data} compact={compact} />
     {options.length > 1
@@ -101,6 +94,9 @@ function ModelList({ theme, api, data, compact }: { theme: Theme; api: SettingsA
   const c = theme.colors;
   const t = text(c);
   const paseo = data.effective.from !== "plugin";
+  const { front, more } = splitModels(data);
+  const open = data.moreModels;
+  const row = (model: ModelInfo) => <ModelRow key={model.id} theme={theme} model={model} picked={data.model === model.id} language={chosenLabel(data)} api={api} compact={compact} />;
   const followLabel = data.model === null && data.effective.label ? `Same as Paseo's dictation (${data.effective.label})` : "Same as Paseo's dictation";
   return <View style={{ gap: 6 }}>
     <Text style={t.label}>Model</Text>
@@ -108,7 +104,17 @@ function ModelList({ theme, api, data, compact }: { theme: Theme; api: SettingsA
     <View style={{ ...raised(c), backgroundColor: c.surface1, borderRadius: 8, overflow: "hidden" } as ViewStyle}>
       <Choice theme={theme} picked={data.model === null} onPress={() => void api.change({ model: null }).catch(() => undefined)} title={followLabel}
         detail={paseo ? "Changes when you change it in Paseo's Settings." : "Use the model you picked in Paseo's Settings, under Dictation."} />
-      {data.models.map((model) => <ModelRow key={model.id} theme={theme} model={model} picked={data.model === model.id} language={chosenLabel(data)} api={api} compact={compact} />)}
+      {front.map(row)}
+      {more.length
+        ? <PressScale accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={open ? "Fewer models" : `More models (${more.length})`}
+          onPress={() => void api.change({ moreModels: !open }).catch(() => undefined)}
+          style={({ hovered }) => ({ flexDirection: "row", alignItems: "center", gap: 6, minHeight: compact ? 44 : 36, paddingHorizontal: 12, borderTopWidth: 1, borderTopColor: withAlpha(c.foreground, 0.08), backgroundColor: hovered ? withAlpha(c.foreground, 0.04) : "transparent" })}>
+          <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={c.foregroundMuted} />
+          <Text style={{ ...t.meta, color: c.foreground }}>{open ? "Fewer models" : "More models"}</Text>
+          {open ? null : <Text style={t.meta}>{more.map((model) => model.label).join(", ")}</Text>}
+        </PressScale>
+        : null}
+      {open ? more.map(row) : null}
     </View>
     {api.error ? <Text style={{ ...t.meta, color: c.statusDanger }}>{api.error}</Text> : null}
   </View>;
@@ -242,8 +248,9 @@ export function BarChoices({ theme, api, compact, onClose }: { theme: Theme; api
   const model = effectiveModel(data);
   const languages = languageOptions(model, data.effective.language);
   const models = data.models.filter((item) => item.files !== "none" || item.id === data.effective.model);
-  const pill = (key: string, label: string, on: boolean, onPress: () => void, warning = false) =>
+  const pill = (key: string, label: string, on: boolean, onPress: () => void, warning = false, onPicked?: (x: number, width: number) => void) =>
     <PressScale key={key} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={label} onPress={onPress}
+      onLayout={on && onPicked ? (event: LayoutChangeEvent) => onPicked(event.nativeEvent.layout.x, event.nativeEvent.layout.width) : undefined}
       style={({ hovered }) => ({ flexDirection: "row", alignItems: "center", gap: 4, minHeight: compact ? 44 : 26, paddingHorizontal: 10, borderRadius: 13, borderWidth: 1,
         borderColor: on ? c.foreground : withAlpha(c.foreground, 0.12), backgroundColor: on ? c.surface2 : hovered ? withAlpha(c.foreground, 0.05) : "transparent" })}>
       {warning ? <Icon name="TriangleAlert" size={11} color={c.statusWarning} /> : null}
@@ -251,20 +258,21 @@ export function BarChoices({ theme, api, compact, onClose }: { theme: Theme; api
     </PressScale>;
   const label = { fontSize: 11, lineHeight: 15, color: c.foregroundMuted, ...tabular };
   // Phones: one line per group that scrolls sideways, so the panel stays two rows high and never climbs under the
-  // header when the keyboard is open. Wider screens wrap.
-  const row = (children: ReactNode) => compact
-    ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexDirection: "row", alignItems: "center", gap: 6 }}>{children}</ScrollView>
-    : <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>{children}</View>;
+  // header when the keyboard is open. The edge fades so a cut pill reads as "more this way", and the picked pill
+  // scrolls into view. Wider screens wrap.
+  const row = (children: (onPicked: (x: number, width: number) => void) => ReactNode) => compact
+    ? <SideScroll fade={c.surface1}>{children}</SideScroll>
+    : <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>{children(() => undefined)}</View>;
   return <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, padding: 8, paddingLeft: 12, marginBottom: 6, borderRadius: 10, backgroundColor: c.surface1, boxShadow: `0px 0px 0px 1px ${withAlpha(c.foreground, 0.08)}` } as ViewStyle}>
     <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
-      {languages.length > 1 ? row(<>
+      {languages.length > 1 ? row((onPicked) => <>
         <Text style={label}>Language</Text>
-        {languages.map((choice) => pill(choice.id, choice.label, choice.id === data.effective.language, () => void api.change({ language: choice.id }).catch(() => undefined)))}
+        {languages.map((choice) => pill(choice.id, choice.label, choice.id === data.effective.language, () => void api.change({ language: choice.id }).catch(() => undefined), false, onPicked))}
         {hasMoreLanguages(model, data.effective.language) ? <Text style={label}>More in Settings</Text> : null}
       </>) : null}
-      {row(<>
+      {row((onPicked) => <>
         <Text style={label}>Model</Text>
-        {models.map((item) => pill(item.id, item.label, item.id === data.effective.model, () => void api.change({ model: item.id }).catch(() => undefined), !item.handlesChoice))}
+        {models.map((item) => pill(item.id, item.label, item.id === data.effective.model, () => void api.change({ model: item.id }).catch(() => undefined), !item.handlesChoice, onPicked))}
       </>)}
       {data.effective.mismatch ? <Text style={{ fontSize: 11, lineHeight: 15, color: c.statusWarning }}>{data.effective.mismatch}</Text> : null}
       <PairRow theme={theme} api={api} data={data} compact={compact} />
@@ -272,3 +280,28 @@ export function BarChoices({ theme, api, compact, onClose }: { theme: Theme; api
     <IconButton icon="X" label="Close" onPress={onClose} theme={theme} compact={compact} size={compact ? 44 : 24} />
   </View>;
 }
+
+/** A row of pills that scrolls sideways (phones): the right edge fades, and the picked pill is scrolled into view. */
+function SideScroll({ fade, children }: { fade: string; children: (onPicked: (x: number, width: number) => void) => ReactNode }) {
+  const ref = useRef<ScrollView>(null);
+  const [width, setWidth] = useState(0);
+  const [picked, setPicked] = useState<{ x: number; width: number } | null>(null);
+  const [atEnd, setAtEnd] = useState(false);
+  useEffect(() => {
+    if (!picked || !width || picked.x + picked.width + FADE <= width) return;
+    ref.current?.scrollTo({ x: picked.x + picked.width + FADE - width, animated: false });
+  }, [picked?.x, picked?.width, width]);
+  return <View style={{ position: "relative" }} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+    <ScrollView ref={ref} horizontal showsHorizontalScrollIndicator={false} scrollEventThrottle={32}
+      onScroll={(event) => { const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent; setAtEnd(contentOffset.x + layoutMeasurement.width >= contentSize.width - 2); }}
+      onContentSizeChange={(contentWidth) => setAtEnd(contentWidth <= width + 2)}
+      contentContainerStyle={{ flexDirection: "row", alignItems: "center", gap: 6, paddingRight: FADE }}>
+      {children((x, w) => setPicked((now) => (now && now.x === x && now.width === w ? now : { x, width: w })))}
+    </ScrollView>
+    {atEnd ? null : <View pointerEvents="none" style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: FADE, flexDirection: "row" }}>
+      {FADE_STEPS.map((alpha) => <View key={alpha} style={{ flex: 1, backgroundColor: withAlpha(fade, alpha) }} />)}
+    </View>}
+  </View>;
+}
+const FADE = 32;
+const FADE_STEPS = [0.15, 0.35, 0.55, 0.75, 0.9, 1];

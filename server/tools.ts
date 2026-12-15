@@ -167,12 +167,13 @@ export function dictationTools(service: DictationService, now: () => number = Da
     defineAgentTool({
       name: "dictation_settings",
       title: "Change dictation's model, language or buttons",
-      description: "Changes what Settings → Dictation and the live bar change: the model, the language choice (\"auto\" detects; a code like \"he\" or \"en\" forces one; each model offers its own, see dictation_models), which button is the main one (send or edit), and what Enter does while recording. null puts a model or language back to Paseo's dictation setting. Change only what the user asks for. A model switch finishes parts already in progress on the old model, unloads it, then loads the new one.",
+      description: "Changes what Settings → Dictation and the live bar change: the model, the language choice (\"auto\" detects; a code like \"he\" or \"en\" forces one; each model offers its own, see dictation_models), which button is the main one (send or edit), what Enter does while recording, and whether Settings shows the models under \"More models\" (moreModels). null puts a model or language back to Paseo's dictation setting. Change only what the user asks for. A model switch finishes parts already in progress on the old model, unloads it, then loads the new one.",
       input: z.object({
         model: z.string().max(100).nullable().optional(),
         language: z.string().max(40).nullable().optional(),
         mainAction: barAction.optional(),
         enterKey: barAction.optional(),
+        moreModels: z.boolean().optional(),
       }),
       async execute(patch, context) {
         const settings = await service.setDictationSettings(patch, `agent ${context?.agent?.id ?? "unknown"}`);

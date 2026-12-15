@@ -152,6 +152,8 @@ describe("settings, tools and switching", () => {
     assert.equal(saved.model, "whisper-base");
     assert.equal(saved.language, "he");
     assert.equal(saved.mainAction, "edit");
+    assert.equal(saved.moreModels, false, "More models starts folded");
+    assert.equal((await service.setDictationSettings({ moreModels: true })).moreModels, true);
     assert.match(saved.effective.problem ?? "", /isn't downloaded yet/);
     const file = JSON.parse(await readFile(join(home, "dictation", "settings.json"), "utf8"));
     assert.equal(file.transcribeOn, "this-device", "another setting's key is kept");
@@ -159,6 +161,7 @@ describe("settings, tools and switching", () => {
     const again = new DictationService({ home, serveSocket: false, engine: { transcribe: async () => "" } });
     await again.start();
     assert.equal(again.dictationSettings().model, "whisper-base");
+    assert.equal(again.dictationSettings().moreModels, true, "the open More models survives a restart");
     const cleared = await again.setDictationSettings({ model: null, language: null });
     assert.equal(cleared.model, null);
     assert.equal(cleared.language, null);
@@ -189,9 +192,11 @@ describe("settings, tools and switching", () => {
     assert.match(listed.text ?? "", /whisper-turbo · Whisper Turbo · 564 MB/);
     const set = await tool("dictation_settings").execute({ model: "whisper-turbo", language: "en", mainAction: "edit" }, {} as never);
     assert.match(set.text ?? "", /Main button: the pencil/);
+    await tool("dictation_settings").execute({ moreModels: true }, {} as never);
+    assert.equal(service.dictationSettings().moreModels, true, "agents can open More models too");
     assert.equal(service.dictationSettings().model, "whisper-turbo");
     await assert.rejects(Promise.resolve(tool("dictation_model_delete").execute({ id: "nope" }, {} as never)), /isn't a model/);
-    await service.setDictationSettings({ model: null, language: null, mainAction: "send" });
+    await service.setDictationSettings({ model: null, language: null, mainAction: "send", moreModels: false });
     await service.stop();
   });
 });
