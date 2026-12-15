@@ -53,3 +53,29 @@ describe("where the live bar lives", () => {
     for (const context of COMPOSER_CONTEXTS) assert.ok(context in LIVE_BAR, context);
   });
 });
+
+describe("the bar's line spans this Mac and the host", () => {
+  // Since rendezvous v2 a recording on this Mac joins the Mac copy's line like a host one joins the host's; the bar
+  // merges both (client/merged.ts). The direct path (the session inserting the text itself) is gone.
+  test("every stopped recording joins a line, this Mac's included", async () => {
+    const mic = await read("client/mic.tsx");
+    assert.match(mic, /queue: true,/);
+    assert.doesNotMatch(mic, /queue: \(id\) =>/);
+  });
+
+  test("the bar watches this computer's line and merges it with the host's", async () => {
+    const mic = await read("client/mic.tsx");
+    assert.match(mic, /new MergedLine\(/);
+    assert.match(mic, /watchDeviceLine\(/);
+    assert.match(mic, /merged\.setHost\(/);
+    assert.match(mic, /merged\.setDevice\(/);
+  });
+
+  test("queued rows act on the copy that holds each recording", async () => {
+    const rows = body(await read("client/mic.tsx"), "Rows");
+    assert.match(rows, /merged\.cancel\(/);
+    assert.match(rows, /merged\.retry\(/);
+    assert.match(rows, /merged\.park\(/);
+    assert.doesNotMatch(rows, /useRpc\((cancel|retry|park)Rpc\)/, "a row's action never goes to the host by default");
+  });
+});

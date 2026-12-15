@@ -216,9 +216,12 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   effect keyed on the view stopped the fade halfway and left an invisible bar in the one-tap mic's place (12-15). Pieces in `client/bar.tsx`, tested maths in `tests/wave.test.ts`.
 - **X only ever cancels a recording** (live or queued; its audio goes after 24 h). Dismissing a failed one, which keeps it in
   Settings, is a "Dismiss" button, never an X; an X on a note only closes the note.
-- **A recording on this Mac takes the direct path** until the Mac copy's line is watched (rendezvous v2): the session
-  waits for its text and inserts or sends it itself (`queue: (id) => !router.where(id).onDevice` in `client/mic.tsx`), and a
-  new start waits for that text, so nothing is stranded in Settings (`tests/session.test.ts`).
+- **Every recording joins a line, this Mac's too** (`queue: true` in `client/mic.tsx`). The bar's line is
+  `MergedLine` (`client/merged.ts`): the host's line from its subscription, this computer's from `watchDeviceLine`
+  (not when the host is this computer: same line), merged and gated by `Across`, delivered by `Line`. Cancel, Retry,
+  Dismiss and Download go to the copy that holds the row. A row names where it runs ("on this Mac", "on dev-box") only
+  when the box's rows run on both. `tests/merged.test.ts`; the session's per-id `queue` (the direct path) stays only
+  for a host without a line.
 - **One mic on screen, always one tap.** When Paseo folds the toolbar mic into a sheet (phones, a narrow panel) and
   doesn't mount it, the bar above the box shows its own mic; it hides again when the toolbar mic is visible
   (`watchToolbarMic` in `client/web.ts`, by MicItem's test id). Not by `layout.compact`: a 600 px panel folds it too.
