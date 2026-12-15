@@ -104,7 +104,7 @@ function ModelList({ theme, api, data }: { theme: Theme; api: SettingsApi; data:
   const followLabel = data.model === null && data.effective.label ? `Same as Paseo's dictation (${data.effective.label})` : "Same as Paseo's dictation";
   return <View style={{ gap: 6 }}>
     <Text style={t.label}>Model</Text>
-    <Text style={t.meta}>{data.effective.problem ?? "One model is in memory at a time. Switching lets anything still transcribing finish first."}</Text>
+    <Text style={t.meta}>{data.effective.problem ?? "Switching lets anything still transcribing finish first."}</Text>
     <View style={{ ...raised(c), backgroundColor: c.surface1, borderRadius: 8, overflow: "hidden" } as ViewStyle}>
       <Choice theme={theme} picked={data.model === null} onPress={() => void api.change({ model: null }).catch(() => undefined)} title={followLabel}
         detail={paseo ? "Changes when you change it in Paseo's Settings." : "Use the model you picked in Paseo's Settings, under Dictation."} />
