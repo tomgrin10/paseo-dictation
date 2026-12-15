@@ -7,14 +7,15 @@ import { cancelRpc, chunkRpc, finishRpc, insertedRpc, retryRpc, startRpc, warmRp
 import { canRecord, openMic } from "./capture";
 import { Button, IconButton, text } from "./kit";
 import { useReducedMotion, Spinner } from "./motion";
-import { DictationSession, type SessionApi, type SessionView } from "./session";
+import { DictationSession, type SessionApi, type SessionView, type Target } from "./session";
 import { clock, tail } from "./text";
 import { tabular, withAlpha, type Theme } from "./theme";
-import { downloadFile, mirror } from "./web";
+import { downloadFile, mirror, whenOnline, whenPageHides } from "./web";
 
 export const TOGGLE_ACTION = "toggle";
 export const CANCEL_ACTION = "cancel";
 export const RECORDING_SCOPE = "recording";
+const OFFLINE_NOTE = "Saved on this device. It goes to your host when you're back online.";
 
 
 function Watch({ id, onEvent }: { id: string; onEvent: (event: DictationEventInfo) => void }) {
@@ -58,6 +59,11 @@ interface Shared {
   /** A box to fall back on when that one is gone (the chat footer's agent). */
   fallback: { current: PluginComposer | null };
   views: number;
+  /** The agent chats on screen and their message boxes, to name a recording's box so it outlives a reload. */
+  footers: Map<string, PluginComposer | null>;
+  /** Recordings sent from this device after a reload, waiting for their text to reach their chat. */
+  recovered: Map<string, string>;
+  changed: Set<() => void>;
 }
 /** One session per host, shared by the toolbar mic, the features-sheet row and the chat footer bar. */
 const shared = new Map<string, Shared>();
@@ -89,9 +95,18 @@ function sharedFor(hostId: string): Shared {
     openMic,
     mirror,
     insert: (value) => insertInto(target.current, value) || insertInto(fallback.current, value),
+    // Its chat inserts the text when it's ready; without a chat (a draft box) it waits in Settings → Dictation.
+    recovered: (id, to) => {
+      if (!to) return;
+      entry!.recovered.set(id, to.agentId);
+      for (const listener of entry!.changed) listener();
+    },
   });
-  entry = { session, api, target, fallback, views: 0 };
+  entry = { session, api, target, fallback, views: 0, footers: new Map(), recovered: new Map(), changed: new Set() };
   shared.set(hostId, entry);
+  // Never only in memory when a phone freezes the page; parts an earlier page left go to the host by themselves.
+  whenPageHides(() => session.persist());
+  whenOnline(() => void session.recover());
   return entry;
 }
 
@@ -104,6 +119,8 @@ function useShared(hostId: string): { entry: Shared; view: SessionView; wav: Ret
   };
   const wav = useRpc(wavRpc);
   const view: SessionView = useSyncExternalStore((listener) => entry.session.subscribe(listener), () => entry.session.state, () => entry.session.state);
+  // Once per page, when the host is reachable: send what an earlier page left on this device.
+  useEffect(() => { void entry.session.recover(); }, [entry]);
   useEffect(() => {
     entry.views++;
     return () => {
@@ -123,7 +140,7 @@ export function MicItem({ theme, host, layout }: PluginComposerItemProps) {
   // Paseo moves this item into the agent settings sheet when the toolbar is narrow. Draft boxes have no footer,
   // so the bar replaces the mic in the toolbar there.
   const inChat = composer.context === "agent";
-  const start = () => { entry.target.current = composer; void session.start(); };
+  const start = () => { entry.target.current = composer; void session.start({ target: chatOf(entry, composer, inChat) }); };
   const live = view.phase === "recording" || view.phase === "starting";
   const scope = useActionScope(RECORDING_SCOPE, { active: !inChat && live });
   useActionHandler(TOGGLE_ACTION, () => { if (session.busy) void session.stop(); else start(); }, { enabled: !inChat && canRecord() });
@@ -139,22 +156,49 @@ export function MicItem({ theme, host, layout }: PluginComposerItemProps) {
   return <SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} />;
 }
 
+/** The agent chat a message box belongs to, when we can tell; kept with the recording so it outlives a reload. */
+function chatOf(entry: Shared, composer: PluginComposer, inChat: boolean): Target {
+  if (!inChat) return null;
+  for (const [agentId, box] of entry.footers) if (box === composer) return { agentId };
+  return entry.footers.size === 1 ? { agentId: [...entry.footers.keys()][0] } : null;
+}
+
+/** A recording sent after a reload: its text goes in this chat's box when it's ready (to edit, never sent). */
+function Recovered({ id, entry, composer, insertedRpcCall }: { id: string; entry: Shared; composer: PluginComposer | null; insertedRpcCall: (input: { id: string }) => Promise<unknown> }) {
+  return <Watch id={id} onEvent={(event) => {
+    if (event.state !== "done" && event.state !== "failed" && event.state !== "cancelled") return;
+    entry.recovered.delete(id);
+    for (const listener of entry.changed) listener();
+    // A failed one stays in Settings → Dictation with Retry and Download.
+    if (event.state === "done" && event.text.trim() && insertInto(composer, event.text.trim())) void insertedRpcCall({ id }).catch(() => undefined);
+  }} />;
+}
+
 /** The live bar above an agent chat's message box: always on screen while you dictate. */
 export function MicFooter({ theme, host, layout, agentId }: PluginChatFooterItemProps) {
   const [composer] = useComposers({ agentId });
   const { entry, view, wav } = useShared(host.id);
   entry.fallback.current = composer ?? entry.fallback.current;
+  entry.footers.set(agentId, composer ?? null);
+  useEffect(() => () => { entry.footers.delete(agentId); }, [entry, agentId]);
+  const recoveredHere = useSyncExternalStore(
+    (listener) => { entry.changed.add(listener); return () => { entry.changed.delete(listener); }; },
+    () => [...entry.recovered].filter(([, to]) => to === agentId).map(([id]) => id).join(","),
+    () => "",
+  );
+  const markInserted = useRpc(insertedRpc);
+  const recovered = recoveredHere ? recoveredHere.split(",").map((id) => <Recovered key={id} id={id} entry={entry} composer={composer ?? null} insertedRpcCall={markInserted} />) : null;
   const session = entry.session;
   const live = view.phase === "recording" || view.phase === "starting";
   const scope = useActionScope(RECORDING_SCOPE, { active: live });
   useActionHandler(TOGGLE_ACTION, () => {
     if (session.busy) { void session.stop(); return; }
     entry.target.current = composer ?? null;
-    void session.start();
+    void session.start({ target: { agentId } });
   }, { enabled: canRecord() && Boolean(composer) });
   useActionHandler(CANCEL_ACTION, () => { void session.cancel(); }, { scope, enabled: live });
-  if (!canRecord() || view.phase === "idle") return null;
-  return <View style={{ paddingHorizontal: layout.compact ? 8 : 0, paddingBottom: 6, alignItems: "flex-start", width: "100%", maxWidth: 560 }}><SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} /></View>;
+  if (!canRecord() || view.phase === "idle") return recovered;
+  return <View style={{ paddingHorizontal: layout.compact ? 8 : 0, paddingBottom: 6, alignItems: "flex-start", width: "100%", maxWidth: 560 }}>{recovered}<SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} /></View>;
 }
 
 function SessionBar({ entry, view, wav, theme, layout }: { entry: Shared; view: SessionView; wav: (input: { id: string }) => Promise<{ wav: string; name: string }>; theme: Theme; layout: PluginComposerItemProps["layout"] }) {
@@ -169,7 +213,7 @@ function SessionBar({ entry, view, wav, theme, layout }: { entry: Shared; view: 
     return <>{watch}<Bar theme={theme} tone={c.statusDanger}>
       <RecordingDot theme={theme} level={view.level} />
       <Text style={{ ...t.meta, color: c.foreground, ...tabular }}>{clock(view.seconds)}</Text>
-      <Text numberOfLines={1} style={{ ...t.meta, flexShrink: 1, minWidth: 0 }}>{view.message ?? (view.text ? tail(view.text) : view.phase === "starting" ? "Starting the mic…" : "Listening…")}</Text>
+      <Text numberOfLines={1} style={{ ...t.meta, flexShrink: 1, minWidth: 0 }}>{view.message ?? (view.offline ? OFFLINE_NOTE : view.text ? tail(view.text) : view.phase === "starting" ? "Starting the mic…" : "Listening…")}</Text>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
         <IconButton icon="X" label="Cancel dictation" onPress={() => void session.cancel()} theme={theme} compact={layout.compact} />
         <Button title="Done" icon="Check" kind="primary" small inRow compact={layout.compact} onPress={() => void session.stop()} theme={theme} accessibilityLabel="Stop and insert the text" />
@@ -182,7 +226,7 @@ function SessionBar({ entry, view, wav, theme, layout }: { entry: Shared; view: 
     const left = view.pending > 1 ? ` · ${view.pending} parts left` : "";
     return <>{watch}<Bar theme={theme}>
       <Spinner color={c.foregroundMuted} size={12} label="Transcribing" />
-      <Text numberOfLines={2} style={{ ...t.meta, flexShrink: 1 }}>{view.ended ?? (view.saved ? `Still transcribing, your recording is saved${left}` : "Saving your recording…")}</Text>
+      <Text numberOfLines={2} style={{ ...t.meta, flexShrink: 1 }}>{view.ended ?? (view.offline ? OFFLINE_NOTE : view.saved ? `Still transcribing, your recording is saved${left}` : "Saving your recording…")}</Text>
     </Bar></>;
   }
 

@@ -20,6 +20,13 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   `client/capture.ts` feature-detects `recordAudio(onPcm, signal)` on the client context by that exact name (proposed in
   getpaseo/paseo#13375: 16 kHz PCM16, rejects `{reason: "busy"}` while Paseo's dictation has the mic). Never depend on
   it: without it the mic just doesn't show on a phone. The shape may change in review; keep the adapter in one place.
+- **A dropped connection never loses or fails a recording.** Every part is stored on this device (IndexedDB) with
+  the box it's for (`Target`) before it's uploaded, and dropped only once the host has it. `DictationSession.recover()`
+  sends parts an earlier page left (reload, crash, dropped connection) on page load and when the browser is back
+  online, then asks the host to transcribe them; their text goes to their agent chat's box, to edit, never sent.
+  `persist()` turns what's only in memory into a stored part when the page hides (a phone freezes it). Done while
+  offline retries `finish` until the host answers: slow, never failed. Cancel drops this device's copies.
+  `SessionView.offline` and `SessionView.local` show it. Tests: `tests/session.test.ts` ("a dropped connection...").
 - **The mic can end on its own** (a phone locks, a call, Siri or another app takes it, a headset goes, the permission is
   revoked, Paseo's app goes to the background). Every mic source reports that through `openMic`'s `onEnded`, and
   `DictationSession.ended()` stops there and keeps and transcribes what was said (`SessionView.ended` says why, until
