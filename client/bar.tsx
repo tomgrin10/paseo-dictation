@@ -170,7 +170,7 @@ function Row({ theme, compact, tone, landing, children }: { theme: Theme; compac
  */
 export function QueuedRows({ theme, items, landed, compact, onCancel, onRetry, onDownload, onPark, onForget }: {
   theme: Theme; items: readonly QueueItem[]; landed: readonly LandedItem[]; compact: boolean;
-  onCancel: (id: string) => void; onRetry: (id: string) => void; onDownload: (id: string) => void; onPark: (id: string) => void; onForget: (id: string) => void;
+  onCancel: (id: string) => void; onRetry: (id: string) => void; onDownload?: (id: string) => void; onPark: (id: string) => void; onForget: (id: string) => void;
 }) {
   const c = theme.colors;
   const reduced = useReducedMotion();
@@ -209,7 +209,7 @@ export function QueuedRows({ theme, items, landed, compact, onCancel, onRetry, o
         <Text numberOfLines={1} accessibilityHint={failed ? item.error : undefined} style={{ ...words, color: failed ? c.foreground : c.foregroundMuted }}>{tail(queuedWords(item), compact ? 32 : 80)}</Text>
         {failed ? <>
           <IconButton icon="RotateCw" label="Retry" onPress={() => onRetry(item.id)} theme={theme} compact={compact} size={compact ? 44 : 24} />
-          <IconButton icon="Download" label="Download the recording (.wav)" onPress={() => onDownload(item.id)} theme={theme} compact={compact} size={compact ? 44 : 24} />
+          {onDownload ? <IconButton icon="Download" label="Download the recording (.wav)" onPress={() => onDownload(item.id)} theme={theme} compact={compact} size={compact ? 44 : 24} /> : null}
           <IconButton icon="X" label="Dismiss (it stays in Settings)" onPress={() => onPark(item.id)} theme={theme} compact={compact} size={compact ? 44 : 24} />
         </> : <IconButton icon="X" label="Cancel this recording" onPress={() => onCancel(item.id)} theme={theme} compact={compact} size={compact ? 44 : 24} />}
       </Row>;

@@ -99,6 +99,9 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   composer with no such surface (a draft agent tab) gets the button's states only. The watch subscription is mounted
   by `MicItem` too, so text arrives with no bar on screen. A new composer context in Paseo gets a row in `LIVE_BAR`;
   `tests/placement.test.ts` holds this.
+- Offer an action only where it works: Paseo's phone app can't save a file from a plugin, so Download shows only when
+  `canSaveFiles()` (client/web.ts) says so; the recording stays in Settings → Dictation and `dictation_wav` serves
+  agents. `tests/plugin.test.ts` fails on a `downloadFile(` call site that doesn't ask.
 - Client code: React Native primitives only; DOM access only in `client/web.ts`.
 - `docs/socket.md` is the socket's contract for other plugins (Follow-up). Change it with the code, and bump
   `SOCKET_VERSION` on a breaking change.
