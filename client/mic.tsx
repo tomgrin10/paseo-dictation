@@ -417,7 +417,8 @@ function BarBody({ entry, view, wav, theme, layout, inline = false, send, stop, 
         {!canSaveFiles() ? null : compact || inline
           ? <IconButton icon="Download" label="Download the recording (.wav)" onPress={() => void download()} theme={theme} compact={compact} />
           : <Button title="Download" icon="Download" small inRow kind="ghost" onPress={() => void download()} theme={theme} accessibilityLabel="Download the recording (.wav)" />}
-        <IconButton icon="X" label="Dismiss (it stays in Settings)" onPress={() => session.dismiss()} theme={theme} compact={compact} />
+        {/* X only ever cancels a recording; a failed one is dismissed with a word, since it stays in Settings. */}
+        <Button title="Dismiss" small inRow kind="ghost" compact={compact} onPress={() => session.dismiss()} theme={theme} accessibilityLabel="Dismiss (it stays in Settings)" />
       </View>
     </Shell></Landing></>;
   }

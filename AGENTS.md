@@ -53,6 +53,8 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   over parts sent; nothing loops on its own, and the meter freezes when the mic stops. Reduced motion stills the glow and
   the landing. A landing runs on a phase change only (`useLanding` keys on `phase`): an idle view changes often, and an
   effect keyed on the view stopped the fade halfway and left an invisible bar in the one-tap mic's place (12-15). Pieces in `client/bar.tsx`, tested maths in `tests/wave.test.ts`.
+- **X only ever cancels a recording** (live or queued; its audio goes after 24 h). Dismissing a failed one, which keeps it in
+  Settings, is a "Dismiss" button, never an X; an X on a note only closes the note.
 - **Every stop names where the text goes** (`targetKey`, intent send or edit), so the host's line can deliver it; the
   toolbar mic in a chat goes through the footer's pencil. Delivery happens only after `dictation.claim` says ok, in
   `client/line.ts` (`tests/line.test.ts`); a box that can't take the text leaves it in the line, never dropped.
