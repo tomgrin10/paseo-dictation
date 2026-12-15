@@ -1,10 +1,11 @@
-import { useActionHandler, useActionScope, useComposer, useComposers, usePaseo, useRpc, useSubscription, type AgentRef, type PluginChatFooterItemProps, type PluginComposer, type PluginComposerItemProps } from "@getpaseo/plugin/client";
+import { useActionHandler, useActionScope, useComposer, useComposers, usePaseo, useRpc, useSubscription, type AgentRef, type PluginChatFooterItemProps, type PluginComposer, type PluginComposerItemProps, type PluginNewWorkspaceItemProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Animated, Text, useWindowDimensions, View } from "react-native";
 import { base64ToBytes } from "../shared/audio.ts";
 import { cancelRpc, chunkRpc, claimRpc, fallbackRpc, finishRpc, insertedRpc, parkRpc, queueRpc, queueSubscription, retryRpc, startRpc, targetKey, warmRpc, watchSubscription, wavRpc, type DictationEventInfo, type QueueItem } from "../shared/contracts.ts";
 import { canRecord, openMic } from "./capture";
+import { micButton } from "./placement";
 import { Button, IconButton, text } from "./kit";
 import { Spinner } from "./motion";
 import { Clock, Landing, LevelDot, LiveWords, Meter, Notes, QueuedRows, Shell, useLanding, type Note } from "./bar";
@@ -43,6 +44,10 @@ interface Shared {
   destinations: Map<string, Destination>;
   /** The chat footer's pencil, so the toolbar mic in a chat stops into that chat too. */
   chatStop: { current: (() => void) | null };
+  /** The New workspace screen's box, kept by its toolbar mic: phones fold that mic into a sheet, so the screen's own
+   * bar offers the one tap and needs the box to start from. `boxSeen` tells that bar it's there. */
+  newBox: { current: PluginComposer | null };
+  boxSeen: Set<() => void>;
 }
 /** One session per host, shared by the toolbar mic, the features-sheet row and the chat footer bar. */
 const shared = new Map<string, Shared>();
@@ -83,7 +88,7 @@ function sharedFor(hostId: string): Shared {
     mirror,
     insert: (value) => insertInto(target.current, value) || insertInto(fallback.current, value),
   });
-  entry = { session, api, target, fallback, views: 0, line, lineApi, destinations: new Map(), chatStop: { current: null } };
+  entry = { session, api, target, fallback, views: 0, line, lineApi, destinations: new Map(), chatStop: { current: null }, newBox: { current: null }, boxSeen: new Set() };
   shared.set(hostId, entry);
   return entry;
 }
@@ -133,10 +138,11 @@ function notesFor(view: SessionView & Mobile, session: DictationSession): Note[]
 }
 
 /** This box's part of the line (oldest first), and what just landed in it. Registers the box for delivery. */
-function useLine(entry: Shared, destination: Destination | null): { items: QueueItem[]; landed: LandedItem[] } {
+/** `destination` registers the box for delivery; without it the hook only reads (a bar shown away from its box). */
+function useLine(entry: Shared, target: string | null, destination: Omit<Destination, "target"> | null = null): { items: QueueItem[]; landed: LandedItem[] } {
   const line = entry.line;
-  const version = useSyncExternalStore((listener) => line.subscribe(listener), () => line.landed.length + ":" + line.itemsFor(destination?.target ?? "").map((item) => `${item.id}/${item.state}/${item.pending}/${item.text.length}/${item.deliverable}`).join(","));
-  const key = destination?.target ?? null;
+  const version = useSyncExternalStore((listener) => line.subscribe(listener), () => line.landed.length + ":" + line.itemsFor(target ?? "").map((item) => `${item.id}/${item.state}/${item.pending}/${item.text.length}/${item.deliverable}`).join(","));
+  const key = destination ? target : null;
   const current = useRef(destination);
   current.current = destination;
   useEffect(() => {
@@ -148,8 +154,8 @@ function useLine(entry: Shared, destination: Destination | null): { items: Queue
     return () => { if (entry.destinations.get(key) === proxy) entry.destinations.delete(key); };
   }, [key, Boolean(destination?.send)]);
   void version;
-  if (!key) return { items: [], landed: [] };
-  return { items: line.itemsFor(key), landed: line.landed.filter((done) => done.item.target === key) };
+  if (!target) return { items: [], landed: [] };
+  return { items: line.itemsFor(target), landed: line.landed.filter((done) => done.item.target === target) };
 }
 
 function Rows({ entry, items, landed, theme, compact, wav }: { entry: Shared; items: QueueItem[]; landed: LandedItem[]; theme: Theme; compact: boolean; wav: (input: { id: string }) => Promise<{ wav: string; name: string }> }) {
@@ -162,20 +168,30 @@ function Rows({ entry, items, landed, theme, compact, wav }: { entry: Shared; it
     onDownload={(id) => void download(id).catch(() => undefined)} onPark={(id) => void park({ id }).catch(() => undefined)} onForget={(id) => entry.line.forget(id)} />;
 }
 
+/** The New workspace screen has one composer: its line is addressed by this name, so its bar can find it. */
+const NEW_WORKSPACE_BOX = targetKey({ composer: "new-workspace" });
+
 export function MicItem({ theme, host, layout }: PluginComposerItemProps) {
   const composer = useComposer();
-  const { entry, view, wav } = useShared(host.id);
+  const { entry, view } = useShared(host.id);
   const session = entry.session;
-  // In an agent chat the live bar sits above the message box (MicFooter), which stays on screen even when
-  // Paseo moves this item into the agent settings sheet when the toolbar is narrow. Draft boxes have no footer,
-  // so the bar replaces the mic in the toolbar there.
+  // This item is always one icon button of one size (client/placement.ts): Paseo measures composer items and moves
+  // them out of the toolbar when they grow, so the live bar lives right above the box (the pill slot in a chat, a
+  // New workspace item there), never here. In an agent chat that bar owns the shortcut, Enter and Escape.
   const inChat = composer.context === "agent";
   // A new agent's box has no id of its own: this mount names it, for the line.
   const boxId = useRef(randomId()).current;
   const box = useRef(composer);
   box.current = composer;
-  const target = inChat ? null : targetKey({ composer: boxId });
-  const { items, landed } = useLine(entry, target ? { target, insert: (value) => insertInto(box.current, value) } : null);
+  const target = inChat ? null : composer.context === "new-workspace" ? NEW_WORKSPACE_BOX : targetKey({ composer: boxId });
+  // Delivery for this box happens here, bar or no bar (a draft tab has none).
+  useLine(entry, target, target ? { insert: (value) => insertInto(box.current, value) } : null);
+  useEffect(() => {
+    if (composer.context !== "new-workspace") return;
+    entry.newBox.current = composer;
+    entry.boxSeen.forEach((seen) => seen());
+    return () => { if (entry.newBox.current === composer) entry.newBox.current = null; };
+  }, [composer]);
   const start = () => { entry.target.current = composer; void session.start(); };
   // There's no agent to send to yet: the text goes in the box, and Paseo's Enter sends it.
   const stop = () => {
@@ -188,16 +204,60 @@ export function MicItem({ theme, host, layout }: PluginComposerItemProps) {
   useActionHandler(CANCEL_ACTION, () => { void session.cancel(); }, { scope, enabled: !inChat && live });
   useActionHandler(SEND_ACTION, stop, { scope, enabled: !inChat && live });
   if (!canRecord()) return null;
-  const mic = <IconButton icon={live ? "Square" : "Mic"} label={live ? "Stop and insert the text" : "Dictate"} on={live || undefined} color={live ? theme.colors.statusDanger : undefined}
-    onPress={() => { if (live) stop(); else start(); }} theme={theme} compact={layout.compact} />;
-  if (inChat) return <View style={{ flexDirection: "row", alignItems: "center" }}>{mic}</View>;
-  if (view.phase !== "idle") return <SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} inline send={null} stop={stop} />;
-  if (!items.length && !landed.length) return <View style={{ flexDirection: "row", alignItems: "center" }}>{mic}</View>;
-  // Earlier recordings still on their way to this box: the newest line beside the mic, so you can record the next.
-  return <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1, minWidth: 0, maxWidth: 520 }}>
-    <View style={{ flexShrink: 1, minWidth: 0, marginBottom: -6 }}><Rows entry={entry} items={items.slice(-1)} landed={landed.slice(-1)} theme={theme} compact={layout.compact} wav={wav} /></View>
-    {mic}
+  const button = micButton(view);
+  const press = () => {
+    if (button.press === "start") { if (!live) start(); }
+    else if (button.press === "stop") stop();
+    else if (button.press === "retry") void session.retry();
+    else if (button.press === "dismiss") session.dismiss();
+  };
+  const color = button.tone === "danger" ? theme.colors.statusDanger : button.tone === "warning" ? theme.colors.statusWarning : undefined;
+  return <View style={{ flexDirection: "row", alignItems: "center" }}>
+    {/* The live words arrive through this watch even when no bar is on screen (a draft tab, a folded toolbar). */}
+    <SessionWatch entry={entry} view={view} />
+    <IconButton icon={button.icon} label={button.label} on={live || undefined} color={color}
+      disabled={button.press === null} onPress={press} theme={theme} compact={layout.compact} />
   </View>;
+}
+
+/** The live bar on the New workspace screen, with the setup fields right above its composer. */
+export function MicNewWorkspace({ theme, host, layout }: PluginNewWorkspaceItemProps) {
+  const { entry, view, wav } = useShared(host.id);
+  const { items, landed } = useLine(entry, NEW_WORKSPACE_BOX);
+  // On wide layouts the bar shares one row with the setup fields and the launch control. It takes up to FULL_BAR;
+  // when the row squeezes it below that, it goes to its short form (no live words, no shortcut hint) so it never
+  // spills over the launch control. Phones stack the fields, so it gets the whole width there.
+  const [tight, setTight] = useState(false);
+  useEffect(() => { if (view.phase === "idle") setTight(false); }, [view.phase]);
+  // Only for a recording that started in a New workspace composer; a chat's has its own bar.
+  const mine = entry.target.current?.context === "new-workspace";
+  const [, seen] = useState(0);
+  useEffect(() => { const bump = () => seen((n) => n + 1); entry.boxSeen.add(bump); return () => { entry.boxSeen.delete(bump); }; }, [entry]);
+  // Phones fold the toolbar mic into the model sheet: one tap here instead, right above the box.
+  const tap = layout.compact && view.phase === "idle" && entry.newBox.current
+    ? <OneTap theme={theme} onPress={() => { entry.target.current = entry.newBox.current; void entry.session.start(); }} />
+    : null;
+  if (!canRecord()) return null;
+  if ((view.phase === "idle" || !mine) && !items.length && !landed.length && !tap) return null;
+  const content = <>
+    <Rows entry={entry} items={items} landed={landed} theme={theme} compact={layout.compact} wav={wav} />
+    {mine ? <SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} inline={tight && !layout.compact} send={null} stop={() => void entry.session.stop({ intent: "edit", target: NEW_WORKSPACE_BOX })} idle={tap} /> : tap}
+  </>;
+  if (layout.compact) return <View style={{ width: "100%" }}>{content}</View>;
+  return <View onLayout={(event) => { if (!tight && event.nativeEvent.layout.width < FULL_BAR - 1) setTight(true); }}
+    style={tight ? { flexShrink: 0, alignItems: "flex-start" } : { width: FULL_BAR, flexShrink: 1, minWidth: 0 }}>{content}</View>;
+}
+const FULL_BAR = 340;
+
+/** The phone's one-tap start: right-aligned above the box, under the thumb, 44pt. */
+function OneTap({ theme, onPress }: { theme: Theme; onPress: () => void }) {
+  return <View style={{ flexDirection: "row", justifyContent: "flex-end", paddingBottom: 6 }}>
+    <IconButton icon="Mic" label="Dictate" onPress={onPress} theme={theme} compact />
+  </View>;
+}
+
+function SessionWatch({ entry, view }: { entry: Shared; view: SessionView }) {
+  return view.id && view.phase !== "idle" && view.phase !== "error" ? <Watch id={view.id} onEvent={(event) => entry.session.apply(event)} /> : null;
 }
 
 /** The live bar above an agent chat's message box: always on screen while you dictate. */
@@ -228,7 +288,7 @@ export function MicFooter({ theme, host, layout, agentId }: Pick<PluginChatFoote
       throw error;
     }
   };
-  const { items, landed } = useLine(entry, { target, send, insert: (value) => insertInto(box.current, value) });
+  const { items, landed } = useLine(entry, target, { send, insert: (value) => insertInto(box.current, value) });
   // Where the text goes is fixed when you stop; the line delivers it, in order, while you record the next one.
   const stopAndSend = () => { void session.stop({ intent: "send", target }); };
   const stopAndEdit = () => { void session.stop({ intent: "edit", target }); };
@@ -251,14 +311,11 @@ export function MicFooter({ theme, host, layout, agentId }: Pick<PluginChatFoote
   return <View ref={here} style={{ width }}>
     <Notes theme={theme} notes={notesFor(view, session)} compact={layout.compact} />
     <Rows entry={entry} items={items} landed={landed} theme={theme} compact={layout.compact} wav={wav} />
-    <SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} send={composer ? stopAndSend : null} stop={stopAndEdit} />
     {/* Phones: Paseo moves the toolbar mic into the model sheet (three taps). Here it's one tap, under the thumb,
-        right above the box; the live bar takes its place while you talk. */}
-    {layout.compact && view.phase === "idle" && composer
-      ? <View style={{ flexDirection: "row", justifyContent: "flex-end", paddingBottom: 6 }}>
-        <IconButton icon="Mic" label="Dictate" onPress={() => { entry.target.current = composer; void session.start(); }} theme={theme} compact />
-      </View>
-      : null}
+        right above the box; the live bar takes its place while you talk, and it comes back only once that bar is gone. */}
+    <SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} send={composer ? stopAndSend : null} stop={stopAndEdit}
+      idle={layout.compact && view.phase === "idle" && composer ? <OneTap theme={theme} onPress={() => { entry.target.current = composer; void session.start(); }} /> : null} />
+
   </View>;
 }
 
@@ -267,10 +324,10 @@ export function MicFooter({ theme, host, layout, agentId }: Pick<PluginChatFoote
  * actions on the right. Each state keeps that shape, so nothing jumps: listening is live, transcribing freezes the meter
  * and inks it as parts finish, a failure tints it, and when the text lands in the box the bar fills, drops and fades.
  */
-type BarProps = { entry: Shared; view: SessionView; wav: (input: { id: string }) => Promise<{ wav: string; name: string }>; theme: Theme; layout: PluginComposerItemProps["layout"]; /** In the toolbar of a box with no chat footer (a new agent's). */ inline?: boolean; /** Null where there's no agent to send to yet (a new agent's box). */ send: (() => void) | null; /** Stop into the box to edit (the pencil). */ stop: () => void };
+type BarProps = { entry: Shared; view: SessionView; wav: (input: { id: string }) => Promise<{ wav: string; name: string }>; theme: Theme; layout: PluginComposerItemProps["layout"]; /** In the toolbar of a box with no chat footer (a new agent's). */ inline?: boolean; /** Null where there's no agent to send to yet (a new agent's box). */ send: (() => void) | null; /** Stop into the box to edit (the pencil). */ stop: () => void; /** Shown once no bar is on screen (after its landing). */ idle?: ReactNode };
 function SessionBar(props: BarProps) {
   const { shown, landing, motion } = useLanding(props.view);
-  if (!shown) return null;
+  if (!shown) return <>{props.idle ?? null}</>;
   const body = <BarBody {...props} view={shown} landing={landing} motion={motion} />;
   if (props.inline) return <View style={{ flexShrink: 1, minWidth: 0, maxWidth: 520 }}>{body}</View>;
   // Full width of the message box, so the bar reads as part of it.
