@@ -1,7 +1,8 @@
 // Puts the core, the engine and the socket together for this plugin's server.
 import { mkdir, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import { join } from "node:path";
-import type { EngineStatusInfo, RecordingSummary } from "../shared/contracts.ts";
+import { transcribeOn as transcribeOnSchema, type DeviceInfo, type EngineStatusInfo, type RecordingSummary, type TranscribeOn } from "../shared/contracts.ts";
 import { createDictationCore, RETENTION_MS, type DictationCore, type Engine, type Recording } from "./dictation-core/index.ts";
 import { createWorkerEngine, type EngineTarget, type WorkerEngine } from "./dictation-core/engine.ts";
 import { findSherpa, paseoHome, readPaseoConfig, resolveModel, type ResolvedModel } from "./dictation-core/model.ts";
@@ -9,6 +10,7 @@ import { endpointPort, startEndpoint } from "./endpoint.ts";
 import { PaseoLink, type SttSetting } from "./paseo-link.ts";
 import { serveSocket, type SocketServer } from "./dictation-core/socket.ts";
 import { secondsOf } from "./dictation-core/queue.ts";
+import { SettingsFile } from "./settings-file.ts";
 
 const SWEEP_MS = 30 * 60_000;
 /** A recording with no new chunk for this long is treated as abandoned for keeping the engine warm. */
@@ -57,6 +59,8 @@ export class DictationService {
   readonly home: string;
   readonly root: string;
   readonly core: DictationCore;
+  /** This plugin's settings file on this host, shared by every setting (server/settings-file.ts). */
+  readonly settings: SettingsFile;
   private readonly engine: Engine & Partial<Pick<WorkerEngine, "status" | "warm" | "unload">>;
   private socket: SocketServer | null = null;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
@@ -79,6 +83,7 @@ export class DictationService {
       ...(launch ? { launch } : {}),
       log: this.log,
     });
+    this.settings = new SettingsFile(join(this.root, "settings.json"));
     const engine = this.engine;
     this.core = createDictationCore({
       root: this.root,
@@ -200,6 +205,22 @@ export class DictationService {
       root: this.root,
       socket: this.socket?.path ?? null,
     };
+  }
+
+  /** Which computer this copy runs on: the app matches it against its own built-in host (client/devices.ts). */
+  device(): DeviceInfo {
+    return { platform: process.platform, home: this.home, hostname: hostname(), pid: process.pid, ppid: process.ppid };
+  }
+
+  /** "Transcribe on" for dictation started from this host's message boxes (in `settings`). */
+  async transcribeOn(): Promise<TranscribeOn> {
+    return transcribeOnSchema.catch("auto").parse((await this.settings.read()).transcribeOn);
+  }
+
+  async setTranscribeOn(value: TranscribeOn): Promise<TranscribeOn> {
+    const next = transcribeOnSchema.parse(value);
+    await this.settings.update({ transcribeOn: next });
+    return next;
   }
 
   /** Writes the recording as a .wav next to it and returns the path (for agents). */

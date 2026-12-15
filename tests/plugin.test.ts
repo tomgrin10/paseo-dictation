@@ -58,6 +58,30 @@ describe("plugin", () => {
     }
   });
 
+  test("the UI never says \"host\": it names the host by its label", async () => {
+    // Words a person reads (strings and JSX text in client/), comments stripped. "host" stays fine in code and in
+    // agent tool text; on screen the host is "dev-box" (its Paseo label) or "this Mac".
+    for (const file of await files("client")) {
+      const source = (await read(file)).replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+      const said = source.match(/\b(?:this|its|the|your|a|on|to) host\b/i);
+      assert.equal(said, null, `${file} says "${said?.[0]}" on screen`);
+    }
+    // Paseo shows the manifest's description and OVERVIEW.md on the plugin's page.
+    const manifest = JSON.parse(await read("paseo-plugin.json"));
+    for (const [name, words] of [["paseo-plugin.json", manifest.description], ["OVERVIEW.md", await read("OVERVIEW.md")]]) assert.doesNotMatch(words, /\b(?:this|its|your|the|on|to) host\b/i, name);
+  });
+
+  test("RPCs keep their contract's types: no cast around useRpc", async () => {
+    // A cast once let the setting be read with no input; Paseo refused it and every setting read as Auto.
+    for (const file of await files("client")) assert.doesNotMatch(await read(file), /useRpc\([^)]*\)\s*as\b/, file);
+  });
+
+  test("touch targets: every Button and IconButton takes the layout's compact (44 px on phones)", async () => {
+    for (const file of await files("client")) {
+      for (const [element] of (await read(file)).matchAll(/<(?:Button|IconButton)\b[\s\S]*?\/>/g)) assert.match(element, /\bcompact\b/, `${file}: ${element.slice(0, 80)}`);
+    }
+  });
+
   // Paseo's phone app can't save a file from a plugin: a Download button there would do nothing. Every place that
   // offers one asks canSaveFiles() first (the recording stays in Settings → Dictation, and dictation_wav for agents).
   test("Download is offered only where a file can be saved", async () => {

@@ -1,5 +1,6 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { detectHostRecorder } from "./client/capture";
+import { joinRendezvous } from "./client/copy";
 import { CANCEL_ACTION, MicFooter, MicItem, MicNewWorkspace, RECORDING_SCOPE, TOGGLE_ACTION } from "./client/mic";
 import { SettingsScreen } from "./client/settings";
 import { SHORTCUT } from "./shared/contracts.ts";
@@ -12,6 +13,8 @@ export default function contribute(client: PluginClientContext) {
   // Paseo's own provider if this engine can't run).
   void client.rpc(linkStatusRpc, {}).catch(() => undefined);
   const removers = [
+    // Offer this host's engine to the other copies in the app (transcribing on this Mac; client/devices.ts).
+    joinRendezvous(client.rpc.bind(client)),
     client.addComposerItem({ id: "mic", Component: MicItem }),
     // The live bar lives beside the composer, never in the composer item (see client/placement.ts).
     client.addChatFooterItem({ id: "live", Component: MicFooter }),
