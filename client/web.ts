@@ -1,6 +1,7 @@
 // Web-only access (the desktop app and browsers): the mic, IndexedDB and file downloads.
 // Native clients get no mic here; see capture.ts for how a host recordAudio API plugs in.
 import { Platform } from "react-native";
+import { joinPrompt } from "./text";
 
 // The plugin's tsconfig has no DOM lib: the few browser APIs used here are typed at the call.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -145,4 +146,26 @@ export function watchRailWidth(node: unknown, onWidth: (width: number) => void):
   observer.observe(rail);
   onWidth(rail.clientWidth);
   return () => observer.disconnect();
+}
+
+/**
+ * Puts `value` at the end of the message box next to `node` (a view on the same screen), for a box whose composer the
+ * plugin can't reach: on a phone, Paseo folds the New workspace toolbar into a closed sheet and doesn't mount its
+ * items. Sets the value the way typing does (the native setter, then an input event), so the screen's state follows.
+ * False when there's no such box; the caller then leaves the text in the line.
+ */
+export function insertNearBox(node: unknown, value: string): boolean {
+  if (!isWeb) return false;
+  for (let el = node as Any; el && el !== g.document?.body; el = el.parentElement) {
+    if (typeof el.querySelector !== "function") continue;
+    const box = el.querySelector('[data-testid="message-input-root"] textarea');
+    if (!box) continue;
+    const setter = Object.getOwnPropertyDescriptor(g.HTMLTextAreaElement.prototype, "value")?.set;
+    if (!setter) return false;
+    const before: string = box.value ?? "";
+    setter.call(box, joinPrompt(before, value));
+    box.dispatchEvent(new g.Event("input", { bubbles: true }));
+    return true;
+  }
+  return false;
 }
