@@ -71,3 +71,12 @@ describe("a narrow bar never draws over its buttons", () => {
     assert.doesNotMatch(place, /flexShrink: 0/);
   });
 });
+
+describe("a failed row on a phone says what happened", () => {
+  // Three 44pt buttons (Retry, Download, Dismiss) leave little room on a phone; the meter of a failed
+  // recording carries nothing you act on, so it gives its room to the words ("Couldn't transcr…" before).
+  test("the queued row drops its meter when it failed on a phone", async () => {
+    const rows = body(await read("client/bar.tsx"), "QueuedRows");
+    assert.match(rows, /failed && compact \? null : <View accessibilityRole="progressbar"/);
+  });
+});
