@@ -45,7 +45,8 @@ export interface StopOptions {
 }
 
 export interface SessionApi {
-  start(input: { id: string }): Promise<RecordingSummary>;
+  /** `stampedAt`: this renderer's clock at start (orders several hosts' lines as one; client/across.ts). */
+  start(input: { id: string; stampedAt?: number; ageMs?: number }): Promise<RecordingSummary>;
   chunk(input: { id: string; seq: number; pcm: string }): Promise<{ seq: number }>;
   finish(input: { id: string; total: number; intent?: "send" | "edit"; target?: string }): Promise<RecordingSummary>;
   cancel(input: { id: string }): Promise<RecordingSummary>;
@@ -155,7 +156,7 @@ export class DictationSession {
       if (!warm.ok && generation === this.generation && this.busy) this.set({ message: warm.problem });
     }).catch(() => undefined);
     try {
-      await this.deps.api.start({ id });
+      await this.deps.api.start({ id, stampedAt: Math.round((this.deps.now ?? Date.now)()) });
       let endedEarly: { problem: string | null } | null = null;
       let opened = false;
       const mic = await this.deps.openMic(

@@ -46,9 +46,10 @@ async function handle(core: DictationCore, extras: SocketExtras, request: Reques
       return { version: SOCKET_VERSION };
     case "start": {
       const source = typeof request.source === "string" ? request.source.slice(0, 40) : "socket";
-      if (request.recording === undefined || request.recording === null) return core.start({ source });
+      const stampedAt = typeof request.stampedAt === "number" ? request.stampedAt : undefined;
+      if (request.recording === undefined || request.recording === null) return core.start({ source, stampedAt });
       if (typeof request.recording !== "string" || !RECORDING_ID.test(request.recording)) throw new Error('"recording" must be 6 to 64 letters, digits, "-" or "_"');
-      return core.start({ id: request.recording, source });
+      return core.start({ id: request.recording, source, stampedAt });
     }
     case "warm":
       return extras.warm();

@@ -8,14 +8,14 @@
 // This relies on one shared realm. If Paseo ever isolates plugin realms, the registry stays empty and every
 // dictation runs on the workspace's host; tests/devices.test.ts keeps that fallback honest. The lookup lives in
 // `findThisDevice` alone so it can move to a host-level API (plugin `hosts()` + `rpc({ host })`) later.
-import type { DeviceInfo, RecordingSummary, TranscribeOn } from "../shared/contracts.ts";
+import type { DeviceInfo, QueueFallback, QueueItem, RecordingSummary, TranscribeOn } from "../shared/contracts.ts";
 import type { SessionApi } from "./session.ts";
 
 /**
  * The handshake. Bump it on any change to `DeviceEngine` or `RegisteredCopy`: copies with a different number never
  * see each other, and dictation runs on the workspace's host.
  */
-export const RENDEZVOUS_VERSION = 1;
+export const RENDEZVOUS_VERSION = 2;
 const KEY = Symbol.for("paseo-dictation.rendezvous");
 /** The container's own shape. It never changes: new fields go on the entries, behind RENDEZVOUS_VERSION. */
 const SHAPE = 1;
@@ -27,6 +27,16 @@ export interface DeviceEngine extends SessionApi {
   remove(input: { id: string }): Promise<{ ok: boolean }>;
   wav(input: { id: string }): Promise<{ wav: string; name: string }>;
   status(input: Record<string, never>): Promise<{ state: string; model: string | null; problem: string | null }>;
+  // Version 2: the copy's line of stopped recordings, for one merged line in the bar (client/across.ts).
+  queue(input: Record<string, never>): Promise<{ items: QueueItem[] }>;
+  claim(input: { id: string; owner: string }): Promise<{ ok: boolean; reason?: "not-ready" | "earlier-first" | "claimed" | "gone" }>;
+  fallback(input: { id: string; reason: QueueFallback }): Promise<RecordingSummary>;
+  park(input: { id: string }): Promise<RecordingSummary>;
+  /**
+   * The line on every change; `null` when the copy stopped answering. Through the copy's own subscription when its
+   * Paseo has one, else read every second while the line has items or a recording started here is still going.
+   */
+  watchQueue(listener: (items: QueueItem[] | null) => void): () => void;
 }
 
 export interface RegisteredCopy {
