@@ -16,7 +16,7 @@ import { doneFraction } from "./wave.ts";
 import { DictationSession, randomId, type SendResult, type SessionView } from "./session";
 import { clock, joinPrompt } from "./text";
 import { withAlpha, type Theme } from "./theme";
-import { canSaveFiles, captureEnter, desktopHost, downloadFile, insertNearBox, mirror, paneHasAttachments, TOOLBAR_MIC, watchRailWidth, watchToolbarMic } from "./web";
+import { canSaveFiles, captureEnter, desktopHost, downloadFile, insertNearBox, mirror, paneHasAttachments, TOOLBAR_MIC, watchRailWidth, watchToolbarMic, whenOnline, whenPageHides } from "./web";
 
 export const TOGGLE_ACTION = "toggle";
 export const CANCEL_ACTION = "cancel";
@@ -115,6 +115,9 @@ function sharedFor(hostId: string): Shared {
   });
   entry = { session, router, api, setting, label, target, fallback, views: 0, line, lineApi, destinations: new Map(), chatStop: { current: null }, chatTarget: { current: null }, endTarget: { current: null }, newBox: { current: null }, onNewWorkspace: { current: false } };
   shared.set(hostId, entry);
+  // Never only in memory when a phone freezes the page; parts an earlier page left go to the host by themselves.
+  whenPageHides(() => entry!.session.persist());
+  whenOnline(() => void entry!.session.recover());
   return entry;
 }
 
@@ -139,6 +142,8 @@ function useShared(host: { id: string; label: string }): { entry: Shared; view: 
   useSyncExternalStore((listener) => entry.router.subscribe(listener), () => entry.router.revision, () => entry.router.revision);
   const where = entry.router.where(view.id);
   const wav = (input: { id: string }) => entry.router.wav(input);
+  // Once per page, when the host is reachable: send what an earlier page left on this device (the line delivers it).
+  useEffect(() => { void entry.session.recover(); }, [entry]);
   useEffect(() => {
     entry.views++;
     return () => {
@@ -451,7 +456,7 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, send,
     const landed = landing === "inserted";
     const fill = landed ? 1 : doneFraction(view.parts, view.pending);
     const left = view.pending > 1 ? ` · ${view.pending} parts left` : "";
-    const words = landed ? (view.sending ? "Sent" : "In the message box") : view.ended ?? (!view.saved ? "Saving your recording…" : where.note ?? (view.sending ? `Transcribing on ${where.label}, then it sends${left}` : `Transcribing on ${where.label}${left}`));
+    const words = landed ? (view.sending ? "Sent" : "In the message box") : view.ended ?? (view.offline ? OFFLINE : !view.saved ? "Saving your recording…" : where.note ?? (view.sending ? `Transcribing on ${where.label}, then it sends${left}` : `Transcribing on ${where.label}${left}`));
     return <>{watch}<Landing motion={motion} landing={landing}><Shell theme={theme} tone="working" compact={compact}>
       <View style={{ width: 16, alignItems: "center" }}>{landed ? <Icon name={view.sending ? "ArrowUp" : "Check"} size={14} color={c.foreground} /> : <Spinner color={c.foregroundMuted} size={12} label="Transcribing" />}</View>
       <View accessibilityRole="progressbar" accessibilityLabel="Transcribed" accessibilityValue={{ min: 0, max: 100, now: Math.round(fill * 100) }}>
