@@ -1,0 +1,1 @@
+- Dictation can transcribe on your Mac instead of the machine your agents run on: install Dictation in your Mac's Paseo too, and the bar says "on this Mac". If your Mac can't (no speech model, or it goes to sleep mid-recording), the recording finishes on the agents' machine and nothing is lost. On a phone nothing changes.
