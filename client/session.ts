@@ -386,17 +386,17 @@ export class DictationSession {
   }
 
   /**
-   * Sends parts left on this device by an earlier page (a reload, a crash, a dropped connection) to the host, in
-   * order, until it has them all; then finishes it into the line as "edit" to the box it started from (its stored
-   * target), so the line puts the text there when it's ready. Without a target it waits in Settings → Dictation.
-   * Safe to call any time (page load, back online); the live recording's own parts are left to its own uploads.
-   */
-  /**
    * True for a recording an earlier page left on this device. After a reload the cursor sits at the start of the
    * restored draft, so its text belongs after the draft, never at the cursor.
    */
   fromEarlierPage(id: string): boolean { return this.earlier.has(id); }
 
+  /**
+   * Sends parts left on this device by an earlier page (a reload, a crash, a dropped connection) to the host, in
+   * order, until it has them all; then finishes it into the line as "edit" to the box it started from (its stored
+   * target), so the line puts the text there when it's ready. Without a target it waits in Settings → Dictation.
+   * Safe to call any time (page load, back online); the live recording's own parts are left to its own uploads.
+   */
   async recover(): Promise<void> {
     if (this.recovering || !this.deps.mirror.pending) return;
     this.recovering = true;
