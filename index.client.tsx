@@ -10,7 +10,8 @@ export default function contribute(client: PluginClientContext) {
   detectHostRecorder(client);
   const removers = [
     // Offer this host's engine to the other copies in the app (transcribing on this Mac; client/devices.ts).
-    joinRendezvous(client.rpc.bind(client)),
+    // Its line reaches the other copies through its own subscription when this Paseo has the non-hook one.
+    joinRendezvous(client.rpc.bind(client), undefined, typeof client.subscribe === "function" ? (contract, input, onEvent) => client.subscribe(contract, input, onEvent) : null),
     client.addComposerItem({ id: "mic", Component: MicItem }),
     // The live bar lives beside the composer, never in the composer item (client/placement.ts). In a chat it's
     // Paseo's pill slot, anchored right above the message box on every size; the chat footer slot ends the timeline

@@ -123,6 +123,24 @@ describe("the recording queue", () => {
     assert.deepEqual(core.claim("second1", "w2"), { ok: true });
   });
 
+  test("a recording moved here from another copy keeps its place (ageMs) and carries the client's stamp", async () => {
+    await recorded("later01", [1], { intent: "edit", target: "agent:dev-box:a1" });
+    // Started 5 s before later01 on the window's clock, moved here afterwards (client/route.ts).
+    await core.start({ id: "moved01", stampedAt: 1_700_000_000_000, ageMs: 5_000 });
+    await core.addChunk("moved01", 0, pcm(10, 2));
+    await core.finish("moved01", 1, { intent: "edit", target: "agent:dev-box:a1" });
+    const line = await lineWhere(core, (items) => items.length === 2 && items.every((entry) => entry.state === "ready"));
+    assert.deepEqual(line.map((entry) => entry.id), ["moved01", "later01"]);
+    assert.equal(item(line, "moved01")!.stampedAt, 1_700_000_000_000);
+    assert.equal(item(line, "later01")!.stampedAt, undefined);
+    assert.deepEqual(core.claim("later01", "w1"), { ok: false, reason: "earlier-first" });
+    // Kept on disk: a restarted host has the same order and stamp.
+    await core.close();
+    core = createDictationCore({ root: dir, engine, now: () => clock++, backoffMs: () => 1, leaseMs: 40 });
+    await core.ready();
+    assert.deepEqual(core.queue().map((entry) => [entry.id, entry.stampedAt]), [["moved01", 1_700_000_000_000], ["later01", undefined]]);
+  });
+
   test("a claim whose window went away frees the item when its lease ends", async () => {
     await recorded("first01", [1], { intent: "send", target: "agent:dev-box:a1" });
     await lineWhere(core, (items) => item(items, "first01")?.deliverable === true);

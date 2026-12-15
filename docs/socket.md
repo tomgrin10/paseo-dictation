@@ -25,7 +25,7 @@ queued, so a part the socket acknowledged is never lost.
 | op | fields | result |
 | --- | --- | --- |
 | `hello` | | `{version}`: 3 today. Check it before you show a mic. |
-| `start` | `source` (your plugin's name, shown in Settings), `recording` (optional: your own id, 6–64 letters, digits, `-` or `_`, so you can keep each part before the engine answers; starting the same id again is harmless) | the recording, with its `id` |
+| `start` | `source` (your plugin's name, shown in Settings), `recording` (optional: your own id, 6–64 letters, digits, `-` or `_`, so you can keep each part before the engine answers; starting the same id again is harmless), `stampedAt` (optional: your own clock in ms at start, returned on the line item so you can order several engines' lines as one) | the recording, with its `id` |
 | `warm` | | `{ok, problem}`. Loads the model now; call it when the mic is pressed so the first part doesn't wait for it. |
 | `chunk` | `recording`, `seq` (0, 1, 2…), `pcm` | `{seq}` once it's on disk. Sending a `seq` twice is harmless. |
 | `finish` | `recording`, `total` (how many parts), `intent` (`send` or `edit`, optional), `target` (where the text goes, optional: `agent:<hostId>:<agentId>` or `composer:<id>`) | the recording. It joins the line (below). |
@@ -56,7 +56,7 @@ Version 2 added `recording` on `start` and the `warm` op. A caller that needs th
 on an older engine.
 
 Version 3 added the recording queue: `intent` and `target` on `finish`, and `queue`, `watchQueue`, `claim`,
-`fallback` and `park`.
+`fallback` and `park`. Later, still version 3: an optional `stampedAt` on `start`, returned on line items.
 
 ## The recording queue
 
@@ -66,11 +66,14 @@ item in the line:
 
 ```
 {"id":"fu-abc123","state":"waiting","seconds":12,"parts":2,"pending":2,"text":"","intent":"send",
- "target":"agent:dev-box:a1","position":2,"deliverable":false,"source":"follow-up","createdAt":1765800000000}
+ "target":"agent:dev-box:a1","position":2,"deliverable":false,"source":"follow-up","createdAt":1765800000000,
+ "stampedAt":1765799999870}
 ```
 
 - `state`: `uploading` (stopped, parts still arriving), `waiting` (behind another recording), `transcribing`, `failed`,
   `ready` (the text is final). The live recording isn't in the line until it's stopped.
+- `createdAt` is the engine's clock; `stampedAt` (only when `start` had one) is yours. Order by `position` within one
+  engine.
 - `parts` and `pending` are real counts: progress is `(parts - pending) / parts`.
 - `deliverable`: ready, unclaimed, and nothing earlier in line goes to the same `target`. A `failed` item holds its
   target's later items until it's retried, delivered or parked, so text never arrives out of order.
