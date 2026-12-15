@@ -1,6 +1,11 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   cancelRpc,
+  claimRpc,
+  fallbackRpc,
+  parkRpc,
+  queueRpc,
+  queueSubscription,
   chunkRpc,
   finishRpc,
   insertedRpc,
@@ -32,7 +37,11 @@ export default function contribute(server: PluginServerContext) {
 
   handle(startRpc, async ({ id }) => { await ready(); return summarize(await service.core.start({ id, source: "composer" })); });
   handle(chunkRpc, async ({ id, seq, pcm }) => { await ready(); return service.core.addChunk(id, seq, base64ToBytes(pcm)); });
-  handle(finishRpc, async ({ id, total }) => { await ready(); return summarize(await service.core.finish(id, total)); });
+  handle(finishRpc, async ({ id, total, intent, target }) => { await ready(); return summarize(await service.core.finish(id, total, { intent, target })); });
+  handle(queueRpc, async () => { await ready(); return { items: service.core.queue() }; });
+  handle(claimRpc, async ({ id, owner }) => { await ready(); return service.core.claim(id, owner); });
+  handle(fallbackRpc, async ({ id, reason }) => { await ready(); return summarize(await service.core.fallback(id, reason)); });
+  handle(parkRpc, async ({ id }) => { await ready(); return summarize(await service.core.park(id)); });
   handle(cancelRpc, async ({ id }) => { await ready(); return summarize(await service.core.cancel(id)); });
   handle(retryRpc, async ({ id }) => { await ready(); return summarize(await service.core.retry(id)); });
   handle(insertedRpc, async ({ id }) => { await ready(); return summarize(await service.core.markInserted(id)); });
@@ -51,6 +60,12 @@ export default function contribute(server: PluginServerContext) {
     const rec = service.core.get(id);
     if (rec) void push({ id: rec.id, state: rec.state, text: rec.text, pending: rec.chunks.filter((chunk) => chunk.state === "pending").length, ...(rec.error ? { error: rec.error } : {}) });
     return service.core.subscribe(id, (event) => void push(event));
+  });
+
+  handle(queueSubscription, async (_input, { push }) => {
+    await ready();
+    void push({ items: service.core.queue() });
+    return service.core.subscribeQueue((items) => void push({ items }));
   });
 
   handle(linkStatusRpc, async () => { await ready(); return service.link.status(); });

@@ -73,6 +73,28 @@ describe("local transcription endpoint", () => {
     assert.equal((await core.wav(rec.id)).byteLength, 44 + 64_000);
   });
 
+  test("recordings from Paseo never join the composer's delivery queue, even failed and retried", async () => {
+    let fail = true;
+    const failing = createDictationCore({ root: join(dir, "failing"), engine: { transcribe: async () => { if (fail) throw new Error("engine down"); return "late"; } }, backoffMs: () => 1, maxAttempts: 1 });
+    await failing.ready();
+    const failPort = await freePort();
+    const ep = await startEndpoint({ core: failing, key: KEY, port: failPort, problem: async () => null });
+    try {
+      assert.equal((await post(failPort, wav24k(1, 450))).status, 500);
+      const rec = failing.list()[0];
+      assert.equal(rec.state, "failed");
+      assert.deepEqual(failing.queue(), []);
+      fail = false;
+      await failing.retry(rec.id);
+      for (let i = 0; i < 200 && failing.get(rec.id)?.state !== "done"; i++) await new Promise((r) => setTimeout(r, 5));
+      assert.equal(failing.get(rec.id)?.text, "late");
+      assert.deepEqual(failing.queue(), []);
+    } finally {
+      await ep.close();
+      await failing.close();
+    }
+  });
+
   test("a segment up to 28 s goes to the engine whole, as Paseo cut it", async () => {
     const res = await post(port, wav24k(15, 330));
     assert.equal(res.status, 200);

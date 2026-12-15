@@ -9,6 +9,23 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   timeout: slow is "transcribing", never "failed". Recordings are deleted only 24 h after their text was inserted (or
   24 h after cancel); failed, interrupted and never-used ones stay until a person or agent deletes them. The client
   keeps each part in IndexedDB until the server acknowledges it. Keep the tests in `tests/core.test.ts` for all of this.
+- **The recording queue.** Starting a recording never waits for earlier ones (`DictationSession` with `queue: true`;
+  only a live recording blocks a start). Each stopped recording joins the line (`server/dictation-core/queue.ts`,
+  one pure function for state, position and `deliverable`): saved first, transcribed in line order (`queuedAt`: start
+  or last Retry), delivered in line order per target. `claim` is the only gate for delivering (ready, nothing earlier
+  for the same target, no live claim); a claim ends on disconnect or after `LEASE_MS` (30 s), so a closed window never
+  blocks the line. Nothing leaves the line except `inserted`, `park` or `cancel`; parked items stay in Settings.
+  Every queue action has an agent tool (`dictation_status` lists the line, `dictation_dismiss` parks, retry/delete take
+  any id). Guarded by `tests/queue.test.ts`.
+- **Events trail the state.** `core.get()` changes the moment a recording settles; its event goes out only after
+  `meta.json` is saved, so a poller can read `done` before the `done` event arrives (the 12-15 macOS CI race in
+  `tests/core.test.ts`). Anything that asserts on events subscribes first and awaits the event itself (`watch` in
+  `tests/core.test.ts`, `lineWhere` in `tests/socket.test.ts`), never polls `get()` or sleeps. Events always carry the
+  live state, so the last event is always the final one.
+- **RPC and subscription names pass the SDK's check.** Paseo validates every `defineRpc`/`defineSubscription` name
+  (lowercase letters, digits, `.`, `_`, `-`) and refuses the whole plugin at install on a bad one
+  (`dictation.queueWatch`, 2026-12-15). `tests/plugin.test.ts` loads `shared/contracts.ts` and runs each contract back
+  through the SDK; name new ones `dictation.kebab-case`.
 - **Local only.** No cloud speech provider, no network call with audio, ever (Tom's ruling). `tests/plugin.test.ts`
   fails on `fetch`, `node:http(s)`, `XMLHttpRequest` or `WebSocket` in plugin code. **One exception:**
   `server/endpoint.ts` may import `createServer` from `node:http` to listen on `127.0.0.1` only (never `0.0.0.0`, never
@@ -39,11 +56,16 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
     the client calls `dictation.paseo_link.status` once at start.
   - The endpoint fails fast (503) when the engine can't run. Otherwise there's no timeout, as everywhere else. Audio is
     saved through the core before it's queued, and the same audio sent twice (the SDK retries) is transcribed once.
+  - Endpoint recordings start with `delivery: "caller"`: Paseo gets their text from the HTTP answer, so they never join
+    the composer's delivery queue (`inLine`), even when failed or retried. They still show under Recent recordings.
 - Every action a person has (Retry, Download, Delete, status, Use for Paseo's dictation) is also an agent tool
   (`server/tools.ts`, `server/paseo-dictation-tools.ts`). `dictation_use_for_paseo` plans first and changes Paseo's
   config only when called again with the plan's id; every change (switch or tool) is written to `audit.jsonl`.
 - RPC and subscription names are lowercase (`^[a-z][a-z0-9._-]*$`): Paseo refuses the whole plugin at install
   otherwise. `tests/plugin.test.ts` checks every contract.
+- Offer an action only where it works: Paseo's phone app can't save a file from a plugin, so Download shows only when
+  `canSaveFiles()` (client/web.ts) says so; the recording stays in Settings → Dictation and `dictation_wav` serves
+  agents. `tests/plugin.test.ts` fails on a `downloadFile(` call site that doesn't ask.
 - Client code: React Native primitives only; DOM access only in `client/web.ts`.
 - `docs/socket.md` is the socket's contract for other plugins (Follow-up). Change it with the code, and bump
   `SOCKET_VERSION` on a breaking change.

@@ -4,6 +4,9 @@ import { randomUUID } from "node:crypto";
 import { mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isSilent, pcm16ToWav } from "../../shared/audio.ts";
+import { lineOrder, queueItems, type Claim, type QueueFallback, type QueueIntent, type QueueItem } from "./queue.ts";
+
+export type { QueueFallback, QueueIntent, QueueItem, QueueState } from "./queue.ts";
 
 export type RecordingState = "recording" | "transcribing" | "done" | "failed" | "cancelled";
 export type ChunkState = "pending" | "done" | "failed";
@@ -33,6 +36,18 @@ export interface Recording {
   cancelledAt?: number;
   /** Where it came from, like "composer" or a socket client's name. */
   source: string;
+  /** When it joined the line (start, or its last Retry): the engine and deliveries follow this order. */
+  queuedAt?: number;
+  /** Set at stop: Send or Edit, and where the text goes (persisted, so any window delivers it). */
+  intent?: QueueIntent;
+  target?: string;
+  /** Why a Send became an Edit. */
+  fallback?: QueueFallback;
+  /** Left the line without being delivered (its box is gone, or X on the row); it stays in Settings. */
+  parkedAt?: number;
+  /** "caller": whoever started it hands the text over itself (Paseo's own dictation through the endpoint), so it
+   *  never joins the delivery queue, even after a failure or a Retry. Default: the queue delivers it. */
+  delivery?: "queue" | "caller";
 }
 
 export interface DictationEvent {
@@ -55,6 +70,8 @@ export interface DictationCoreOptions {
   now?: () => number;
   /** Wait before retry number `attempt` (1-based). */
   backoffMs?: (attempt: number) => number;
+  /** How long a claim to deliver holds without `markInserted` before the item is deliverable again. */
+  leaseMs?: number;
   /** Engine attempts per chunk before the recording shows as failed (Retry starts over). */
   maxAttempts?: number;
   /** How long inserted or cancelled audio is kept. */
@@ -63,6 +80,8 @@ export interface DictationCoreOptions {
 }
 
 export const RETENTION_MS = 24 * 3_600_000;
+/** A window that claimed an item and went away (reload, closed laptop) holds the line for at most this long. */
+export const LEASE_MS = 30_000;
 const ID = /^[A-Za-z0-9_-]{6,64}$/;
 const chunkFile = (seq: number) => `${String(seq).padStart(4, "0")}.pcm`;
 
@@ -76,9 +95,9 @@ export function joinText(parts: string[]): string {
 
 export interface DictationCore {
   ready(): Promise<void>;
-  start(input?: { id?: string; source?: string }): Promise<Recording>;
+  start(input?: { id?: string; source?: string; delivery?: "queue" | "caller" }): Promise<Recording>;
   addChunk(id: string, seq: number, pcm: Uint8Array): Promise<{ seq: number }>;
-  finish(id: string, total: number): Promise<Recording>;
+  finish(id: string, total: number, where?: { intent?: QueueIntent; target?: string }): Promise<Recording>;
   cancel(id: string): Promise<Recording>;
   retry(id: string): Promise<Recording>;
   markInserted(id: string): Promise<Recording>;
@@ -90,6 +109,21 @@ export interface DictationCore {
   sweep(): Promise<string[]>;
   /** Chunks waiting for the engine, across recordings. */
   queued(): number;
+  /** The line: stopped recordings not yet delivered, oldest first. */
+  queue(): QueueItem[];
+  /** Every change to the line, as the whole line. */
+  subscribeQueue(listener: (items: QueueItem[]) => void): () => void;
+  /**
+   * The one gate for delivering: ok only when the item is deliverable (ready, and nothing earlier in line goes to the
+   * same target) and no one else holds a live claim. The claim lasts `leaseMs`; the same owner may claim again.
+   */
+  claim(id: string, owner: string): { ok: boolean; reason?: "not-ready" | "earlier-first" | "claimed" | "gone" };
+  /** Drops every claim this owner holds (its connection closed). */
+  release(owner: string): void;
+  /** Send fell back to Edit: the reason is kept on the item and its intent becomes "edit". */
+  fallback(id: string, reason: QueueFallback): Promise<Recording>;
+  /** Leaves the line undelivered (box gone, or X); the recording stays in Settings. */
+  park(id: string): Promise<Recording>;
   close(): Promise<void>;
 }
 
@@ -103,6 +137,9 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
   const recordings = new Map<string, Recording>();
   const listeners = new Set<{ id: string | null; fn: (event: DictationEvent) => void }>();
   const queue: { id: string; seq: number }[] = [];
+  const queueListeners = new Set<(items: QueueItem[]) => void>();
+  const claims = new Map<string, Claim>();
+  const leaseMs = options.leaseMs ?? LEASE_MS;
   let working = false;
   let closed = false;
   const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -138,6 +175,15 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
     for (const listener of listeners) if (listener.id === null || listener.id === rec.id) {
       try { listener.fn(event); } catch (error) { log(`listener: ${(error as Error).message}`); }
     }
+    emitQueue();
+  }
+
+  function emitQueue() {
+    if (!queueListeners.size) return;
+    const items = queueItems(recordings.values(), claims, now());
+    for (const listener of queueListeners) {
+      try { listener(items); } catch (error) { log(`queue listener: ${(error as Error).message}`); }
+    }
   }
 
   function settle(rec: Recording) {
@@ -171,7 +217,7 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
     working = true;
     try {
       while (queue.length && !closed) {
-        const job = queue.shift()!;
+        const job = queue.splice(nextJob(), 1)[0]!;
         const rec = recordings.get(job.id);
         const chunk = rec?.chunks.find((item) => item.seq === job.seq);
         if (!rec || !chunk || chunk.state !== "pending" || rec.state === "cancelled") continue;
@@ -207,6 +253,17 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
     } finally {
       working = false;
     }
+  }
+
+  /** The next part for the engine: the oldest recording in line first, its parts in order. */
+  function nextJob(): number {
+    let best = 0;
+    const key = (job: { id: string; seq: number }) => { const rec = recordings.get(job.id); return rec ? lineOrder(rec) : -Infinity; };
+    for (let i = 1; i < queue.length; i++) {
+      const a = queue[i]!, b = queue[best]!;
+      if (key(a) < key(b) || (key(a) === key(b) && a.id === b.id && a.seq < b.seq)) best = i;
+    }
+    return best;
   }
 
   function enqueue(id: string, seq: number) {
@@ -247,7 +304,7 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
       const existing = recordings.get(id);
       if (existing) return existing;
       await mkdir(dir, { recursive: true, mode: 0o700 });
-      const rec: Recording = { id, createdAt: now(), updatedAt: now(), state: "recording", total: null, chunks: [], text: "", source: input.source ?? "composer" };
+      const rec: Recording = { id, createdAt: now(), updatedAt: now(), state: "recording", total: null, chunks: [], text: "", source: input.source ?? "composer", ...(input.delivery === "caller" ? { delivery: "caller" as const } : {}) };
       recordings.set(id, rec);
       await save(rec);
       emit(rec);
@@ -276,11 +333,13 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
       if (rec.state !== "cancelled") enqueue(id, seq);
       return { seq };
     },
-    async finish(id, total) {
+    async finish(id, total, where = {}) {
       await loaded;
       const rec = require(id);
       if (rec.state === "cancelled") return rec;
       rec.total = Math.max(total, rec.chunks.length);
+      if (where.intent) rec.intent = where.intent;
+      if (where.target) rec.target = where.target;
       if (rec.state === "recording") rec.state = "transcribing";
       settle(rec);
       await save(rec);
@@ -306,6 +365,8 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
         delete rec.cancelledAt;
       }
       rec.state = "transcribing";
+      rec.queuedAt = now();
+      delete rec.parkedAt;
       for (const chunk of rec.chunks) if (chunk.state === "failed") { chunk.state = "pending"; chunk.attempts = 0; }
       settle(rec);
       await save(rec);
@@ -317,6 +378,7 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
       await loaded;
       const rec = require(id);
       rec.insertedAt ??= now();
+      claims.delete(id);
       await save(rec);
       emit(rec);
       return rec;
@@ -360,6 +422,49 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
       return gone;
     },
     queued: () => queue.length,
+    queue: () => queueItems(recordings.values(), claims, now()),
+    subscribeQueue(fn) {
+      queueListeners.add(fn);
+      return () => { queueListeners.delete(fn); };
+    },
+    claim(id, owner) {
+      const item = queueItems(recordings.values(), claims, now()).find((entry) => entry.id === id);
+      if (!item) return { ok: false, reason: "gone" };
+      const held = claims.get(id);
+      if (held && held.until > now() && held.owner !== owner) return { ok: false, reason: "claimed" };
+      if (item.state !== "ready") return { ok: false, reason: "not-ready" };
+      if (!item.deliverable && !(held && held.owner === owner)) return { ok: false, reason: "earlier-first" };
+      claims.set(id, { owner, until: now() + leaseMs });
+      // When the lease runs out the item is deliverable again: say so to every window.
+      const timer = setTimeout(() => { timers.delete(timer); if (claims.get(id)?.owner === owner && claims.get(id)!.until <= now()) { claims.delete(id); emitQueue(); } }, leaseMs + 1);
+      timer.unref?.();
+      timers.add(timer);
+      emitQueue();
+      return { ok: true };
+    },
+    release(owner) {
+      let any = false;
+      for (const [id, claim] of claims) if (claim.owner === owner) { claims.delete(id); any = true; }
+      if (any) emitQueue();
+    },
+    async fallback(id, reason) {
+      await loaded;
+      const rec = require(id);
+      rec.fallback = reason;
+      rec.intent = "edit";
+      await save(rec);
+      emit(rec);
+      return rec;
+    },
+    async park(id) {
+      await loaded;
+      const rec = require(id);
+      rec.parkedAt ??= now();
+      claims.delete(id);
+      await save(rec);
+      emit(rec);
+      return rec;
+    },
     async close() {
       closed = true;
       for (const timer of timers) clearTimeout(timer);

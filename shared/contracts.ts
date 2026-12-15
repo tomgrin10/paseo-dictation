@@ -29,6 +29,10 @@ export const recordingSummary = z.object({
 export type RecordingSummary = z.infer<typeof recordingSummary>;
 
 const byId = z.object({ id: recordingId });
+/** Send the text when it's ready, or put it in the box to edit (set at stop). */
+export const queueIntent = z.enum(["send", "edit"]);
+/** targetKey(...) */
+export const queueTarget = z.string().min(1).max(200);
 
 export const startRpc = defineRpc({ name: "dictation.start", input: byId, output: recordingSummary });
 export const chunkRpc = defineRpc({
@@ -36,13 +40,65 @@ export const chunkRpc = defineRpc({
   input: z.object({ id: recordingId, seq: z.number().int().min(0).max(9999), pcm: z.string().max(2_000_000) }),
   output: z.object({ seq: z.number() }),
 });
-export const finishRpc = defineRpc({ name: "dictation.finish", input: z.object({ id: recordingId, total: z.number().int().min(0) }), output: recordingSummary });
+export const finishRpc = defineRpc({
+  name: "dictation.finish",
+  input: z.object({ id: recordingId, total: z.number().int().min(0), intent: queueIntent.optional(), target: queueTarget.optional() }),
+  output: recordingSummary,
+});
 export const cancelRpc = defineRpc({ name: "dictation.cancel", input: byId, output: recordingSummary });
 export const retryRpc = defineRpc({ name: "dictation.retry", input: byId, output: recordingSummary });
 export const insertedRpc = defineRpc({ name: "dictation.inserted", input: byId, output: recordingSummary });
 export const removeRpc = defineRpc({ name: "dictation.remove", input: byId, output: z.object({ ok: z.boolean() }) });
 export const listRpc = defineRpc({ name: "dictation.list", input: z.object({}), output: z.object({ recordings: z.array(recordingSummary) }) });
 export const wavRpc = defineRpc({ name: "dictation.wav", input: byId, output: z.object({ wav: z.string(), name: z.string() }) });
+
+/**
+ * The recording queue: stopped recordings waiting to reach their chat or text box, oldest first, per host. Starting a
+ * new recording never waits for earlier ones; each is saved first and transcribed in line, one model in memory.
+ */
+export const queueState = z.enum(["uploading", "waiting", "transcribing", "failed", "ready"]);
+export type QueueState = z.infer<typeof queueState>;
+export const queueFallback = z.enum(["attachments", "send-failed"]);
+export const queueItem = z.object({
+  id: z.string(),
+  /** uploading: stopped, parts still reaching the host; waiting: behind another recording; ready: the text is final. */
+  state: queueState,
+  seconds: z.number(),
+  /** Parts the recording has; `pending` of them aren't transcribed yet: progress is (parts - pending) / parts. */
+  parts: z.number(),
+  pending: z.number(),
+  text: z.string(),
+  intent: queueIntent.nullable(),
+  /** targetKey(...): where the text goes. Null for recordings made before the queue. */
+  target: z.string().nullable(),
+  /** 1-based place in line. */
+  position: z.number(),
+  /** Ready, unclaimed, and nothing earlier in line goes to the same target. Deliver only after `claim` says ok. */
+  deliverable: z.boolean(),
+  fallback: queueFallback.optional(),
+  error: z.string().optional(),
+  source: z.string(),
+  createdAt: z.number(),
+});
+export type QueueItem = z.infer<typeof queueItem>;
+
+/** Where a recording's text goes: a chat ("agent:<hostId>:<agentId>") or a text box with no agent yet ("composer:<id>"). */
+export type QueueTargetRef = { agent: string; host: string } | { composer: string };
+export function targetKey(ref: QueueTargetRef): string {
+  return "agent" in ref ? `agent:${ref.host}:${ref.agent}` : `composer:${ref.composer}`;
+}
+
+export const queueRpc = defineRpc({ name: "dictation.queue", input: z.object({}), output: z.object({ items: z.array(queueItem) }) });
+/** The whole line on every change, host-wide: a reloaded or second window sees items it didn't start. */
+export const queueSubscription = defineSubscription({ name: "dictation.queue-watch", input: z.object({}), event: z.object({ items: z.array(queueItem) }) });
+/** The one gate for delivering in order; the claim lasts 30 s (claim again to renew), then the item is free again. */
+export const claimRpc = defineRpc({
+  name: "dictation.claim",
+  input: z.object({ id: recordingId, owner: z.string().min(1).max(100) }),
+  output: z.object({ ok: z.boolean(), reason: z.enum(["not-ready", "earlier-first", "claimed", "gone"]).optional() }),
+});
+export const fallbackRpc = defineRpc({ name: "dictation.fallback", input: z.object({ id: recordingId, reason: queueFallback }), output: recordingSummary });
+export const parkRpc = defineRpc({ name: "dictation.park", input: byId, output: recordingSummary });
 
 export const engineStatus = z.object({
   state: z.enum(["unloaded", "loading", "ready", "failed"]),
@@ -54,6 +110,8 @@ export const engineStatus = z.object({
   lastMs: z.number().nullable(),
   problem: z.string().nullable(),
   queued: z.number(),
+  /** The recording queue, oldest first. */
+  line: z.array(queueItem),
   root: z.string(),
   socket: z.string().nullable(),
 });

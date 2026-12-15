@@ -190,7 +190,8 @@ export function wavToPcm16k(wav: Buffer): Uint8Array {
 
 /** Saves the audio as a recording (on disk before it's queued), waits for the shared queue, returns its text. */
 export async function transcribe(core: DictationCore, pcm: Uint8Array): Promise<{ text: string }> {
-  const rec = await core.start({ source: SOURCE });
+  // Paseo's dictation gets the text from this request, so the composer's delivery queue must never pick it up.
+  const rec = await core.start({ source: SOURCE, delivery: "caller" });
   const bytes = pcm.byteOffset % 2 ? pcm.slice() : pcm;
   const samples = pcm16ToFloat(new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2)));
   // Paseo already cut the audio into segments (about 15 s). Whisper reads a whole segment best: cutting it again left
