@@ -250,7 +250,7 @@ function SessionBar({ entry, view, where, wav, theme, layout, tight = false }: {
     const left = view.pending > 1 ? ` · ${view.pending} parts left` : "";
     return <>{watch}<Bar theme={theme}>
       <Spinner color={c.foregroundMuted} size={12} label="Transcribing" />
-      <Text numberOfLines={where.note && !tight ? 2 : 1} style={{ ...t.meta, flexShrink: 1 }} accessibilityHint={where.note ?? undefined}>{tight ? "Transcribing…" : where.note ?? (view.saved ? `Still transcribing on ${where.label}, your recording is saved${left}` : `Saving your recording on ${where.label}…`)}</Text>
+      <Text numberOfLines={(view.ended || where.note) && !tight ? 2 : 1} style={{ ...t.meta, flexShrink: 1 }} accessibilityHint={where.note ?? undefined}>{tight ? "Transcribing…" : view.ended ?? where.note ?? (view.saved ? `Still transcribing on ${where.label}, your recording is saved${left}` : `Saving your recording on ${where.label}…`)}</Text>
     </Bar></>;
   }
 
