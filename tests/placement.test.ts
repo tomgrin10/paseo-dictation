@@ -69,7 +69,7 @@ describe("a narrow bar never draws over its buttons", () => {
     const bar = body(await read("client/mic.tsx"), "BarBody");
     const place = bar.match(/const place = [^\n]*/)?.[0] ?? "";
     assert.doesNotMatch(place, /flexShrink: 0[,\s}]/);
-    assert.match(place, /flexShrink: 0\.25/, "it gives way after the meter, so it doesn't collapse to \"on …\" first");
+    assert.match(place, /flexShrink: 0\.05/, "the meter gives up its bars first; the host's name is cut only when nothing else is left");
   });
 });
 
