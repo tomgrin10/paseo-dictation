@@ -40,6 +40,9 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
 - Shortcut: `Mod+Alt+D` (stops into the box, like the pencil), Enter sends and Escape cancels while recording. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
   it over; the harness checked); users can swap them in Settings → Shortcuts.
 - Every action a person has (Retry, Download, Delete, Send, status) is also an agent tool (`server/tools.ts`).
+- Offer an action only where it works: Paseo's phone app can't save a file from a plugin, so Download shows only when
+  `canSaveFiles()` (client/web.ts) says so; the recording stays in Settings → Dictation and `dictation_wav` serves
+  agents. `tests/plugin.test.ts` fails on a `downloadFile(` call site that doesn't ask.
 - **The live bar matches Paseo's own dictation**: X cancels, the pencil puts the text in the box to edit, Send (Enter)
   sends it to the chat's agent with what was typed. A plugin can't submit a composer, so Send goes through
   `usePaseo().agents.ref(...).send()` from the chat footer, which knows the agent; a new agent's box gets the pencil

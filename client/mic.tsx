@@ -14,7 +14,7 @@ import { doneFraction } from "./wave.ts";
 import { DictationSession, randomId, type SendResult, type SessionApi, type SessionView } from "./session";
 import { clock, joinPrompt } from "./text";
 import { withAlpha, type Theme } from "./theme";
-import { downloadFile, insertNearBox, mirror, paneHasAttachments, watchRailWidth } from "./web";
+import { canSaveFiles, downloadFile, insertNearBox, mirror, paneHasAttachments, watchRailWidth } from "./web";
 
 export const TOGGLE_ACTION = "toggle";
 export const CANCEL_ACTION = "cancel";
@@ -165,7 +165,7 @@ function Rows({ entry, items, landed, theme, compact, wav }: { entry: Shared; it
   const download = async (id: string) => { const file = await wav({ id }); downloadFile(base64ToBytes(file.wav), file.name); };
   return <QueuedRows theme={theme} items={items} landed={landed} compact={compact}
     onCancel={(id) => void cancel({ id }).catch(() => undefined)} onRetry={(id) => void retry({ id }).catch(() => undefined)}
-    onDownload={(id) => void download(id).catch(() => undefined)} onPark={(id) => void park({ id }).catch(() => undefined)} onForget={(id) => entry.line.forget(id)} />;
+    onDownload={canSaveFiles() ? (id) => void download(id).catch(() => undefined) : null} onPark={(id) => void park({ id }).catch(() => undefined)} onForget={(id) => entry.line.forget(id)} />;
 }
 
 /** The New workspace screen has one composer: its line is addressed by this name, so its bar can find it. */
@@ -414,7 +414,7 @@ function BarBody({ entry, view, wav, theme, layout, inline = false, send, stop, 
       </View>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
         <Button title="Retry" icon="RotateCw" kind="primary" small inRow compact={compact} onPress={() => void session.retry()} theme={theme} />
-        {compact || inline
+        {!canSaveFiles() ? null : compact || inline
           ? <IconButton icon="Download" label="Download the recording (.wav)" onPress={() => void download()} theme={theme} compact={compact} />
           : <Button title="Download" icon="Download" small inRow kind="ghost" onPress={() => void download()} theme={theme} accessibilityLabel="Download the recording (.wav)" />}
         <IconButton icon="X" label="Dismiss (it stays in Settings)" onPress={() => session.dismiss()} theme={theme} compact={compact} />
