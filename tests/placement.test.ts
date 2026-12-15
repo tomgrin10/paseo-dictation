@@ -65,6 +65,16 @@ describe("a narrow bar never draws over its buttons", () => {
     assert.match(meter, /justifyContent: "flex-end"/, "clip the oldest bars, keep the newest");
   });
 
+  test("the meter takes only the room the words leave, so the host's name isn't cut while bars remain", async () => {
+    // A shrinking item gives way in proportion to its full width, so a full-width meter still took a
+    // few pixels from "on dev-box" at 600 px ("on dev-…"). Starting from zero, it only grows into
+    // what's left, up to its full width.
+    const meter = body(await read("client/bar.tsx"), "Meter");
+    assert.match(meter, /fit \? \{ flexGrow: 1, flexBasis: 0, maxWidth: count \* 4 - 2 \}/, "never wider than its bars");
+    const bar = body(await read("client/mic.tsx"), "BarBody");
+    assert.match(bar, /<Meter [^>]*tone="live" fit \/>/, "the live line's meter fits; other rows keep theirs (a column's flex-basis is height)");
+  });
+
   test("the where-it-runs label can shrink", async () => {
     const bar = body(await read("client/mic.tsx"), "BarBody");
     const place = bar.match(/const place = [^\n]*/)?.[0] ?? "";

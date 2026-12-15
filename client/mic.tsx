@@ -456,7 +456,7 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, send,
     const place = where.note ? null : <Text numberOfLines={1} style={{ ...t.meta, color: c.foregroundMuted, flexShrink: 0.05, minWidth: 0 }}>{`on ${where.label}`}</Text>;
     const line = <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 8 : 10, minHeight: stacked ? 36 : undefined, flex: stacked ? undefined : 1, minWidth: 0 }}>
       <LevelDot theme={theme} level={view.level} live={live} />
-      <Meter theme={theme} levels={live ? view.levels : []} count={stacked ? 14 : bars} tone="live" />
+      <Meter theme={theme} levels={live ? view.levels : []} count={stacked ? 14 : bars} tone="live" fit />
       <Clock theme={theme} value={clock(view.seconds)} />
       {stacked || inline ? null : place}
       <View accessibilityLiveRegion="polite" style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>

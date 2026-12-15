@@ -48,6 +48,21 @@ describe("New workspace: the bar gets a line of its own, right above the box", (
     assert.equal(root.style.order, "2");
   });
 
+  test("Paseo's display: contents wrapper is skipped: the styles go on the box the row lays out", () => {
+    // Paseo wraps each New workspace item in an element with display: contents. Order and flex-basis
+    // on it do nothing, so the bar sat before "What to launch" instead of last (12-16 render).
+    const root = el();
+    const wrapper = el({ display: "contents" }, [root]);
+    const fields = el({ flexDirection: "row" }, [el(), el(), wrapper, el(), el()]);
+    const undo = ownLine(root, computed);
+    assert.equal(fields.style.flexWrap, "wrap");
+    assert.equal(root.style.order, "999");
+    assert.equal(root.style.flexBasis, "100%");
+    assert.equal(wrapper.style.order, undefined);
+    undo();
+    assert.equal(root.style.order, "");
+  });
+
   test("no fields container found: nothing changes", () => {
     const root = el();
     el({ display: "block" }, [root]);

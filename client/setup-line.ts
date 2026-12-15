@@ -14,13 +14,17 @@ export type Computed = (node: LineElement) => { display: string; flexDirection: 
 /** Moves `root` (the item's own outer element) onto a line of its own, last. Returns the undo. */
 export function ownLine(root: LineElement, computed: Computed): () => void {
   // Climb past wrappers that hold only this item, to the container of the setup fields.
-  let item = root;
+  const path = [root];
   let fields = root.parentElement;
   while (fields && !(computed(fields).display === "flex" && fields.childElementCount > 1)) {
-    item = fields;
+    path.push(fields);
     fields = fields.parentElement;
   }
   if (!fields) return () => undefined;
+  // Paseo wraps each item in a display: contents element; order and flex-basis on it do nothing.
+  // The row lays out the first box below it, so that box gets the styles.
+  let item = path.pop() as LineElement;
+  while (computed(item).display === "contents" && path.length) item = path.pop() as LineElement;
   const row = computed(fields).flexDirection.startsWith("row");
   const undo: Array<() => void> = [];
   const set = (node: LineElement, key: string, value: string) => {
