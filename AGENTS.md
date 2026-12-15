@@ -81,6 +81,10 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   only. Send never drops what's in the box: typed text goes with it, and with attachments (Paseo's
   `composer-attachment-tray` in the same pane, `paneHasAttachments` in `client/web.ts`; the plugin API lists only a
   plugin's own) the text goes in the box with a one-line notice instead. A send that fails puts the text back in the box (`tests/session.test.ts`), and a Retry never sends on its own.
+- **The live bar's choices** come from the same settings as Settings → Dictation (`client/models.tsx`, one store per
+  window): the chip shows the model and language in use and opens a slim row of choices above the bar (the language's
+  short list, the downloaded models). `mainAction` picks the big button (Send by default, like Paseo's), `enterKey` what
+  Enter does while recording; the accessible names stay "Stop and send" and "Stop and insert the text to edit".
 - **The live bar moves only with data.** The meter is the mic's real levels (`client/wave.ts`), the fill is parts done
   over parts sent; nothing loops on its own, and the meter freezes when the mic stops. Reduced motion stills the glow and
   the landing. Pieces in `client/bar.tsx`, tested maths in `tests/wave.test.ts`.

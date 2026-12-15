@@ -9,6 +9,7 @@ import { canRecord } from "./capture";
 import { Button, errorText, text } from "./kit";
 import { raised, tabular, type Theme } from "./theme";
 import { downloadFile, isWeb } from "./web";
+import { ModelSettings } from "./models";
 
 const STATE: Record<RecordingSummary["state"], { label: string; icon: string; tone: "muted" | "warning" | "danger" | "fg" }> = {
   recording: { label: "Interrupted", icon: "CirclePause", tone: "warning" },
@@ -34,7 +35,7 @@ export function engineLine(status: EngineStatusInfo | undefined): string {
   switch (status.state) {
     case "ready": return `${model} is loaded (${mb(status.rssBytes)}). It's unloaded after 10 minutes without dictation.`;
     case "loading": return `Loading ${model}…`;
-    default: return `${model}, from Paseo's dictation setting. It loads when you press the mic.`;
+    default: return `${model}. It loads when you press the mic.`;
   }
 }
 
@@ -88,6 +89,7 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
   return <View style={{ gap: 20 }}>
     <SettingsSection title="Engine">
       <SettingsRow label={engine.data?.model ?? "Local speech model"} hint={engine.error ? errorText(engine.error) : engineLine(engine.data)} />
+      <ModelSettings theme={theme} />
       <SettingsRow label="On this device" hint={canRecord() ? "The mic is in the message box. Press it, or Cmd+Alt+D (Ctrl+Alt+D), to dictate; Esc cancels. You can change the keys in Settings → Shortcuts." : "This app doesn't give plugins the microphone yet. Your keyboard's own dictation works in every text box."} />
     </SettingsSection>
     <SettingsSection title="Recent recordings">

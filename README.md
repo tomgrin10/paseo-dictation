@@ -15,6 +15,9 @@ When you're done, like Paseo's own dictation:
 - **Send** (or Enter) sends the message as soon as the last words are transcribed, after anything you'd already typed.
 - **The pencil** (or Cmd+Alt+D again) puts the text in the message box instead, so you can edit it before you send.
 
+Prefer to edit first? In Settings → Plugins → Dictation, make the pencil the main button, and choose what Enter does
+while you dictate.
+
 Every few seconds of audio is saved on your host before it's transcribed, so a busy machine or a crash means "still
 transcribing", not "lost". If a send fails, the text goes in the message box instead. If the box has attachments,
 Send adds the text to the box with them and you press Enter: a plugin can't send attachments yet.
@@ -72,6 +75,8 @@ and whether it's downloaded.
   English, ...) or detects the language by itself. It can't be told "Hebrew or English": with two languages, it
   detects. Naming the language matters: when Whisper detects on its own, it can drop or translate one language when
   you mix two. A model that doesn't understand your language says so (Parakeet v2 is English only).
+- **From the live bar.** While you dictate, the bar shows the model and language in use (on a phone, the language).
+  Tap it to switch either one for what you say next.
 - **One model in memory.** When you switch, whatever's already being transcribed finishes on the old model, the old one
   unloads, then the new one loads. Nothing you recorded is lost.
 

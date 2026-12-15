@@ -1,1 +1,2 @@
-- Pick the speech model and the language in Settings → Dictation, or ask an agent. Models you don't have yet download from there, with the size shown first; Whisper can be told to listen for Hebrew or English instead of guessing.
+- Pick the speech model and the language in Settings → Dictation, from the live bar while you dictate, or by asking an agent. Models you don't have yet download from Settings, with the size shown first. Whisper can listen for Hebrew or English instead of guessing.
+- Choose which button is the main one on the live bar (Send, or the pencil to edit first) and what Enter does while you dictate.

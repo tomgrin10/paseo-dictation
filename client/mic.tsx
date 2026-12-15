@@ -14,6 +14,7 @@ import { doneFraction } from "./wave.ts";
 import { DictationSession, randomId, type SendResult, type SessionApi, type SessionView } from "./session";
 import { clock, joinPrompt } from "./text";
 import { withAlpha, type Theme } from "./theme";
+import { BarChoices, ModelChip, useDictationSettings } from "./models";
 import { downloadFile, mirror, paneHasAttachments, watchRailWidth } from "./web";
 
 export const TOGGLE_ACTION = "toggle";
@@ -294,7 +295,9 @@ export function MicFooter({ theme, host, layout, agentId }: Pick<PluginChatFoote
   const stopAndEdit = () => { void session.stop({ intent: "edit", target }); };
   entry.chatStop.current = stopAndEdit;
   useEffect(() => () => { if (entry.chatStop.current === stopAndEdit) entry.chatStop.current = null; });
-  useActionHandler(SEND_ACTION, stopAndSend, { scope, enabled: live && Boolean(composer) });
+  // Enter does what Settings says (Send by default, like Paseo's own dictation).
+  const choices = useDictationSettings().data;
+  useActionHandler(SEND_ACTION, choices?.enterKey === "edit" ? stopAndEdit : stopAndSend, { scope, enabled: live && Boolean(composer) });
   useActionHandler(TOGGLE_ACTION, () => {
     if (live) { stopAndEdit(); return; }
     entry.target.current = composer ?? null;
@@ -341,8 +344,14 @@ function BarBody({ entry, view, wav, theme, layout, inline = false, send, stop, 
   const compact = layout.compact;
   const bars = inline ? (compact ? 12 : 20) : compact ? 18 : 36;
   const watch = !landing && view.id && view.phase !== "idle" && view.phase !== "error" ? <Watch id={view.id} onEvent={(event) => session.apply(event)} /> : null;
-  // PR B's model and language control sits here, between the words and the actions.
-  const slot = null;
+  // The model and language in use, between the words and the actions; it opens the choices row above the bar.
+  const settings = useDictationSettings();
+  const [choosing, setChoosing] = useState(false);
+  const slot = landing || inline ? null : <ModelChip theme={theme} settings={settings.data} compact={compact} open={choosing} onPress={() => setChoosing(!choosing)} />;
+  const panel = choosing && !landing && (view.phase === "recording" || view.phase === "starting" || view.phase === "transcribing")
+    ? <BarChoices theme={theme} api={settings} compact={compact} onClose={() => setChoosing(false)} /> : null;
+  const main = settings.data?.mainAction ?? "send";
+  const enter = settings.data?.enterKey ?? "send";
 
   if (view.phase === "starting" || view.phase === "recording") {
     const live = view.phase === "recording" && !landing;
@@ -358,18 +367,24 @@ function BarBody({ entry, view, wav, theme, layout, inline = false, send, stop, 
         <LiveWords theme={theme} value={offline ? OFFLINE_LIVE : view.message ?? view.text} max={inline || compact ? 40 : 96} placeholder={view.phase === "starting" ? "Starting the mic…" : "Listening…"} />
       </View>
     </View>;
+    // Which one is the big button, and which one Enter presses, are in Settings; Send by default, like Paseo's own.
     const actions = send
-      ? <>
-        <IconButton icon="Pencil" label="Stop and insert the text to edit" onPress={stop} theme={theme} compact={compact} />
-        <Button title="Send" icon="ArrowUp" kind="primary" small inRow compact={compact} trailing="↵" onPress={send} theme={theme} accessibilityLabel="Stop and send" />
-      </>
+      ? main === "send"
+        ? <>
+          <IconButton icon="Pencil" label="Stop and insert the text to edit" onPress={stop} theme={theme} compact={compact} />
+          <Button title="Send" icon="ArrowUp" kind="primary" small inRow compact={compact} trailing={enter === "send" ? "↵" : undefined} onPress={send} theme={theme} accessibilityLabel="Stop and send" />
+        </>
+        : <>
+          <IconButton icon="ArrowUp" label="Stop and send" onPress={send} theme={theme} compact={compact} />
+          <Button title="Edit" icon="Pencil" kind="primary" small inRow compact={compact} trailing={enter === "edit" ? "↵" : undefined} onPress={stop} theme={theme} accessibilityLabel="Stop and insert the text to edit" />
+        </>
       : <Button title="Insert" icon="Pencil" kind="primary" small inRow compact={compact} onPress={stop} theme={theme} accessibilityLabel="Stop and insert the text to edit" />;
     const cancel = <IconButton icon="X" label="Cancel dictation" onPress={() => void session.cancel()} theme={theme} compact={compact} />;
-    return <>{watch}<Landing motion={motion} landing={landing}><Shell theme={theme} tone="live" level={live ? view.level : 0} compact={compact} stacked={stacked}>
+    return <>{watch}{panel}<Landing motion={motion} landing={landing}><Shell theme={theme} tone="live" level={live ? view.level : 0} compact={compact} stacked={stacked}>
       {line}
-      {slot}
+      {stacked ? null : slot}
       {stacked
-        ? <View style={{ flexDirection: "row", alignItems: "center", marginLeft: -12 }}>{cancel}<View style={{ flex: 1 }} />{actions}</View>
+        ? <View style={{ flexDirection: "row", alignItems: "center", marginLeft: -12 }}>{cancel}{slot ?? null}<View style={{ flex: 1 }} />{actions}</View>
         : <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>{cancel}{actions}</View>}
     </Shell></Landing></>;
   }
@@ -379,7 +394,7 @@ function BarBody({ entry, view, wav, theme, layout, inline = false, send, stop, 
     const fill = landed ? 1 : doneFraction(view.parts, view.pending);
     const left = view.pending > 1 ? ` · ${view.pending} parts left` : "";
     const words = landed ? (view.sending ? "Sent" : "In the message box") : !view.saved ? "Saving your recording…" : view.sending ? `Transcribing, then it sends${left}` : `Transcribing${left}`;
-    return <>{watch}<Landing motion={motion} landing={landing}><Shell theme={theme} tone="working" compact={compact}>
+    return <>{watch}{panel}<Landing motion={motion} landing={landing}><Shell theme={theme} tone="working" compact={compact}>
       <View style={{ width: 16, alignItems: "center" }}>{landed ? <Icon name={view.sending ? "ArrowUp" : "Check"} size={14} color={c.foreground} /> : <Spinner color={c.foregroundMuted} size={12} label="Transcribing" />}</View>
       <View accessibilityRole="progressbar" accessibilityLabel="Transcribed" accessibilityValue={{ min: 0, max: 100, now: Math.round(fill * 100) }}>
         <Meter theme={theme} levels={view.levels} count={bars} tone="working" fill={fill} />
