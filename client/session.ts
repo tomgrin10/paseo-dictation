@@ -115,6 +115,8 @@ export class DictationSession {
   private finished = false;
   private generation = 0;
   private sender: StopOptions["send"] | null = null;
+  /** The recording whose text Send is delivering right now. */
+  private delivering: string | null = null;
   private silence = 0;
   private watchdog: ReturnType<typeof setInterval> | null = null;
 
@@ -333,6 +335,8 @@ export class DictationSession {
   /** An event from the server's watch subscription (or a summary). */
   apply(event: DictationEventInfo): void {
     if (event.id !== this.view.id) return;
+    // The text is on its way to the agent: a second copy of the event (two watches) must not put it in the box too.
+    if (event.id === this.delivering) return;
     this.serverPending = event.pending;
     if (event.state === "cancelled") return;
     if (event.state === "failed" && this.finished) {
@@ -363,6 +367,15 @@ export class DictationSession {
 
   /** Send the text; if that fails it goes in the box instead, so it's never lost. */
   private async deliver(id: string, text: string, send: (text: string) => Promise<SendResult>): Promise<void> {
+    this.delivering = id;
+    try {
+      await this.deliverOnce(id, text, send);
+    } finally {
+      this.delivering = null;
+    }
+  }
+
+  private async deliverOnce(id: string, text: string, send: (text: string) => Promise<SendResult>): Promise<void> {
     try {
       const result = await send(text);
       if (!result.sent) {

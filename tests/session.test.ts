@@ -198,6 +198,24 @@ describe("dictation session", () => {
     await until(() => h.calls.includes("inserted"));
   });
 
+  test("Send: a second copy of the done event while the send is on its way never puts the text in the box", async () => {
+    // Two watches can deliver the same event (the mic button's and the bar's); the send takes a moment.
+    const h = harness();
+    const sent: string[] = [];
+    let release = () => {};
+    await h.session.start();
+    h.speak(2);
+    await h.session.stop({ send: (text) => new Promise((resolve) => { sent.push(text); release = () => resolve({ sent: true }); }) });
+    const done = { id: "rec123456", state: "done" as const, text: "ship it", pending: 0 };
+    h.session.apply(done);
+    h.session.apply(done);
+    release();
+    await until(() => h.session.state.phase === "idle");
+    h.session.apply(done);
+    assert.deepEqual(sent, ["ship it"], "sent once");
+    assert.deepEqual(h.inserted, [], "nothing lands in the box");
+  });
+
   test("Send while parts are still transcribing: one click, it sends when the text is ready", async () => {
     const h = harness();
     const sent: string[] = [];
