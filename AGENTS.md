@@ -54,6 +54,9 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
 - Shortcut: `Mod+Alt+D`, Escape cancels while recording. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
   it over; the harness checked); users can swap them in Settings → Shortcuts.
 - Every action a person has (Retry, Download, Delete, status) is also an agent tool (`server/tools.ts`).
+- Offer an action only where it works: Paseo's phone app can't save a file from a plugin, so Download shows only when
+  `canSaveFiles()` (client/web.ts) says so; the recording stays in Settings → Dictation and `dictation_wav` serves
+  agents. `tests/plugin.test.ts` fails on a `downloadFile(` call site that doesn't ask.
 - Client code: React Native primitives only; DOM access only in `client/web.ts`.
 - `docs/socket.md` is the socket's contract for other plugins (Follow-up). Change it with the code, and bump
   `SOCKET_VERSION` on a breaking change.
