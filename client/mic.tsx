@@ -5,18 +5,20 @@ import { Animated, Text, useWindowDimensions, View } from "react-native";
 import { base64ToBytes } from "../shared/audio.ts";
 import { cancelRpc, chunkRpc, claimRpc, fallbackRpc, finishRpc, insertedRpc, parkRpc, queueRpc, queueSubscription, retryRpc, startRpc, targetKey, transcribeOnGetRpc, warmRpc, watchSubscription, wavRpc, type DictationEventInfo, type QueueItem, type TranscribeOn } from "../shared/contracts.ts";
 import { chooseWhere, deviceName, findThisDevice, isRegistered, onCopiesChange, savedSetting } from "./devices";
+import { watchDeviceLine, type LineItem, type QueueApi } from "./across.ts";
+import { MergedLine } from "./merged.ts";
 import { Router, type HostApi, type Where } from "./route";
 import { canRecord, openMic } from "./capture";
 import { micButton } from "./placement";
 import { Button, IconButton, text } from "./kit";
 import { Spinner } from "./motion";
 import { Clock, Landing, LevelDot, LiveWords, Meter, Notes, QueuedRows, Shell, useLanding, type Note } from "./bar";
-import { Line, type Destination, type LandedItem, type LineDeps } from "./line.ts";
+import type { Destination, LandedItem } from "./line.ts";
 import { doneFraction } from "./wave.ts";
 import { DictationSession, randomId, type SendResult, type SessionView } from "./session";
 import { clock, joinPrompt } from "./text";
 import { withAlpha, type Theme } from "./theme";
-import { canSaveFiles, captureEnter, desktopHost, downloadFile, insertNearBox, mirror, paneHasAttachments, TOOLBAR_MIC, watchRailWidth, watchToolbarMic } from "./web";
+import { canSaveFiles, captureEnter, desktopHost, downloadFile, insertNearBox, mirror, paneHasAttachments, TOOLBAR_MIC, watchRailWidth, watchToolbarMic, whenOnline, whenPageHides } from "./web";
 
 export const TOGGLE_ACTION = "toggle";
 export const CANCEL_ACTION = "cancel";
@@ -45,9 +47,14 @@ interface Shared {
   /** A box to fall back on when that one is gone (the chat footer's agent). */
   fallback: { current: PluginComposer | null };
   views: number;
-  /** The host's line of stopped recordings, and the boxes in this window it can deliver to. */
-  line: Line;
-  lineApi: { current: Omit<LineDeps, "owner"> | null };
+  /**
+   * The line of stopped recordings across the host and this computer's copy (client/merged.ts), and the boxes in this
+   * window it can deliver to.
+   */
+  merged: MergedLine;
+  lineApi: { current: QueueApi | null };
+  /** This computer's copy while it's registered and isn't the host itself; its name for a row ("this Mac"). */
+  device: { current: { api: QueueApi & { wav(input: { id: string }): Promise<{ wav: string; name: string }> }; label: string } | null };
   destinations: Map<string, Destination>;
   /** The chat footer's pencil, so the toolbar mic in a chat stops into that chat too. */
   chatStop: { current: (() => void) | null };
@@ -83,13 +90,28 @@ function sharedFor(hostId: string): Shared {
   const target: Shared["target"] = { current: null };
   const fallback: Shared["fallback"] = { current: null };
   const lineApi: Shared["lineApi"] = { current: null };
-  const viaLine = <K extends keyof Omit<LineDeps, "owner">>(name: K) => ((input: never) => {
-    if (!lineApi.current) return Promise.reject(new Error(`Dictation isn't connected to ${label.current} yet.`));
-    return (lineApi.current[name] as (input: never) => Promise<unknown>)(input);
-  }) as LineDeps[K];
-  const line = new Line({ owner: randomId(), claim: viaLine("claim"), inserted: viaLine("inserted"), fallback: viaLine("fallback") });
+  const device: Shared["device"] = { current: null };
+  const destinations = new Map<string, Destination>();
   let session: DictationSession | null = null;
-  const router = new Router({
+  let router: Router | null = null;
+  const merged = new MergedLine({
+    owner: randomId(),
+    host: () => lineApi.current,
+    device: () => device.current?.api ?? null,
+    pending: () => router?.pending() ?? [],
+    destinations: () => [...destinations.values()],
+  });
+  // This computer's line, while its copy is registered. Not when the message box's host is this computer: that's
+  // the same line, already watched.
+  void desktopHost().then((desktop) => {
+    if (!desktop || desktop.serverId === hostId) return;
+    watchDeviceLine(desktop, (items) => {
+      const copy = items ? findThisDevice(desktop) : null;
+      device.current = copy ? { api: copy.engine, label: deviceName(copy.device.platform) } : null;
+      merged.setDevice(items);
+    });
+  }, () => undefined);
+  router = new Router({
     host: () => api.current,
     hostLabel: () => label.current,
     async choose() {
@@ -104,17 +126,20 @@ function sharedFor(hostId: string): Shared {
   });
   session = new DictationSession({
     host: hostId,
-    // Stopped recordings go to the host's line: you can record the next one at once, and the line delivers in order.
-    // One on this Mac's copy waits for its text and puts it in itself (#7's path) until that copy's line is watched.
-    queue: (id) => !router.where(id).onDevice,
+    // Every stopped recording joins its copy's line, this Mac's or the host's: you can record the next one at once,
+    // and the merged line delivers them in the order you spoke (client/merged.ts).
+    queue: true,
     endTarget: () => entry?.endTarget.current ?? null,
     api: router,
     openMic,
     mirror,
     insert: (value) => insertInto(target.current, value) || insertInto(fallback.current, value),
   });
-  entry = { session, router, api, setting, label, target, fallback, views: 0, line, lineApi, destinations: new Map(), chatStop: { current: null }, chatTarget: { current: null }, endTarget: { current: null }, newBox: { current: null }, onNewWorkspace: { current: false } };
+  entry = { session, router, api, setting, label, target, fallback, views: 0, merged, lineApi, device, destinations, chatStop: { current: null }, chatTarget: { current: null }, endTarget: { current: null }, newBox: { current: null }, onNewWorkspace: { current: false } };
   shared.set(hostId, entry);
+  // Never only in memory when a phone freezes the page; parts an earlier page left go to the host by themselves.
+  whenPageHides(() => entry!.session.persist());
+  whenOnline(() => void entry!.session.recover());
   return entry;
 }
 
@@ -130,15 +155,20 @@ function useShared(host: { id: string; label: string }): { entry: Shared; view: 
   const claim = useRpc(claimRpc);
   const fallback = useRpc(fallbackRpc);
   const inserted = useRpc(insertedRpc);
-  entry.lineApi.current = { claim, fallback, inserted };
+  const park = useRpc(parkRpc);
+  const cancel = useRpc(cancelRpc);
+  const retry = useRpc(retryRpc);
+  entry.lineApi.current = { claim, fallback, inserted, park, cancel, retry };
   const queue = useRpc(queueRpc);
-  const refresh = (items: QueueItem[]) => entry.line.update(items, [...entry.destinations.values()]);
+  const refresh = (items: QueueItem[]) => entry.merged.setHost(items);
   useSubscription(queueSubscription, {}, (event) => refresh(event.items));
   useEffect(() => { void queue({}).then((result) => refresh(result.items)).catch(() => undefined); }, [entry]);
   const view: SessionView = useSyncExternalStore((listener) => entry.session.subscribe(listener), () => entry.session.state, () => entry.session.state);
   useSyncExternalStore((listener) => entry.router.subscribe(listener), () => entry.router.revision, () => entry.router.revision);
   const where = entry.router.where(view.id);
   const wav = (input: { id: string }) => entry.router.wav(input);
+  // Once per page, when the host is reachable: send what an earlier page left on this device (the line delivers it).
+  useEffect(() => { void entry.session.recover(); }, [entry]);
   useEffect(() => {
     entry.views++;
     return () => {
@@ -182,9 +212,9 @@ function notesFor(view: SessionView & Mobile, session: DictationSession): Note[]
 
 /** This box's part of the line (oldest first), and what just landed in it. Registers the box for delivery. */
 /** `destination` registers the box for delivery; without it the hook only reads (a bar shown away from its box). */
-function useLine(entry: Shared, target: string | null, destination: Omit<Destination, "target"> | null = null): { items: QueueItem[]; landed: LandedItem[] } {
-  const line = entry.line;
-  const version = useSyncExternalStore((listener) => line.subscribe(listener), () => line.landed.length + ":" + line.itemsFor(target ?? "").map((item) => `${item.id}/${item.state}/${item.pending}/${item.text.length}/${item.deliverable}`).join(","));
+function useLine(entry: Shared, target: string | null, destination: Omit<Destination, "target"> | null = null): { items: LineItem[]; landed: LandedItem[] } {
+  const line = entry.merged.line;
+  const version = useSyncExternalStore((listener) => line.subscribe(listener), () => line.landed.length + ":" + entry.merged.itemsFor(target ?? "").map((item) => `${item.id}/${item.where}/${item.state}/${item.pending}/${item.text.length}/${item.deliverable}`).join(","));
   const key = destination ? target : null;
   const current = useRef(destination);
   current.current = destination;
@@ -193,22 +223,28 @@ function useLine(entry: Shared, target: string | null, destination: Omit<Destina
     // A stable entry that always calls this render's send and insert.
     const proxy: Destination = { target: key, insert: (value) => current.current?.insert(value) ?? false, ...(destination?.send ? { send: (value: string) => current.current!.send!(value) } : {}) };
     entry.destinations.set(key, proxy);
-    line.recheck([...entry.destinations.values()]);
+    entry.merged.refresh();
     return () => { if (entry.destinations.get(key) === proxy) entry.destinations.delete(key); };
   }, [key, Boolean(destination?.send)]);
   void version;
   if (!target) return { items: [], landed: [] };
-  return { items: line.itemsFor(target), landed: line.landed.filter((done) => done.item.target === target) };
+  return { items: entry.merged.itemsFor(target), landed: line.landed.filter((done) => done.item.target === target) };
 }
 
-function Rows({ entry, items, landed, theme, compact, wav }: { entry: Shared; items: QueueItem[]; landed: LandedItem[]; theme: Theme; compact: boolean; wav: (input: { id: string }) => Promise<{ wav: string; name: string }> }) {
-  const park = useRpc(parkRpc);
-  const retry = useRpc(retryRpc);
-  const cancel = useRpc(cancelRpc);
-  const download = async (id: string) => { const file = await wav({ id }); downloadFile(base64ToBytes(file.wav), file.name); };
-  return <QueuedRows theme={theme} items={items} landed={landed} compact={compact}
-    onCancel={(id) => void cancel({ id }).catch(() => undefined)} onRetry={(id) => void retry({ id }).catch(() => undefined)}
-    onDownload={canSaveFiles() ? (id) => void download(id).catch(() => undefined) : null} onPark={(id) => void park({ id }).catch(() => undefined)} onForget={(id) => entry.line.forget(id)} />;
+function Rows({ entry, items, landed, theme, compact, wav }: { entry: Shared; items: LineItem[]; landed: LandedItem[]; theme: Theme; compact: boolean; wav: (input: { id: string }) => Promise<{ wav: string; name: string }> }) {
+  const merged = entry.merged;
+  // Each action goes to the copy that holds the recording: this computer's or the host's.
+  const download = async (id: string) => {
+    const copy = merged.where(id) === "device" ? entry.device.current : null;
+    const file = copy ? await copy.api.wav({ id }) : await wav({ id });
+    downloadFile(base64ToBytes(file.wav), file.name);
+  };
+  // Where each row runs, only when this box's rows run on both (one place needs no name).
+  const mixed = new Set(items.map((item) => item.where)).size > 1;
+  const place = mixed ? (item: LineItem) => `on ${item.where === "device" ? entry.device.current?.label ?? deviceName("") : entry.label.current}` : null;
+  return <QueuedRows theme={theme} items={items} landed={landed} compact={compact} place={place}
+    onCancel={(id) => void merged.cancel(id).catch(() => undefined)} onRetry={(id) => void merged.retry(id).catch(() => undefined)}
+    onDownload={canSaveFiles() ? (id) => void download(id).catch(() => undefined) : null} onPark={(id) => void merged.park(id).catch(() => undefined)} onForget={(id) => merged.line.forget(id)} />;
 }
 
 /** The New workspace screen has one composer: its line is addressed by this name, so its bar can find it. */
@@ -451,7 +487,7 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, send,
     const landed = landing === "inserted";
     const fill = landed ? 1 : doneFraction(view.parts, view.pending);
     const left = view.pending > 1 ? ` · ${view.pending} parts left` : "";
-    const words = landed ? (view.sending ? "Sent" : "In the message box") : view.ended ?? (!view.saved ? "Saving your recording…" : where.note ?? (view.sending ? `Transcribing on ${where.label}, then it sends${left}` : `Transcribing on ${where.label}${left}`));
+    const words = landed ? (view.sending ? "Sent" : "In the message box") : view.ended ?? (view.offline ? OFFLINE : !view.saved ? "Saving your recording…" : where.note ?? (view.sending ? `Transcribing on ${where.label}, then it sends${left}` : `Transcribing on ${where.label}${left}`));
     return <>{watch}<Landing motion={motion} landing={landing}><Shell theme={theme} tone="working" compact={compact}>
       <View style={{ width: 16, alignItems: "center" }}>{landed ? <Icon name={view.sending ? "ArrowUp" : "Check"} size={14} color={c.foreground} /> : <Spinner color={c.foregroundMuted} size={12} label="Transcribing" />}</View>
       <View accessibilityRole="progressbar" accessibilityLabel="Transcribed" accessibilityValue={{ min: 0, max: 100, now: Math.round(fill * 100) }}>

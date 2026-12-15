@@ -1,27 +1,31 @@
 import { strict as assert } from "node:assert";
 import { describe, test } from "node:test";
-import { DictationSession, type SessionApi } from "../client/session.ts";
+import { DictationSession, type SessionApi, type StoredChunk } from "../client/session.ts";
 import type { RecordingSummary } from "../shared/contracts.ts";
 
 const summary = (id: string, patch: Partial<RecordingSummary> = {}): RecordingSummary => ({ id, createdAt: 1, state: "recording", text: "", seconds: 0, pending: 0, source: "composer", ...patch });
 const wait = () => new Promise((resolve) => setTimeout(resolve, 5));
 async function until(check: () => boolean) { for (let i = 0; i < 300; i++) { if (check()) return; await wait(); } throw new Error("timed out"); }
 
-function harness(options: { chunkFailures?: number; micError?: Error; insert?: boolean; silentAfterMs?: number; now?: () => number; queue?: boolean | ((id: string) => boolean); ids?: string[]; endTarget?: string } = {}) {
+function harness(options: { finishFailures?: number; stored?: StoredChunk[]; chunkFailures?: number; micError?: Error; insert?: boolean; silentAfterMs?: number; now?: () => number; queue?: boolean | ((id: string) => boolean); ids?: string[]; endTarget?: string } = {}) {
   const calls: string[] = [];
+  /** This session's own recordings (logged without their id); parts left by an earlier page show theirs. */
+  const own = (id: string) => id === "rec123456" || (options.ids ?? []).includes(id);
   const sent: number[] = [];
   const mirrored = new Set<string>();
   let failures = options.chunkFailures ?? 0;
+  let finishFailures = options.finishFailures ?? 0;
+  const stored = new Map<string, StoredChunk>((options.stored ?? []).map((chunk) => [`${chunk.id}/${chunk.seq}`, chunk]));
   let feed: ((samples: Float32Array, rate: number) => void) | null = null;
   let end: ((problem: string | null) => void) | null = null;
   let micOpen = false;
   const inserted: string[] = [];
   const api: SessionApi = {
-    async start({ id }) { calls.push("start"); return summary(id); },
-    async chunk({ seq }) { if (failures > 0) { failures--; throw new Error("offline"); } sent.push(seq); calls.push(`chunk ${seq}`); return { seq }; },
-    async finish({ id, total, intent, target }) { calls.push(`finish ${total}${intent ? ` ${intent} ${target}` : ""}${options.queue ? ` ${id}` : ""}`); return summary(id, { state: "transcribing", pending: 1 }); },
+    async start({ id }) { calls.push(own(id) ? "start" : `start ${id}`); return summary(id); },
+    async chunk({ id, seq }) { if (failures > 0) { failures--; throw new Error("offline"); } sent.push(seq); calls.push(`chunk ${own(id) ? "" : `${id} `}${seq}`); return { seq }; },
+    async finish({ id, total, intent, target }) { if (finishFailures > 0) { finishFailures--; calls.push("finish failed"); throw new Error("offline"); } calls.push(`finish ${total}${intent ? ` ${intent} ${target}` : ""}${options.queue ? ` ${id}` : ""}`); return summary(id, { state: "transcribing", pending: 1 }); },
     async cancel({ id }) { calls.push("cancel"); return summary(id, { state: "cancelled" }); },
-    async retry({ id }) { calls.push("retry"); return summary(id, { state: "transcribing" }); },
+    async retry({ id }) { calls.push(own(id) ? "retry" : `retry ${id}`); return summary(id, { state: "transcribing" }); },
     async inserted({ id }) { calls.push("inserted"); return summary(id, { state: "done" }); },
     async warm() { return { ok: true, problem: null }; },
   };
@@ -41,7 +45,11 @@ function harness(options: { chunkFailures?: number; micError?: Error; insert?: b
       micOpen = true;
       return { stop() { micOpen = false; } };
     },
-    mirror: { async put(chunk) { mirrored.add(`${chunk.id}/${chunk.seq}`); }, async drop(chunk) { mirrored.delete(`${chunk.id}/${chunk.seq}`); } },
+    mirror: {
+      async put(chunk) { mirrored.add(`${chunk.id}/${chunk.seq}`); stored.set(`${chunk.id}/${chunk.seq}`, chunk); },
+      async drop(chunk) { mirrored.delete(`${chunk.id}/${chunk.seq}`); stored.delete(`${chunk.id}/${chunk.seq}`); },
+      async pending(host) { return [...stored.values()].filter((chunk) => chunk.host === host); },
+    },
     insert(text) { inserted.push(text); return options.insert ?? true; },
   });
   const speak = (seconds: number, rate = 48_000) => {
@@ -49,7 +57,7 @@ function harness(options: { chunkFailures?: number; micError?: Error; insert?: b
     for (let i = 0; i < samples.length; i++) samples[i] = 0.3 * Math.sin(i / 7);
     for (let i = 0; i < samples.length; i += 4096) feed!(samples.subarray(i, i + 4096), rate);
   };
-  return { session, calls, sent, mirrored, inserted, speak, micOpen: () => micOpen, feed: (samples: Float32Array, rate: number) => feed!(samples, rate), endMic: (problem: string | null) => end!(problem) };
+  return { session, calls, sent, mirrored, stored, inserted, speak, micOpen: () => micOpen, feed: (samples: Float32Array, rate: number) => feed!(samples, rate), endMic: (problem: string | null) => end!(problem) };
 }
 
 describe("dictation session", () => {
@@ -71,8 +79,8 @@ describe("dictation session", () => {
 
 
   test("queue mode, a recording on this Mac: the session waits for its text and puts it in the box itself", async () => {
-    // Until the Mac copy's line is watched (rendezvous v2), its recordings take the direct path; a host one still
-    // goes to the line. Nothing is left stranded in Settings.
+    // The direct path, for a copy without a line (the bar queues every recording since rendezvous v2,
+    // tests/merged.test.ts). Nothing is left stranded in Settings.
     const onMac = new Set(["recMac0001"]);
     const h = harness({ queue: (id) => !onMac.has(id), ids: ["recMac0001", "recHost001"] });
     await h.session.start();
@@ -196,6 +204,24 @@ describe("dictation session", () => {
     assert.deepEqual(sent, ["ship it"]);
     assert.deepEqual(h.inserted, [], "nothing is left in the box");
     await until(() => h.calls.includes("inserted"));
+  });
+
+  test("Send: a second copy of the done event while the send is on its way never puts the text in the box", async () => {
+    // Two watches can deliver the same event (the mic button's and the bar's); the send takes a moment.
+    const h = harness();
+    const sent: string[] = [];
+    let release = () => {};
+    await h.session.start();
+    h.speak(2);
+    await h.session.stop({ send: (text) => new Promise((resolve) => { sent.push(text); release = () => resolve({ sent: true }); }) });
+    const done = { id: "rec123456", state: "done" as const, text: "ship it", pending: 0 };
+    h.session.apply(done);
+    h.session.apply(done);
+    release();
+    await until(() => h.session.state.phase === "idle");
+    h.session.apply(done);
+    assert.deepEqual(sent, ["ship it"], "sent once");
+    assert.deepEqual(h.inserted, [], "nothing lands in the box");
   });
 
   test("Send while parts are still transcribing: one click, it sends when the text is ready", async () => {
@@ -399,6 +425,106 @@ describe("dictation session", () => {
       await h.session.start();
       assert.equal(h.session.state.ended, null);
       await h.session.cancel();
+    });
+  });
+
+  // A dropped connection never loses or fails a recording: parts stay on this device until the host has them, a
+  // reload sends them on its own, and Done while offline waits instead of failing.
+  describe("a dropped connection never loses or fails a recording", () => {
+    const part = (id: string, seq: number, extra: Partial<StoredChunk> = {}): StoredChunk => ({ host: "dev-box", id, seq, pcm: new Uint8Array(32_000 * 2), final: false, ...extra });
+
+    test("offline shows while uploads fail and clears when one gets there", async () => {
+      const h = harness({ chunkFailures: 2 });
+      await h.session.start();
+      const seen: boolean[] = [];
+      h.session.subscribe(() => seen.push(h.session.state.offline));
+      h.speak(11);
+      await until(() => h.sent.length === 1);
+      assert.ok(seen.includes(true), "said offline while failing");
+      assert.equal(h.session.state.offline, false);
+    });
+
+    test("Done while offline keeps transcribing and asks again, never failed", async () => {
+      const h = harness({ finishFailures: 3 });
+      await h.session.start();
+      h.speak(3);
+      await h.session.stop();
+      assert.equal(h.calls.filter((call) => call === "finish failed").length, 3);
+      assert.ok(h.calls.includes("finish 1"));
+      assert.equal(h.session.state.phase, "transcribing");
+      assert.equal(h.session.state.offline, false);
+    });
+
+    test("parts left by an earlier page go to the host in order, then transcribe, then reach their box", async () => {
+      const target = "agent:dev-box:agent-1";
+      const h = harness({ stored: [part("old1", 1, { target, since: 5 }), part("old1", 0, { target, since: 5 }), part("other-host", 0, { host: "laptop" })] });
+      await h.session.recover();
+      // Finished into the line as "edit" to the chat it came from: the line puts the text in that box.
+      assert.deepEqual(h.calls, ["start old1", "chunk old1 0", "chunk old1 1", `finish 2 edit ${target}`]);
+      assert.deepEqual([...h.stored.keys()], ["other-host/0"], "another host's parts stay for that host");
+      assert.deepEqual(h.session.state.local, []);
+    });
+
+    test("while the host is unreachable they stay listed as on this device, and nothing is dropped", async () => {
+      const h = harness({ chunkFailures: 3, stored: [part("old2", 0, { since: 7 })] });
+      const seen: number[] = [];
+      h.session.subscribe(() => seen.push(h.session.state.local.length));
+      await h.session.recover();
+      assert.ok(seen.includes(1), "listed while it was only here");
+      assert.deepEqual(h.session.state.local, []);
+      assert.ok(h.calls.includes("finish 1"), "no target: it waits in Settings");
+    });
+
+    test("the live recording's own parts are left to its own uploads", async () => {
+      const h = harness({ chunkFailures: 1000 });
+      await h.session.start();
+      h.speak(11);
+      await until(() => h.mirrored.size === 1);
+      const recovering = h.session.recover();
+      await wait();
+      assert.ok(!h.calls.some((call) => call.startsWith("retry")));
+      await h.session.cancel();
+      await recovering;
+    });
+
+    test("cancel drops this device's copies, so a reload never sends it again", async () => {
+      const h = harness({ chunkFailures: 1000 });
+      await h.session.start();
+      h.speak(11);
+      await until(() => h.mirrored.size === 1);
+      await h.session.cancel();
+      await h.session.recover();
+      assert.equal(h.stored.size, 0);
+      assert.ok(!h.calls.some((call) => call.startsWith("retry")));
+    });
+
+    test("when the page may freeze, what's only in memory becomes a stored part", async () => {
+      const h = harness({ chunkFailures: 1000 });
+      await h.session.start();
+      h.speak(4);
+      assert.equal(h.mirrored.size, 0, "under a part's length: only in memory");
+      h.session.persist();
+      await until(() => h.mirrored.size === 1);
+      assert.equal(h.stored.get("rec123456/0")?.final, false);
+      await h.session.cancel();
+    });
+
+    test("the box a recording came from is stored with every part", async () => {
+      const h = harness({ chunkFailures: 1000, endTarget: "agent:dev-box:agent-7" });
+      await h.session.start();
+      h.speak(11);
+      await until(() => h.mirrored.size === 1);
+      assert.equal(h.stored.get("rec123456/0")?.target, "agent:dev-box:agent-7");
+      await h.session.cancel();
+    });
+
+    test("queue mode: Done offline hands it to the line, which keeps asking until the host has it", async () => {
+      const h = harness({ queue: true, ids: ["recA00001", "recB00001"], finishFailures: 3 });
+      await h.session.start();
+      h.speak(3);
+      await h.session.stop({ intent: "edit", target: "box-1" });
+      await until(() => h.calls.some((call) => call.startsWith("finish 1 edit box-1")));
+      assert.equal(h.calls.filter((call) => call === "finish failed").length, 3);
     });
   });
 });

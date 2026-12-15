@@ -11,7 +11,7 @@ const read = (path: string) => readFile(join(root, path), "utf8");
 
 /** The body of `function <name>(` in a source file, up to the next top-level function. */
 function body(source: string, name: string): string {
-  const start = source.search(new RegExp(`^export function ${name}\\(|^function ${name}\\(`, "m"));
+  const start = source.search(new RegExp(`^(export )?function ${name}(<[^(]*>)?\\(`, "m"));
   assert.ok(start >= 0, `${name} not found`);
   const rest = source.slice(start + 1);
   const end = rest.search(/^(export )?function /m);
@@ -82,3 +82,29 @@ describe("a failed row on a phone says what happened", () => {
   });
 });
 
+
+describe("the bar's line spans this Mac and the host", () => {
+  // Since rendezvous v2 a recording on this Mac joins the Mac copy's line like a host one joins the host's; the bar
+  // merges both (client/merged.ts). The direct path (the session inserting the text itself) is gone.
+  test("every stopped recording joins a line, this Mac's included", async () => {
+    const mic = await read("client/mic.tsx");
+    assert.match(mic, /queue: true,/);
+    assert.doesNotMatch(mic, /queue: \(id\) =>/);
+  });
+
+  test("the bar watches this computer's line and merges it with the host's", async () => {
+    const mic = await read("client/mic.tsx");
+    assert.match(mic, /new MergedLine\(/);
+    assert.match(mic, /watchDeviceLine\(/);
+    assert.match(mic, /merged\.setHost\(/);
+    assert.match(mic, /merged\.setDevice\(/);
+  });
+
+  test("queued rows act on the copy that holds each recording", async () => {
+    const rows = body(await read("client/mic.tsx"), "Rows");
+    assert.match(rows, /merged\.cancel\(/);
+    assert.match(rows, /merged\.retry\(/);
+    assert.match(rows, /merged\.park\(/);
+    assert.doesNotMatch(rows, /useRpc\((cancel|retry|park)Rpc\)/, "a row's action never goes to the host by default");
+  });
+});

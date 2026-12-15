@@ -1,0 +1,370 @@
+import { strict as assert } from "node:assert";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createServer, request as loopbackRequest, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, test } from "node:test";
+import { CATALOG, FAMILY_FILES, choiceLabel, handlesChoice, type CatalogEntry } from "../server/dictation-core/catalog.ts";
+import { createDownloader, type DownloadProgress } from "../server/dictation-core/download.ts";
+import { pickChoice, resolveModel } from "../server/dictation-core/model.ts";
+import { DictationService } from "../server/service.ts";
+import { describeSettings, dictationTools } from "../server/tools.ts";
+
+describe("the model list is data", () => {
+  test("every entry is complete: the files its family needs, a size, a checksum, languages and choices", () => {
+    const ids = new Set<string>();
+    for (const entry of CATALOG) {
+      assert.ok(!ids.has(entry.id), `${entry.id} listed once`);
+      ids.add(entry.id);
+      for (const role of FAMILY_FILES[entry.family]) assert.ok(entry.files[role], `${entry.id} has its ${role} file`);
+      assert.ok(entry.bytes > 1_000_000, `${entry.id} has a size to show before downloading`);
+      const files = "archive" in entry.source ? [entry.source.archive] : entry.source.files;
+      for (const file of files) {
+        assert.match(file.sha256, /^[0-9a-f]{64}$/, `${entry.id} has a sha256`);
+        assert.match(file.url, /^https:\/\//, `${entry.id} downloads over https`);
+      }
+      assert.equal(files.reduce((sum, file) => sum + file.bytes, 0), entry.bytes, `${entry.id}: the size shown is what downloads`);
+      assert.ok(entry.handles.length > 0 && entry.choices.length > 0, `${entry.id} names its languages`);
+      for (const choice of entry.choices) assert.ok(choice.covers.every((code) => entry.handles.includes(code)), `${entry.id}: ${choice.id} covers only languages it handles`);
+      if (entry.defaultChoice) assert.ok(entry.choices.some((choice) => choice.id === entry.defaultChoice), `${entry.id}: its default is one of its choices`);
+    }
+  });
+
+  test("Hebrew + English is Whisper plus ivrit.ai's Hebrew model, credited, recommended, never a default on its own", () => {
+    const ivrit = CATALOG.find((entry) => entry.id === "ivrit-zipformer-he")!;
+    assert.equal(ivrit.family, "online_transducer");
+    assert.equal(ivrit.bytes, 72_316_960);
+    assert.deepEqual(ivrit.credit, { name: "ivrit.ai", license: "CC BY 4.0", url: "https://huggingface.co/ivrit-ai/zipformer2-66m-streaming-he" });
+    const pair = CATALOG.find((entry) => entry.id === "whisper-turbo")!.choices.find((choice) => choice.id === "he+en")!;
+    assert.deepEqual(pair, { id: "he+en", code: "", covers: ["he", "en"], helper: { model: "ivrit-zipformer-he", route: "non-latin" }, recommended: true });
+  });
+
+  test("no model picks a language default on its own until the benchmark says (12-15 ruling)", () => {
+    assert.deepEqual(CATALOG.filter((entry) => entry.defaultChoice).map((entry) => entry.id), []);
+  });
+
+  test("Parakeet v2 is English only; Whisper handles Hebrew, and can only force one language or detect", () => {
+    const parakeet = CATALOG.find((entry) => entry.id === "parakeet-tdt-0.6b-v2-int8")!;
+    const turbo = CATALOG.find((entry) => entry.id === "whisper-turbo")!;
+    assert.equal(handlesChoice(parakeet, "he"), false);
+    assert.equal(handlesChoice(turbo, "he"), true);
+    assert.equal(handlesChoice(parakeet, "auto"), true);
+    assert.deepEqual(turbo.choices.find((choice) => choice.id === "he"), { id: "he", code: "he", covers: ["he"] });
+    assert.equal(turbo.choices.find((choice) => choice.id === "auto")!.code, "", "detect = an empty code");
+    const mixed = CATALOG.flatMap((entry) => entry.choices.filter((choice) => choice.id.includes("+")).map((choice) => [entry.id, choice.id, choice.helper?.model]));
+    assert.deepEqual(mixed, [["whisper-turbo", "he+en", "ivrit-zipformer-he"], ["whisper-base", "he+en", "ivrit-zipformer-he"]], "the only mixed choice is the benchmarked pair");
+  });
+
+  test("choices read as plain words", () => {
+    assert.equal(choiceLabel("auto"), "Detect");
+    assert.equal(choiceLabel("he"), "Hebrew");
+    assert.equal(choiceLabel("he+en"), "Hebrew + English");
+  });
+});
+
+// A made-up streaming Hebrew model, to show a non-Whisper entry drops in as data.
+const streaming: CatalogEntry = {
+  id: "example-he-streaming", label: "Example Hebrew (streaming)", description: "A test entry.", family: "online_transducer",
+  files: { encoder: "encoder.onnx", decoder: "decoder.onnx", joiner: "joiner.onnx", tokens: "tokens.txt" }, folder: "example-he-streaming",
+  handles: ["he"], choices: [{ id: "he", code: "", covers: ["he"] }], bytes: 2_000_000,
+  source: { files: [{ name: "encoder.onnx", url: "https://example.com/e", bytes: 2_000_000, sha256: "0".repeat(64) }] },
+};
+
+describe("which model runs", () => {
+  const home = "/home/user/.paseo";
+  const paseoHas = (folder: string) => (path: string) => path.startsWith(`${home}/models/local-speech/${folder}/`);
+  const config = { features: { dictation: { stt: { provider: "local", model: "whisper-turbo", language: "english" } } } };
+
+  test("this plugin's choice overrides Paseo's setting; no choice follows it as before", () => {
+    const exists = (path: string) => path.includes("sherpa-onnx-whisper-turbo") || path.includes("parakeet-tdt-0.6b-v2");
+    assert.equal(resolveModel({ home, env: {}, config, exists }).spec?.id, "whisper-turbo");
+    assert.equal(resolveModel({ home, env: {}, config, exists }).from, "paseo");
+    const own = resolveModel({ home, env: {}, config, exists, choice: { model: "parakeet-tdt-0.6b-v2-int8" } });
+    assert.equal(own.spec?.id, "parakeet-tdt-0.6b-v2-int8");
+    assert.equal(own.from, "plugin");
+  });
+
+  test("models Paseo already downloaded keep using Paseo's files; others come from this plugin's folder", () => {
+    const fromPaseo = resolveModel({ home, env: {}, config: {}, exists: paseoHas("sherpa-onnx-whisper-turbo"), choice: { model: "whisper-turbo" } });
+    assert.equal(fromPaseo.spec?.dir, `${home}/models/local-speech/sherpa-onnx-whisper-turbo`);
+    const ours = resolveModel({ home, env: {}, config: {}, exists: (path) => path.startsWith(`${home}/dictation/models/example-he-streaming/`), choice: { model: streaming.id }, catalog: [...CATALOG, streaming] });
+    assert.equal(ours.spec?.dir, `${home}/dictation/models/example-he-streaming`);
+    assert.equal(ours.spec?.family, "online_transducer");
+    const paseoFolderOnly = resolveModel({ home, env: {}, config: {}, exists: (path) => path.startsWith(`${home}/models/local-speech/example-he-streaming/`), choice: { model: streaming.id }, catalog: [...CATALOG, streaming] });
+    assert.equal(paseoFolderOnly.spec, null, "a model Paseo doesn't list is never read from Paseo's folder");
+  });
+
+  test("Hebrew + English: the helper loads with Whisper when it's here; until then Whisper detects alone, and says what's missing", () => {
+    const ivritDir = `${home}/dictation/models/ivrit-zipformer2-66m-streaming-he`;
+    const both = resolveModel({ home, env: {}, config, exists: (path) => paseoHas("sherpa-onnx-whisper-turbo")(path) || path.startsWith(`${ivritDir}/`), choice: { language: "he+en" } });
+    assert.equal(both.spec?.id, "whisper-turbo");
+    assert.equal(both.choice, "he+en");
+    assert.equal(both.language, "", "Whisper decodes each part first, detecting");
+    assert.equal(both.helper?.id, "ivrit-zipformer-he");
+    assert.equal(both.helper?.dir, ivritDir);
+    assert.equal(both.helper?.route, "non-latin");
+    const alone = resolveModel({ home, env: {}, config, exists: paseoHas("sherpa-onnx-whisper-turbo"), choice: { language: "he+en" } });
+    assert.equal(alone.spec?.id, "whisper-turbo", "the mic keeps working");
+    assert.equal(alone.helper, undefined);
+    assert.equal(alone.helperMissing, "ivrit-zipformer-he");
+    assert.equal(alone.problem, undefined);
+  });
+
+  test("a chosen model that isn't downloaded says so with its size", () => {
+    const resolved = resolveModel({ home, env: {}, config, exists: () => false, choice: { model: "whisper-base" } });
+    assert.equal(resolved.spec, null);
+    assert.match(resolved.problem!, /Whisper Base isn't downloaded yet.*208 MB/);
+  });
+
+  test("the language: the person's choice, else Paseo's setting, else detect; a model that can't do it says so", () => {
+    const turbo = CATALOG.find((entry) => entry.id === "whisper-turbo")!;
+    const parakeet = CATALOG.find((entry) => entry.id === "parakeet-tdt-0.6b-v2-int8")!;
+    assert.equal(pickChoice(turbo, "he", "english").choice.code, "he");
+    assert.equal(pickChoice(turbo, undefined, "english").choice.code, "en");
+    assert.equal(pickChoice(turbo, undefined, "english, hebrew").choice.id, "auto", "two languages: Whisper detects");
+    assert.equal(pickChoice(turbo, undefined, undefined).choice.id, "auto");
+    const mismatch = pickChoice(parakeet, "he", undefined);
+    assert.equal(mismatch.choice.id, "en");
+    assert.equal(mismatch.mismatch, "Parakeet v2 doesn't handle Hebrew; it uses English.");
+    const withDefault = { ...turbo, defaultChoice: "he" };
+    assert.equal(pickChoice(withDefault, undefined, "english").choice.id, "he", "a benchmark default beats Paseo's setting");
+    const resolved = resolveModel({ home, env: {}, config, exists: paseoHas("sherpa-onnx-whisper-turbo"), choice: { language: "he" } });
+    assert.equal(resolved.language, "he");
+    assert.equal(resolved.choice, "he");
+  });
+});
+
+describe("settings, tools and switching", () => {
+  let home: string;
+  before(async () => { home = await mkdtemp(join(tmpdir(), "dictation-models-")); });
+  after(async () => { await rm(home, { recursive: true, force: true }); });
+
+  test("choices are saved in settings.json next to keys other settings own, and survive a restart", async () => {
+    await mkdir(join(home, "dictation"), { recursive: true });
+    await writeFile(join(home, "dictation", "settings.json"), JSON.stringify({ transcribeOn: "this-device" }));
+    const service = new DictationService({ home, serveSocket: false, engine: { transcribe: async () => "" } });
+    await service.start();
+    const saved = await service.setDictationSettings({ model: "whisper-base", language: "he", mainAction: "edit", enterKey: "edit" });
+    assert.equal(saved.model, "whisper-base");
+    assert.equal(saved.language, "he");
+    assert.equal(saved.mainAction, "edit");
+    assert.match(saved.effective.problem ?? "", /isn't downloaded yet/);
+    const file = JSON.parse(await readFile(join(home, "dictation", "settings.json"), "utf8"));
+    assert.equal(file.transcribeOn, "this-device", "another setting's key is kept");
+    await service.stop();
+    const again = new DictationService({ home, serveSocket: false, engine: { transcribe: async () => "" } });
+    await again.start();
+    assert.equal(again.dictationSettings().model, "whisper-base");
+    const cleared = await again.setDictationSettings({ model: null, language: null });
+    assert.equal(cleared.model, null);
+    assert.equal(cleared.language, null);
+    await assert.rejects(again.setDictationSettings({ model: "no-such-model" }), /isn't a model/);
+    await assert.rejects(again.setDictationSettings({ language: "xx-nope" }), /isn't a language choice/);
+    await again.stop();
+  });
+
+  test("the models list shows which models handle the chosen language", async () => {
+    const service = new DictationService({ home, serveSocket: false, engine: { transcribe: async () => "" } });
+    await service.start();
+    const settings = await service.setDictationSettings({ language: "he" });
+    const by = (id: string) => settings.models.find((model) => model.id === id)!;
+    assert.equal(by("whisper-turbo").handlesChoice, true);
+    assert.equal(by("parakeet-tdt-0.6b-v2-int8").handlesChoice, false);
+    assert.equal(by("whisper-turbo").files, "none");
+    assert.match(describeSettings(settings), /parakeet-tdt-0\.6b-v2-int8 · Parakeet v2 · 482 MB · not downloaded · en · doesn't handle the chosen language/);
+    await service.setDictationSettings({ language: null });
+    await service.stop();
+  });
+
+  test("agent parity: list, switch, language and buttons through tools", async () => {
+    const service = new DictationService({ home, serveSocket: false, engine: { transcribe: async () => "" } });
+    await service.start();
+    const tools = dictationTools(service);
+    const tool = (name: string) => tools.find((candidate) => candidate.name === name)!;
+    const listed = await tool("dictation_models").execute({}, {} as never);
+    assert.match(listed.text ?? "", /whisper-turbo · Whisper Turbo · 564 MB/);
+    const set = await tool("dictation_settings").execute({ model: "whisper-turbo", language: "en", mainAction: "edit" }, {} as never);
+    assert.match(set.text ?? "", /Main button: the pencil/);
+    assert.equal(service.dictationSettings().model, "whisper-turbo");
+    await assert.rejects(Promise.resolve(tool("dictation_model_delete").execute({ id: "nope" }, {} as never)), /isn't a model/);
+    await service.setDictationSettings({ model: null, language: null, mainAction: "send" });
+    await service.stop();
+  });
+});
+
+describe("no choice, plans and the audit", () => {
+  let home: string;
+  const turbo = CATALOG.find((entry) => entry.id === "whisper-turbo")!;
+  const base = CATALOG.find((entry) => entry.id === "whisper-base")!;
+  const place = async (root: string, entry: CatalogEntry) => {
+    await mkdir(join(root, entry.folder), { recursive: true });
+    for (const file of Object.values(entry.files)) await writeFile(join(root, entry.folder, file), "x");
+  };
+  before(async () => {
+    home = await mkdtemp(join(tmpdir(), "dictation-fresh-"));
+    await writeFile(join(home, "config.json"), JSON.stringify({ features: { dictation: { stt: { provider: "local", model: "whisper-turbo" } } } }));
+    await place(join(home, "models", "local-speech"), turbo);
+    await place(join(home, "dictation", "models"), base);
+  });
+  after(async () => { await rm(home, { recursive: true, force: true }); });
+
+  test("a fresh install with no choice uses Paseo's own dictation model, as before", async () => {
+    const service = new DictationService({ home, serveSocket: false, engine: { transcribe: async () => "" } });
+    await service.start();
+    const settings = service.dictationSettings();
+    assert.equal(settings.model, null);
+    assert.equal(settings.effective.model, "whisper-turbo");
+    assert.equal(settings.effective.from, "paseo");
+    assert.equal(settings.effective.problem, undefined, "the mic works: no problem to show");
+    assert.equal(settings.models.find((model) => model.id === "whisper-turbo")!.files, "paseo");
+    assert.equal((await service.status()).problem, null);
+    await service.stop();
+  });
+
+  test("download and delete plan first, act only with the plan's id, and are audited; the model in use can't be deleted", async () => {
+    const service = new DictationService({ home, serveSocket: false, engine: { transcribe: async () => "" } });
+    await service.start();
+    const tools = dictationTools(service);
+    const tool = (name: string) => tools.find((candidate) => candidate.name === name)!;
+    const context = { agent: { id: "agent-1" } } as never;
+    await service.setDictationSettings({ model: "whisper-base" });
+    await assert.rejects(Promise.resolve(tool("dictation_model_delete").execute({ id: "whisper-base" }, context)), /is the model in use. Pick another model first/);
+    await assert.rejects(Promise.resolve(tool("dictation_model_delete").execute({ id: "whisper-turbo" }, context)), /Paseo's own download/);
+    await service.setDictationSettings({ model: null });
+    const plan = await tool("dictation_model_delete").execute({ id: "whisper-base" }, context) as { text: string; structuredContent: { planId: string } };
+    assert.match(plan.text, /Deletes Whisper Base's files \(208 MB\)/);
+    assert.ok(existsSync(join(home, "dictation", "models", base.folder)), "a plan changes nothing");
+    const wrong = await tool("dictation_model_delete").execute({ id: "whisper-base", planId: "made-up" }, context) as { isError?: boolean };
+    assert.equal(wrong.isError, true);
+    const again = await tool("dictation_model_delete").execute({ id: "whisper-base" }, context) as { structuredContent: { planId: string } };
+    await tool("dictation_model_delete").execute({ id: "whisper-base", planId: again.structuredContent.planId }, context);
+    assert.ok(!existsSync(join(home, "dictation", "models", base.folder)));
+    const reused = await tool("dictation_model_delete").execute({ id: "whisper-base", planId: again.structuredContent.planId }, context) as { isError?: boolean };
+    assert.equal(reused.isError, true, "a plan works once");
+    const download = await tool("dictation_models").execute({ download: "whisper-base" }, context) as { text: string };
+    assert.match(download.text, /Downloads Whisper Base \(208 MB\) from github\.com/);
+    assert.deepEqual(service.downloads.progress(), [], "a plan starts nothing");
+    const audit = (await readFile(join(home, "dictation", "audit.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+    assert.deepEqual(audit.map((entry) => [entry.what, entry.by]), [["settings", "settings"], ["settings", "settings"], ["model-delete", "agent agent-1"]]);
+    // Picking Hebrew + English plans its second model's download (72 MB) and starts nothing.
+    const pair = await tool("dictation_settings").execute({ language: "he+en" }, context) as { text: string; structuredContent: { planId?: string } };
+    assert.match(pair.text, /Needs: Hebrew \(ivrit\.ai\) \(72 MB\)/);
+    assert.match(pair.text, /Downloads Hebrew \(ivrit\.ai\) \(72 MB\) from huggingface\.co.*By ivrit\.ai, CC BY 4\.0/);
+    assert.ok(pair.structuredContent.planId);
+    assert.deepEqual(service.downloads.progress(), []);
+    await service.setDictationSettings({ language: null });
+    await service.stop();
+  });
+});
+
+describe("downloads", () => {
+  let dir: string;
+  let server: Server;
+  let base: string;
+  let archive: Buffer;
+  let honorRange = true;
+  let requests: Array<string | undefined> = [];
+  let cut: number | null = null;
+
+  before(async () => {
+    dir = await mkdtemp(join(tmpdir(), "dictation-download-"));
+    const src = join(dir, "src", "example-model");
+    await mkdir(src, { recursive: true });
+    for (const name of ["encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"]) await writeFile(join(src, name), `${name} `.repeat(4000));
+    execFileSync("tar", ["-cjf", join(dir, "model.tar.bz2"), "-C", join(dir, "src"), "example-model"]);
+    archive = await readFile(join(dir, "model.tar.bz2"));
+    server = createServer((req, res) => {
+      if (req.url === "/moved") { res.writeHead(302, { location: "/model.tar.bz2" }); res.end(); return; }
+      requests.push(req.headers.range);
+      const range = /bytes=(\d+)-/.exec(req.headers.range ?? "");
+      const from = honorRange && range ? Number(range[1]) : 0;
+      const body = archive.subarray(from, cut ?? archive.length);
+      res.writeHead(from ? 206 : 200, { "content-length": String(cut === null ? body.length : archive.length - from) });
+      if (cut !== null) { res.write(body, () => setTimeout(() => res.destroy(), 30)); return; }
+      res.end(body);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  after(async () => {
+    server.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const entry = (sha256 = createHash("sha256").update(archive).digest("hex"), url = `${base}/moved`): CatalogEntry => ({
+    id: "example-model", label: "Example", description: "", family: "online_transducer", folder: "example-model",
+    files: { encoder: "encoder.onnx", decoder: "decoder.onnx", joiner: "joiner.onnx", tokens: "tokens.txt" },
+    handles: ["he"], choices: [{ id: "he", code: "", covers: ["he"] }], bytes: archive.length,
+    source: { archive: { url, bytes: archive.length, sha256 } },
+  });
+
+  test("downloads, checks the checksum, unpacks and renames into place, reporting progress", async () => {
+    const models = join(dir, "models-a");
+    const seen: DownloadProgress[] = [];
+    const downloads = createDownloader({ loopbackRequest: loopbackRequest as never, dir: models, entry: () => entry(), onProgress: (progress) => seen.push(progress), progressMs: 0 });
+    requests = [];
+    assert.equal(downloads.start("example-model").state, "downloading");
+    const done = await downloads.settled("example-model");
+    assert.equal(done?.state, "done", done?.error);
+    assert.ok(existsSync(join(models, "example-model", "tokens.txt")));
+    assert.ok(!existsSync(join(models, ".downloads", "example-model.archive.part")), "no temp file left");
+    assert.deepEqual([...new Set(seen.map((item) => item.state))], ["downloading", "verifying", "unpacking", "done"]);
+    assert.ok(seen.some((item) => item.state === "downloading" && item.received > 0), "bytes show as they arrive");
+    assert.equal(await downloads.remove("example-model"), true);
+    assert.ok(!existsSync(join(models, "example-model")), "delete removes the files");
+  });
+
+  test("a stopped download resumes where it left off; a server that won't resume starts over", async () => {
+    const models = join(dir, "models-b");
+    const downloads = createDownloader({ loopbackRequest: loopbackRequest as never, dir: models, entry: () => entry(), progressMs: 0 });
+    cut = Math.floor(archive.length / 2);
+    downloads.start("example-model");
+    const broken = await downloads.settled("example-model").finally(() => { cut = null; });
+    assert.equal(broken?.state, "failed");
+    const part = join(models, ".downloads", "example-model.archive.part");
+    assert.ok((await stat(part)).size > 0, "the bytes so far are kept");
+    assert.ok(!existsSync(join(models, "example-model")), "a half download never looks like a model");
+    cut = null;
+    requests = [];
+    downloads.start("example-model");
+    assert.equal((await downloads.settled("example-model"))?.state, "done");
+    assert.match(requests[0] ?? "", /^bytes=\d+-$/, "resumed with a Range request");
+
+    const models2 = join(dir, "models-c");
+    await mkdir(join(models2, ".downloads"), { recursive: true });
+    await writeFile(join(models2, ".downloads", "example-model.archive.part"), archive.subarray(0, 100));
+    honorRange = false;
+    const restart = createDownloader({ loopbackRequest: loopbackRequest as never, dir: models2, entry: () => entry(), progressMs: 0 });
+    restart.start("example-model");
+    assert.equal((await restart.settled("example-model"))?.state, "done", "a 200 answer to a Range request restarts from zero");
+    honorRange = true;
+  });
+
+  test("a checksum mismatch deletes the file and says so", async () => {
+    const models = join(dir, "models-d");
+    const downloads = createDownloader({ loopbackRequest: loopbackRequest as never, dir: models, entry: () => entry("f".repeat(64)), progressMs: 0 });
+    downloads.start("example-model");
+    const failed = await downloads.settled("example-model");
+    assert.equal(failed?.state, "failed");
+    assert.match(failed?.error ?? "", /didn't match its checksum/);
+    assert.ok(!existsSync(join(models, ".downloads", "example-model.archive.part")));
+    assert.ok(!existsSync(join(models, "example-model")));
+  });
+
+  test("https only (plain http only to this machine), one download at a time, listed models only", async () => {
+    const models = join(dir, "models-e");
+    const insecure = createDownloader({ loopbackRequest: loopbackRequest as never, dir: models, entry: () => entry(undefined, "http://example.com/model.tar.bz2") });
+    insecure.start("example-model");
+    assert.match((await insecure.settled("example-model"))?.error ?? "", /https only/);
+    const unknown = createDownloader({ loopbackRequest: loopbackRequest as never, dir: models, entry: () => undefined });
+    assert.throws(() => unknown.start("nope"), /isn't a model this plugin lists/);
+    const two = createDownloader({ loopbackRequest: loopbackRequest as never, dir: join(dir, "models-f"), entry: (id) => ({ ...entry(), id, label: id }) });
+    two.start("first");
+    assert.throws(() => two.start("second"), /one download at a time/);
+    await two.settled("first");
+  });
+});

@@ -35,6 +35,9 @@ export class Line {
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   private changed() { for (const listener of this.listeners) listener(); }
 
+  /** Every row in the line, for any box. */
+  allItems(): QueueItem[] { return this.items; }
+
   /** What one box shows: its own recordings, oldest first. */
   itemsFor(target: string): QueueItem[] {
     return this.items.filter((item) => item.target === target).sort((a, b) => a.position - b.position);

@@ -1,11 +1,15 @@
 // Puts the core, the engine and the socket together for this plugin's server.
-import { mkdir, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { transcribeOn as transcribeOnSchema, type DeviceInfo, type EngineStatusInfo, type RecordingSummary, type TranscribeOn } from "../shared/contracts.ts";
+import { barAction, transcribeOn as transcribeOnSchema, type BarAction, type DeviceInfo, type DictationSettings, type EngineStatusInfo, type ModelInfo, type RecordingSummary, type TranscribeOn } from "../shared/contracts.ts";
+import { CATALOG, catalogEntry, choiceLabel, handlesChoice, type CatalogEntry } from "./dictation-core/catalog.ts";
+import { createDownloader, type Downloader } from "./dictation-core/download.ts";
 import { createDictationCore, RETENTION_MS, type DictationCore, type Engine, type Recording } from "./dictation-core/index.ts";
 import { createWorkerEngine, type EngineTarget, type WorkerEngine } from "./dictation-core/engine.ts";
-import { findSherpa, paseoHome, resolveModel } from "./dictation-core/model.ts";
+import { findSherpa, locate, megabytes, modelDirs, paseoHome, readPaseoConfig, resolveModel, type PluginChoice, type ResolvedModel } from "./dictation-core/model.ts";
+import { endpointPort, startEndpoint } from "./endpoint.ts";
+import { PaseoLink, type SttSetting } from "./paseo-link.ts";
 import { serveSocket, type SocketServer } from "./dictation-core/socket.ts";
 import { secondsOf } from "./dictation-core/queue.ts";
 import { SettingsFile } from "./settings-file.ts";
@@ -48,7 +52,17 @@ export interface DictationServiceOptions {
   home?: string;
   engine?: Engine & Partial<Pick<WorkerEngine, "status" | "warm" | "unload">>;
   serveSocket?: boolean;
+  /** The local endpoint's port (default PASEO_DICTATION_PORT or 6790). */
+  port?: number;
   log?: (message: string) => void;
+  /** Tests swap in their own models. */
+  catalog?: CatalogEntry[];
+}
+
+/** This plugin's settings that aren't "Transcribe on" (#7 owns that key in the same file). */
+interface Choices extends PluginChoice {
+  mainAction: BarAction;
+  enterKey: BarAction;
 }
 
 export class DictationService {
@@ -62,8 +76,13 @@ export class DictationService {
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
   private language = "";
   private readonly log: (message: string) => void;
+  readonly downloads: Downloader;
+  readonly catalog: CatalogEntry[];
+  /** Read from settings.json at start and kept current by every change, so the engine reads it without a disk hit. */
+  private choices: Choices = { mainAction: "send", enterKey: "send" };
 
   private readonly options: DictationServiceOptions;
+  readonly link: PaseoLink;
 
   constructor(options: DictationServiceOptions = {}) {
     this.options = options;
@@ -79,13 +98,72 @@ export class DictationService {
       log: this.log,
     });
     this.settings = new SettingsFile(join(this.root, "settings.json"));
-    this.core = createDictationCore({ root: this.root, engine: this.engine, log: this.log });
+    this.catalog = options.catalog ?? CATALOG;
+    this.downloads = createDownloader({
+      dir: modelDirs(this.home).plugin,
+      entry: (id) => catalogEntry(id, this.catalog),
+      onProgress: (progress) => { if (progress.state === "done" || progress.state === "failed") this.log(`download ${progress.id}: ${progress.state}${progress.error ? ` (${progress.error})` : ""}`); },
+    });
+    const engine = this.engine;
+    this.core = createDictationCore({
+      root: this.root,
+      engine: { transcribe: (pcm) => engine.transcribe(pcm).catch(async (error) => { await this.checkEngine(); throw error; }) },
+      log: this.log,
+    });
+    const port = options.port ?? endpointPort();
+    this.link = new PaseoLink({
+      root: this.root,
+      port,
+      engineProblem: () => this.engineProblem(),
+      listen: (key) => startEndpoint({ core: this.core, key, port, problem: () => this.servable(), log: this.log }),
+      log: this.log,
+    });
+  }
+
+  /** Why the engine can't transcribe right now, or null. */
+  async engineProblem(): Promise<string | null> {
+    const engine = await this.engine.status?.();
+    if (engine?.state === "failed") return engine.problem ?? "The speech engine couldn't start.";
+    if (!this.options.engine) {
+      const resolved = this.resolve();
+      if (resolved.problem) return resolved.problem;
+      if (!findSherpa()) return "The speech engine that ships with Paseo wasn't found.";
+    }
+    return null;
+  }
+
+  /** Before the endpoint queues audio: a failed engine gets one fresh start, so a fixed problem clears on its own. */
+  async servable(): Promise<string | null> {
+    let problem = await this.engineProblem();
+    if (problem && (await this.engine.status?.())?.state === "failed") {
+      problem = await this.engine.warm?.().then(() => null, (error: Error) => error.message) ?? problem;
+    }
+    // Paseo's dictation must not keep pointing at an engine that can't run: let go of it now.
+    // Deferred, so this request still gets its answer before the endpoint closes.
+    if (problem) setImmediate(() => void this.link.engineDown(problem));
+    return problem;
+  }
+
+  private async checkEngine(): Promise<void> {
+    const engine = await this.engine.status?.();
+    if (engine?.state === "failed") await this.link.engineDown(engine.problem ?? "The speech engine couldn't start.");
+  }
+
+  /**
+   * This plugin's choice, else Paseo's model setting; while Paseo's dictation points at this plugin, Paseo's setting
+   * is the model it had before (`PaseoLink.modelSetting`).
+   */
+  private resolve(): ResolvedModel {
+    const config = readPaseoConfig(this.home);
+    const stt = this.link.modelSetting(config.features?.dictation?.stt as SttSetting | undefined);
+    const dictation = { ...config.features?.dictation, stt: stt as { provider?: string; model?: string; language?: string } | undefined };
+    return resolveModel({ home: this.home, config: { ...config, features: { ...config.features, dictation } }, choice: this.choices, catalog: this.catalog });
   }
 
   private target(): EngineTarget {
-    const resolved = resolveModel({ home: this.home });
+    const resolved = this.resolve();
     this.language = resolved.language;
-    return { spec: resolved.spec, language: resolved.language, sherpa: findSherpa(), ...(resolved.problem ? { problem: resolved.problem } : {}) };
+    return { spec: resolved.spec, helper: resolved.helper ?? null, language: resolved.language, sherpa: findSherpa(), ...(resolved.problem ? { problem: resolved.problem } : {}) };
   }
 
   private busy(): boolean {
@@ -95,7 +173,9 @@ export class DictationService {
   }
 
   async start(): Promise<void> {
+    this.choices = parseChoices(await this.settings.read());
     await this.core.ready();
+    await this.link.load();
     await this.sweep();
     this.sweepTimer = setInterval(() => void this.sweep(), SWEEP_MS);
     this.sweepTimer.unref?.();
@@ -134,12 +214,14 @@ export class DictationService {
 
   async status(): Promise<EngineStatusInfo> {
     const engine = await this.engine.status?.();
-    const resolved = resolveModel({ home: this.home });
+    const resolved = this.resolve();
     this.language = resolved.language;
     return {
       state: engine?.state ?? (resolved.spec ? "unloaded" : "failed"),
       model: engine?.model ?? resolved.spec?.label ?? null,
       language: resolved.language,
+      languageChoice: resolved.choice,
+      mismatch: resolved.mismatch ?? null,
       pid: engine?.pid ?? null,
       rssBytes: engine?.rssBytes ?? null,
       loadMs: engine?.loadMs ?? null,
@@ -150,6 +232,120 @@ export class DictationService {
       root: this.root,
       socket: this.socket?.path ?? null,
     };
+  }
+
+  /** The model and language choices, the buttons, and every model with whether it's downloaded. */
+  dictationSettings(): DictationSettings {
+    const resolved = this.resolve();
+    const dirs = modelDirs(this.home);
+    const progress = new Map(this.downloads.progress().map((item) => [item.id, item]));
+    const choice = resolved.choice ?? this.choices.language ?? "auto";
+    const needs = resolved.helperMissing ? catalogEntry(resolved.helperMissing, this.catalog) : undefined;
+    const models: ModelInfo[] = this.catalog.map((entry) => {
+      const found = locate(entry, dirs);
+      const download = progress.get(entry.id);
+      return {
+        id: entry.id,
+        label: entry.label,
+        description: entry.description,
+        bytes: entry.bytes,
+        handles: entry.handles,
+        choices: entry.choices.map((item) => ({ id: item.id, label: choiceLabel(item.id), ...(item.helper ? { needs: item.helper.model } : {}), ...(item.recommended ? { recommended: true } : {}) })),
+        ...(entry.credit ? { credit: entry.credit } : {}),
+        handlesChoice: handlesChoice(entry, this.choices.language ?? choice),
+        files: found?.owner ?? "none",
+        ...(download && download.state !== "done" ? { download: { state: download.state, received: download.received, total: download.total, ...(download.error ? { error: download.error } : {}) } } : {}),
+      };
+    });
+    return {
+      model: this.choices.model ?? null,
+      language: this.choices.language ?? null,
+      mainAction: this.choices.mainAction,
+      enterKey: this.choices.enterKey,
+      effective: {
+        model: resolved.spec?.id ?? null,
+        label: resolved.spec?.label ?? null,
+        language: resolved.choice,
+        languageLabel: resolved.choice ? choiceLabel(resolved.choice) : null,
+        from: resolved.from,
+        ...(resolved.mismatch ? { mismatch: resolved.mismatch } : {}),
+        ...(resolved.problem ? { problem: resolved.problem } : {}),
+        ...(needs ? { needs: { id: needs.id, label: needs.label, bytes: needs.bytes } } : {}),
+        ...(resolved.helper ? { helper: resolved.helper.label } : {}),
+      },
+      models,
+    };
+  }
+
+  /**
+   * Changes this plugin's choices (null clears one, back to Paseo's setting). A model or language change switches the
+   * engine now when it's loaded: parts it already has finish on the old model, which unloads before the new one loads.
+   */
+  async setDictationSettings(patch: { model?: string | null; language?: string | null; mainAction?: BarAction; enterKey?: BarAction }, by = "settings"): Promise<DictationSettings> {
+    if (patch.model && !catalogEntry(patch.model, this.catalog)) throw new Error(`"${patch.model}" isn't a model this plugin lists. dictation_models lists them.`);
+    if (patch.language && !this.catalog.some((entry) => entry.choices.some((item) => item.id === patch.language))) throw new Error(`"${patch.language}" isn't a language choice any model offers.`);
+    const saved = await this.settings.update({
+      ...(patch.model !== undefined ? { model: patch.model ?? undefined } : {}),
+      ...(patch.language !== undefined ? { language: patch.language ?? undefined } : {}),
+      ...(patch.mainAction ? { mainAction: barAction.parse(patch.mainAction) } : {}),
+      ...(patch.enterKey ? { enterKey: barAction.parse(patch.enterKey) } : {}),
+    });
+    const before = JSON.stringify([this.choices.model, this.choices.language]);
+    this.choices = parseChoices(saved);
+    await this.audit({ what: "settings", ...patch, by });
+    if (before !== JSON.stringify([this.choices.model, this.choices.language])) void this.switchEngine();
+    return this.dictationSettings();
+  }
+
+  /** Loads the new choice now if a model is loaded; otherwise it loads on the next dictation. */
+  private async switchEngine(): Promise<void> {
+    const engine = await this.engine.status?.();
+    if (engine?.state !== "ready" && engine?.state !== "loading") return;
+    const result = await this.warm();
+    if (!result.ok) this.log(`switch: ${result.problem}`);
+  }
+
+  /** What a download or delete would do, in plain words, before anything happens (the tools' plan step). */
+  planModel(action: "download" | "delete", id: string): string {
+    const entry = catalogEntry(id, this.catalog);
+    if (!entry) throw new Error(`"${id}" isn't a model this plugin lists. dictation_models lists them.`);
+    const found = locate(entry, modelDirs(this.home));
+    if (action === "download") {
+      if (found) throw new Error(`${entry.label} is already downloaded.`);
+      const from = "archive" in entry.source ? entry.source.archive.url : entry.source.files[0]?.url ?? "";
+      const credit = entry.credit ? ` By ${entry.credit.name}, ${entry.credit.license} (${entry.credit.url}).` : "";
+      return `Downloads ${entry.label} (${megabytes(entry.bytes)}) from ${new URL(from).host} into this plugin's models folder.${credit} Model weights only: audio never leaves this machine.`;
+    }
+    this.checkDelete(entry, found?.owner);
+    if (!found) return `${entry.label} isn't downloaded; there's nothing to delete.`;
+    return `Deletes ${entry.label}'s files (${megabytes(entry.bytes)}) from this plugin's models folder. Downloading it again takes a while.`;
+  }
+
+  /** Starts downloading a listed model into this plugin's folder. Returns at once; the settings show progress. */
+  async downloadModel(id: string, by: string): Promise<DictationSettings> {
+    this.planModel("download", id);
+    this.downloads.start(id);
+    await this.audit({ what: "model-download", id, by });
+    return this.dictationSettings();
+  }
+
+  /** Deletes this plugin's copy of a model. Paseo's own downloads are Paseo's; the model in use stays until you switch. */
+  async deleteModel(id: string, by: string): Promise<DictationSettings> {
+    this.planModel("delete", id);
+    await this.downloads.remove(id);
+    await this.audit({ what: "model-delete", id, by });
+    return this.dictationSettings();
+  }
+
+  private checkDelete(entry: CatalogEntry, owner: "paseo" | "plugin" | undefined): void {
+    if (owner === "paseo") throw new Error(`${entry.label} is Paseo's own download; delete it in Paseo's Settings, under Dictation.`);
+    if (owner && this.resolve().spec?.id === entry.id) throw new Error(`${entry.label} is the model in use. Pick another model first, then delete it.`);
+  }
+
+  /** Every model download, delete and settings change, one JSON line each, in <PASEO_HOME>/dictation/audit.jsonl. */
+  private async audit(entry: Record<string, unknown>): Promise<void> {
+    await mkdir(this.root, { recursive: true, mode: 0o700 });
+    await appendFile(join(this.root, "audit.jsonl"), `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`, { mode: 0o600 });
   }
 
   /** Which computer this copy runs on: the app matches it against its own built-in host (client/devices.ts). */
@@ -180,8 +376,20 @@ export class DictationService {
 
   async stop(): Promise<void> {
     if (this.sweepTimer) clearInterval(this.sweepTimer);
+    await this.link.stop();
     await this.socket?.close();
     this.engine.unload?.();
     await this.core.close();
   }
 }
+
+/** settings.json as this plugin's choices; anything unreadable falls back to the defaults. */
+export function parseChoices(values: Record<string, unknown>): Choices {
+  const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+  const action = (value: unknown): BarAction => (value === "edit" ? "edit" : "send");
+  const model = text(values.model);
+  const language = text(values.language);
+  return { ...(model ? { model } : {}), ...(language ? { language } : {}), mainAction: action(values.mainAction), enterKey: action(values.enterKey) };
+}
+
+export { megabytes };

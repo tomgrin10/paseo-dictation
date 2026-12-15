@@ -26,11 +26,28 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+      # Read the release commit's check runs (the macOS gate below).
+      checks: read
       # npm trusted publishing: the job exchanges a GitHub OIDC token for a short-lived npm token.
       id-token: write
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
+      # No release (beta or stable) without a green macOS run on the exact release commit. GitHub cancels queued macOS
+      # jobs when arm64 runners are short, and main may merge on the Ubuntu legs then; the release still needs the Mac.
+      - name: Require a green macOS run on the release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          sha="$(gh api "repos/$REPO/commits/$RELEASE_TAG" --jq .sha)"
+          passed="$(gh api "repos/$REPO/commits/$sha/check-runs?check_name=verify%20(macos-latest%2C%2024)&per_page=100" \
+            --jq '[.check_runs[] | select(.conclusion == "success")] | length')"
+          if [ "${passed:-0}" -lt 1 ]; then
+            echo "::error::$RELEASE_TAG ($sha) has no successful 'verify (macos-latest, 24)' run. Re-run the macOS leg on that commit, then retry this workflow."
+            exit 1
+          fi
+          echo "macOS verify passed on $sha."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0

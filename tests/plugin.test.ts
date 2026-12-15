@@ -19,6 +19,8 @@ async function files(dir: string): Promise<string[]> {
   return out;
 }
 
+const stripComments = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+
 describe("plugin", () => {
   test("every RPC and subscription name passes the SDK's own check (Paseo refuses the plugin at install otherwise)", async () => {
     // Loading the contracts runs @getpaseo/plugin's defineRpc/defineSubscription, which throw on a bad name (lowercase,
@@ -42,6 +44,13 @@ describe("plugin", () => {
     assert.equal(pkg.name, "paseo-dictation");
     for (const media of manifest.media) await readFile(join(root, media));
     await readFile(join(root, manifest.icon));
+  });
+
+  test("every RPC and subscription name is one Paseo accepts (lowercase, as Paseo's plugin-process checks)", async () => {
+    const modules = [await import("../shared/contracts.ts"), await import("../shared/paseo-dictation.ts")];
+    const names = modules.flatMap((mod) => Object.values(mod).filter((value): value is { name: string } => typeof value === "object" && value !== null && typeof (value as { name?: unknown }).name === "string").map((value) => value.name));
+    assert.ok(names.length >= 14, `found ${names.length}`);
+    for (const name of names) assert.match(name, /^[a-z][a-z0-9._-]*$/, name);
   });
 
   test("the core imports only node: modules and its own files, never Paseo", async () => {
@@ -81,8 +90,11 @@ describe("plugin", () => {
     for (const file of await files("client")) {
       if (file.endsWith("web.ts")) continue;
       const source = await read(file);
-      if (!/downloadFile\(/.test(source)) continue;
-      assert.match(source, /canSaveFiles\(\)/, `${file} offers Download without asking canSaveFiles()`);
+      if (/downloadFile\(/.test(source)) assert.match(source, /canSaveFiles\(\)/, `${file} offers Download without asking canSaveFiles()`);
+      // A piece that only draws the button (the live bar's queued rows) takes the handler as optional, and its caller asks.
+      if (/label="Download the recording/.test(source) && !/canSaveFiles\(\)/.test(source)) {
+        assert.match(source, /onDownload(\?:|: [^;]*\| null)/, `${file} draws a recording Download whose handler isn't optional`);
+      }
     }
   });
 
@@ -94,10 +106,55 @@ describe("plugin", () => {
     }
   });
 
-  test("no network calls with audio: no fetch, http or sockets beyond the local one", async () => {
+  /**
+   * The only files allowed network code, each with why, the one import it may use, and its own checks. Everything
+   * else fails on fetch, node:http(s), XMLHttpRequest or WebSocket (AGENTS.md: local only, never audio off the host).
+   */
+  const NETWORK_EXCEPTIONS: { file: string; why: string; allowedImport: string; check: (source: string) => void }[] = [
+    {
+      file: "server/endpoint.ts",
+      why: "Use for Paseo's dictation: listens on 127.0.0.1 for Paseo's daemon on this host; never calls out.",
+      allowedImport: 'import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";',
+      check(source) {
+        assert.match(source, /export const LOOPBACK = "127\.0\.0\.1";/);
+        assert.deepEqual([...source.matchAll(/\.listen\(([^)]*)\)/g)].map((m) => m[1]), ["options.port, LOOPBACK, ("]);
+        assert.doesNotMatch(source, /\b(request|get|connect)\(\s*\{|https?\.request|node:net"|node:dgram"|node:tls"|\bfetch\(/);
+      },
+    },
+    {
+      file: "server/dictation-core/download.ts",
+      why: "Models: downloads the weights the catalog lists, over https; never sees audio.",
+      allowedImport: 'import { request as httpsRequest } from "node:https";',
+      check(source) {
+        for (const [, spec] of source.matchAll(/from "([^"]+)"/g)) assert.ok(spec.startsWith("node:") || spec === "./catalog.ts", `imports ${spec}: it may only see the model list`);
+        assert.doesNotMatch(source, /node:(net|dgram|tls|http)"|\bfetch\(|\.listen\(/);
+        assert.doesNotMatch(stripComments(source), /\b(pcm|wav|audio|chunk|recording)s?\b/i, "never handles audio");
+        assert.match(source, /protocol !== "https:" && !local/, "https only, plain http only to 127.0.0.1 in tests");
+      },
+    },
+  ];
+
+  test("no network calls with audio: no fetch, http or sockets outside the listed exceptions", async () => {
     for (const file of [...(await files("server")), ...(await files("client")), ...(await files("shared"))]) {
       const source = await read(file);
-      assert.doesNotMatch(source, /\bfetch\(|node:https?"|XMLHttpRequest|WebSocket\(/, file);
+      const exception = NETWORK_EXCEPTIONS.find((entry) => entry.file === file);
+      const rest = exception ? source.split(exception.allowedImport).join("") : source;
+      assert.doesNotMatch(rest, /\bfetch\(|node:https?"|XMLHttpRequest|WebSocket\(/, file);
+    }
+  });
+
+  for (const exception of NETWORK_EXCEPTIONS) {
+    test(`network exception ${exception.file} stays within its rules (${exception.why})`, async () => {
+      const source = await read(exception.file);
+      assert.equal(source.split(exception.allowedImport).length, 2, "the allowed import appears exactly once");
+      exception.check(source);
+    });
+  }
+
+  test("only the service hands work to the model download, so it never gets audio", async () => {
+    for (const file of [...(await files("server")), ...(await files("client")), ...(await files("shared"))]) {
+      if (file === "server/dictation-core/download.ts" || file === "server/service.ts") continue;
+      assert.doesNotMatch(await read(file), /download\.ts"/, `${file} imports the model download`);
     }
   });
 

@@ -1,0 +1,1 @@
+- Pick the speech model and the language in Settings → Dictation, or ask an agent. Models you don't have yet download from there, with the size shown first; Whisper can be told to listen for Hebrew or English instead of guessing.
