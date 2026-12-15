@@ -26,7 +26,10 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   own (`csrc/offline-recognizer-impl.cc:863`), and Whisper's byte-level tokens split many Hebrew letters in two, so
   those letters vanished. The worker hands sherpa a copy of the tokens file where each byte is the character
   U+E000+byte (`byteTokensFile`) and turns the text back into bytes (`textFromByteTokens`). Never point a Whisper
-  recognizer at the model's own tokens file. Test: "whisper tokens that split a letter" in `tests/engine.test.ts`.
+  recognizer at the model's own tokens file. The copy lives in the plugin's data dir (the engine's `dir`), named by the
+  hash of the model's tokens file, so a changed model gets a new copy and old copies are removed; the worker refuses to
+  write it inside the model's folder (Paseo's files stay untouched). Tests: "whisper tokens that split a letter" in
+  `tests/engine.test.ts`.
 - **The mic**: web mic in `client/web.ts` (desktop app and browsers). Phones get no mic for plugins yet:
   `client/capture.ts` feature-detects `recordAudio(onPcm, signal)` on the client context by that exact name (proposed in
   getpaseo/paseo#13375: 16 kHz PCM16, rejects `{reason: "busy"}` while Paseo's dictation has the mic). Never depend on

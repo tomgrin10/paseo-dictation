@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -123,8 +123,10 @@ describe("whisper token cap", () => {
     test(`a dense ${seconds} s Hebrew part comes back whole`, async () => {
       const fake = join(dir, "fake-sherpa.cjs");
       await writeFile(fake, FAKE_SHERPA);
-      await writeFile(join(dir, "cap-tokens.txt"), `${Buffer.from("א").toString("base64")} 0\n`);
-      const whisperSpec = { id: "whisper-turbo", label: "Whisper Turbo", family: "whisper" as const, dir, files: { encoder: "e", decoder: "d", tokens: "cap-tokens.txt" } };
+      const modelDir = join(dir, "cap-model");
+      await mkdir(modelDir, { recursive: true });
+      await writeFile(join(modelDir, "tokens.txt"), `${Buffer.from("א").toString("base64")} 0\n`);
+      const whisperSpec = { id: "whisper-turbo", label: "Whisper Turbo", family: "whisper" as const, dir: modelDir, files: { encoder: "e", decoder: "d", tokens: "tokens.txt" } };
       const engine = createWorkerEngine({ dir, target: () => ({ spec: whisperSpec, language: "he", sherpa: fake }) });
       try {
         const text = await engine.transcribe(part(seconds));
@@ -166,6 +168,34 @@ describe("whisper tokens that split a letter", () => {
     } finally {
       engine.unload();
     }
+  });
+
+  test("the tokens copy lives in the plugin's data dir, keyed by the model's tokens, never in the model's folder", async () => {
+    const modelDir = join(dir, "split-model-2");
+    const dataDir = join(dir, "data");
+    await mkdir(modelDir, { recursive: true });
+    const tokens = (extra: string) => writeFile(join(modelDir, "tokens.txt"), `${Buffer.from(" מבין").toString("base64")} 0\n${Buffer.from(extra).toString("base64")} 1\n`);
+    const fake = join(dir, "fake-sherpa-tokens.cjs");
+    await writeFile(fake, FAKE_SHERPA_TOKENS);
+    const whisperSpec = { id: "whisper-turbo", label: "Whisper Turbo", family: "whisper" as const, dir: modelDir, files: { encoder: "e", decoder: "d", tokens: "tokens.txt" } };
+    const copies = async () => (await readdir(dataDir)).filter((name) => name.startsWith("whisper-byte-tokens-"));
+    const run = async () => {
+      const engine = createWorkerEngine({ dir: dataDir, target: () => ({ spec: whisperSpec, language: "he", sherpa: fake }) });
+      try { return await engine.transcribe(new Uint8Array(3200)); } finally { engine.unload(); }
+    };
+    await tokens("a");
+    await run();
+    const first = await copies();
+    assert.equal(first.length, 1);
+    await tokens("b");
+    await run();
+    const second = await copies();
+    assert.equal(second.length, 1, "the old copy is removed");
+    assert.notEqual(second[0], first[0], "a changed model gets a new copy");
+    assert.deepEqual((await readdir(modelDir)).sort(), ["tokens.txt"], "nothing written next to the model");
+    const inModel = createWorkerEngine({ dir: modelDir, target: () => ({ spec: whisperSpec, language: "he", sherpa: fake }) });
+    await assert.rejects(inModel.transcribe(new Uint8Array(3200)), /model's folder/);
+    inModel.unload();
   });
 });
 

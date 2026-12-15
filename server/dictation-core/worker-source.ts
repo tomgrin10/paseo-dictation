@@ -30,17 +30,28 @@ function padForWhisper(samples) {
 // byte-level tokens split many Hebrew letters in two (" מבין" is " \xd7\x9e\xd7" + "\x91" + "\xd7\x99\xd7\x9f"),
 // so those letters vanished. The worker gives sherpa a copy of the tokens file where every byte is the valid
 // character U+E000+byte, and turns the text back into bytes here.
+// The copy lives in the plugin's data dir (never next to Paseo's model files), named by the hash of the model's tokens
+// file, so a changed model gets a new copy; older copies are removed.
 function byteTokensFile(source) {
   const fs = require("node:fs");
   const path = require("node:path");
-  const target = path.join(path.dirname(process.argv[1]), "whisper-byte-tokens-" + config.id + ".txt");
-  const lines = fs.readFileSync(source, "utf8").split("\n").filter(Boolean).map((line) => {
+  const dataDir = path.resolve(config.dataDir);
+  const modelDir = path.resolve(config.dir);
+  if (dataDir === modelDir || dataDir.startsWith(modelDir + path.sep)) throw new Error("The tokens copy can't go in the model's folder.");
+  const original = fs.readFileSync(source);
+  const hash = require("node:crypto").createHash("sha256").update(original).digest("hex").slice(0, 16);
+  const name = "whisper-byte-tokens-" + hash + ".txt";
+  const target = path.join(dataDir, name);
+  if (fs.existsSync(target)) return target;
+  const lines = original.toString("utf8").split("\n").filter(Boolean).map((line) => {
     const space = line.lastIndexOf(" ");
     const bytes = Buffer.from(line.slice(0, space), "base64");
     return Buffer.from(String.fromCodePoint(...Array.from(bytes, (b) => 0xe000 + b)), "utf8").toString("base64") + line.slice(space);
   });
+  fs.mkdirSync(dataDir, { recursive: true });
   fs.writeFileSync(target + ".tmp", lines.join("\n") + "\n");
   fs.renameSync(target + ".tmp", target);
+  for (const old of fs.readdirSync(dataDir)) if (old.startsWith("whisper-byte-tokens-") && old !== name) fs.rmSync(path.join(dataDir, old), { force: true });
   return target;
 }
 function textFromByteTokens(text) {
