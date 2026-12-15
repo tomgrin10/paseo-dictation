@@ -7,7 +7,7 @@ import { cancelRpc, chunkRpc, claimRpc, fallbackRpc, finishRpc, insertedRpc, par
 import { canRecord, openMic } from "./capture";
 import { Button, IconButton, text } from "./kit";
 import { Spinner } from "./motion";
-import { Clock, Landing, LevelDot, LiveWords, Meter, QueuedRows, Shell, useLanding } from "./bar";
+import { Clock, Landing, LevelDot, LiveWords, Meter, Notes, QueuedRows, Shell, useLanding, type Note } from "./bar";
 import { Line, type Destination, type LandedItem, type LineDeps } from "./line.ts";
 import { doneFraction } from "./wave.ts";
 import { DictationSession, randomId, type SendResult, type SessionApi, type SessionView } from "./session";
@@ -114,6 +114,22 @@ function useShared(hostId: string): { entry: Shared; view: SessionView; wav: Ret
     };
   }, [entry]);
   return { entry, view, wav };
+}
+
+/**
+ * What the mobile work adds to the session view (the mic ending on its own, offline, recordings only on this device).
+ * Optional here so the bar builds before that lands; the names are the session's own.
+ */
+type Mobile = { ended?: string | null; offline?: boolean; local?: { id: string; seconds: number; since: number }[] };
+const OFFLINE_LIVE = "Saved on this device. It goes to your host when you're back online.";
+const OFFLINE_LINE = "Saved on this device, sends when you're back online";
+
+/** The notes a box shows above its lines: why the mic stopped, and recordings still only on this device. */
+function notesFor(view: SessionView & Mobile, session: DictationSession): Note[] {
+  const notes: Note[] = [];
+  if (view.ended && view.phase === "idle") notes.push({ key: "ended", icon: "MicOff", text: view.ended, onDismiss: () => session.dismiss() });
+  for (const local of view.local ?? []) notes.push({ key: `local-${local.id}`, icon: "CloudOff", text: `${OFFLINE_LINE} · ${clock(Math.round(local.seconds))}` });
+  return notes;
 }
 
 /** This box's part of the line (oldest first), and what just landed in it. Registers the box for delivery. */
@@ -228,6 +244,7 @@ export function MicFooter({ theme, host, layout, agentId }: PluginChatFooterItem
   if (!canRecord()) return null;
   // Always mounted (it has no size while idle): Send looks for attachments from here.
   return <View ref={here} style={{ width: "100%", paddingHorizontal: layout.compact ? 8 : 0 }}>
+    <Notes theme={theme} notes={notesFor(view, session)} compact={layout.compact} />
     <Rows entry={entry} items={items} landed={landed} theme={theme} compact={layout.compact} wav={wav} />
     <SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} send={composer ? stopAndSend : null} stop={stopAndEdit} />
     {/* Phones: Paseo moves the toolbar mic into the model sheet (three taps). Here it's one tap, under the thumb,
@@ -271,8 +288,9 @@ function BarBody({ entry, view, wav, theme, layout, inline = false, send, stop, 
       <LevelDot theme={theme} level={view.level} live={live} />
       <Meter theme={theme} levels={live ? view.levels : []} count={bars} tone="live" />
       <Clock theme={theme} value={clock(view.seconds)} />
-      <View accessibilityLiveRegion="polite" style={{ flex: 1, minWidth: 0, flexDirection: "row" }}>
-        <LiveWords theme={theme} value={view.message ?? view.text} max={inline || compact ? 40 : 96} placeholder={view.phase === "starting" ? "Starting the mic…" : "Listening…"} />
+      <View accessibilityLiveRegion="polite" style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>
+        {(view as SessionView & Mobile).offline ? <Icon name="CloudOff" size={12} color={c.foregroundMuted} /> : null}
+        <LiveWords theme={theme} value={(view as SessionView & Mobile).offline ? OFFLINE_LIVE : view.message ?? view.text} max={inline || compact ? 40 : 96} placeholder={view.phase === "starting" ? "Starting the mic…" : "Listening…"} />
       </View>
       {slot}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>

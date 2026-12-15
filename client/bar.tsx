@@ -216,3 +216,19 @@ export function QueuedRows({ theme, items, landed, compact, onCancel, onRetry, o
     {more > 0 ? <Text style={{ paddingLeft: 12, fontSize: 11, lineHeight: 15, color: c.foregroundMuted, ...tabular }}>{`+${more} more`}</Text> : null}
   </View>;
 }
+
+/** A plain note from the bar: the mic stopped on its own, or a recording is saved here until you're back online. */
+export interface Note { key: string; icon: string; text: string; tone?: "warning"; onDismiss?: () => void }
+
+/** Notes sit with the queued lines, in the same slim shape: an icon, plain words, and X when it can be closed. */
+export function Notes({ theme, notes, compact }: { theme: Theme; notes: readonly Note[]; compact: boolean }) {
+  const c = theme.colors;
+  if (!notes.length) return null;
+  return <View style={{ gap: 4, paddingBottom: 6 }}>
+    {notes.map((note) => <Row key={note.key} theme={theme} compact={compact} tone={note.tone ?? "working"} landing={false}>
+      <Icon name={note.icon} size={12} color={note.tone === "warning" ? c.statusWarning : c.foregroundMuted} />
+      <Text accessibilityLiveRegion="polite" numberOfLines={2} style={{ flex: 1, minWidth: 0, fontSize: 12, lineHeight: 16, paddingVertical: 6, color: c.foreground }}>{note.text}</Text>
+      {note.onDismiss ? <IconButton icon="X" label="Dismiss" onPress={note.onDismiss} theme={theme} compact={compact} size={compact ? 44 : 24} /> : null}
+    </Row>)}
+  </View>;
+}
