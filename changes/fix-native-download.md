@@ -1,0 +1,1 @@
+- In Paseo's phone app, Dictation no longer shows a Download button that can't save anything; the recording stays in Settings → Dictation.

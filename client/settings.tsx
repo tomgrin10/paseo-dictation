@@ -8,7 +8,7 @@ import { listRpc, removeRpc, retryRpc, statusRpc, wavRpc, type EngineStatusInfo,
 import { canRecord } from "./capture";
 import { Button, errorText, text } from "./kit";
 import { raised, tabular, type Theme } from "./theme";
-import { downloadFile, isWeb } from "./web";
+import { canSaveFiles, downloadFile, isWeb } from "./web";
 import { ModelSettings } from "./models";
 
 const STATE: Record<RecordingSummary["state"], { label: string; icon: string; tone: "muted" | "warning" | "danger" | "fg" }> = {
@@ -67,7 +67,7 @@ function Row({ rec, theme, onChange }: { rec: RecordingSummary; theme: Theme; on
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
       {rec.state === "failed" || rec.state === "recording" || rec.state === "cancelled" ? <Button title={rec.state === "failed" ? "Retry" : "Transcribe"} icon="RotateCw" small loading={busy === "retry"} onPress={act("retry", () => retry({ id: rec.id }))} theme={theme} /> : null}
       {rec.text ? <Button title="Copy text" icon="Copy" small kind="ghost" onPress={act("copy", () => copyText(rec.text))} theme={theme} /> : null}
-      {isWeb ? <Button title="Download" icon="Download" small kind="ghost" loading={busy === "download"} accessibilityLabel="Download the recording (.wav)" onPress={act("download", async () => { const file = await wav({ id: rec.id }); downloadFile(base64ToBytes(file.wav), file.name); })} theme={theme} /> : null}
+      {canSaveFiles() ? <Button title="Download" icon="Download" small kind="ghost" loading={busy === "download"} accessibilityLabel="Download the recording (.wav)" onPress={act("download", async () => { const file = await wav({ id: rec.id }); downloadFile(base64ToBytes(file.wav), file.name); })} theme={theme} /> : null}
       <View style={{ flexGrow: 1 }} />
       <Text style={{ ...t.small }}>{kept}</Text>
       {confirm
