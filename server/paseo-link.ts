@@ -6,6 +6,7 @@
 import { randomBytes } from "node:crypto";
 import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { modelLabel } from "./dictation-core/model.ts";
 import { baseUrlFor, EndpointError, LOOPBACK, type Endpoint } from "./endpoint.ts";
 
 /** Paseo's dictation provider as the daemon's config RPC reports it (an API key shows only as hasApiKey). */
@@ -74,7 +75,7 @@ export function isOurs(stt: SttSetting | undefined, baseUrl: string): boolean {
 
 export function describeProvider(stt: SttSetting | null | undefined): string {
   if (!stt) return "Paseo's default";
-  if (stt.provider === "local") return stt.model ? `Paseo's local model (${stt.model})` : "Paseo's local model";
+  if (stt.provider === "local") return stt.model ? `Paseo's own ${modelLabel(stt.model)}` : "Paseo's own local model";
   if (stt.provider === "openai") return stt.baseUrl ? `an OpenAI-compatible service at ${stt.baseUrl}` : "OpenAI";
   return `the "${stt.provider}" provider`;
 }

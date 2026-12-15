@@ -24,6 +24,11 @@ const CATALOG: Record<string, Omit<ModelSpec, "id" | "dir"> & { folder: string }
   "parakeet-tdt-110m-en-int8": { label: "Parakeet Small", family: "transducer", folder: "sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8", files: parakeet() },
   "sense-voice-int8": { label: "SenseVoice", family: "sense_voice", folder: "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09", files: { model: "model.int8.onnx", tokens: "tokens.txt" } },
 };
+/** A model id's name for people ("whisper-turbo" → "Whisper Turbo"); the id itself when it isn't one this plugin knows. */
+export function modelLabel(id: string): string {
+  return CATALOG[id]?.label ?? id;
+}
+
 /** When Paseo's setting names no local model, the first of these that's downloaded. */
 const FALLBACK_ORDER = ["whisper-turbo", "parakeet-tdt-0.6b-v2-int8", "parakeet-tdt-0.6b-v3-int8", "whisper-base"];
 
