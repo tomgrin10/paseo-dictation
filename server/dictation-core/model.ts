@@ -55,6 +55,10 @@ export interface ResolvedModel {
   from: "plugin" | "paseo" | "fallback";
   /** Plain words when the chosen language isn't one the model handles (it runs with its own choice instead). */
   mismatch?: string;
+  /** The choice's second model (Hebrew + English), when its files are here. */
+  helper?: ModelSpec & { route: "non-latin" };
+  /** The choice's second model isn't downloaded yet: the main model runs alone, detecting, until it is. */
+  helperMissing?: string;
   /** Plain words for Settings and errors when there's no model to run. */
   problem?: string;
 }
@@ -120,7 +124,14 @@ export function resolveModel(input: {
   const none = (problem: string): ResolvedModel => ({ spec: null, language: "", choice: null, from: "fallback", problem });
   const use = (entry: CatalogEntry, dir: string, from: ResolvedModel["from"]): ResolvedModel => {
     const { choice, mismatch } = pickChoice(entry, input.choice?.language, paseoLanguage);
-    return { spec: { id: entry.id, label: entry.label, family: entry.family, dir, files: entry.files }, language: choice.code, choice: choice.id, from, ...(mismatch ? { mismatch } : {}) };
+    const resolved: ResolvedModel = { spec: { id: entry.id, label: entry.label, family: entry.family, dir, files: entry.files }, language: choice.code, choice: choice.id, from, ...(mismatch ? { mismatch } : {}) };
+    const helperEntry = choice.helper ? catalogEntry(choice.helper.model, catalog) : undefined;
+    if (choice.helper && helperEntry) {
+      const found = locate(helperEntry, dirs, exists);
+      if (found) resolved.helper = { id: helperEntry.id, label: helperEntry.label, family: helperEntry.family, dir: found.dir, files: helperEntry.files, route: choice.helper.route };
+      else resolved.helperMissing = helperEntry.id;
+    } else if (choice.helper) resolved.helperMissing = choice.helper.model;
+    return resolved;
   };
 
   const own = input.choice?.model ? catalogEntry(input.choice.model, catalog) : undefined;

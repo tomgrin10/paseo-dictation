@@ -13,6 +13,8 @@ export const THREADS = 4;
 
 export interface EngineTarget {
   spec: ModelSpec | null;
+  /** A second model for some parts (Hebrew + English); the routing reads `route`. Loaded and unloaded with `spec`. */
+  helper?: (ModelSpec & { route: string }) | null;
   language: string;
   sherpa: string | null;
   problem?: string;
@@ -69,7 +71,7 @@ interface Worker {
 
 /** What the worker holds: a different key means a switch. */
 export function targetKey(target: EngineTarget): string {
-  return JSON.stringify([target.spec?.id ?? null, target.spec?.dir ?? null, target.language, target.sherpa]);
+  return JSON.stringify([target.spec?.id ?? null, target.spec?.dir ?? null, target.language, target.sherpa, target.helper?.id ?? null, target.helper?.dir ?? null]);
 }
 
 export function createWorkerEngine(options: WorkerEngineOptions): WorkerEngine {
