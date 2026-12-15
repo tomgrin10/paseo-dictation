@@ -24,9 +24,14 @@ export interface SessionView {
   sendFailed: boolean;
 }
 
+export type SendResult = { sent: true } | { sent: false; why: string };
+
 export interface StopOptions {
-  /** Send the text instead of putting it in the box to edit. On failure the text goes in the box. */
-  send?: (text: string) => Promise<void>;
+  /**
+   * Send the text instead of putting it in the box to edit. `{ sent: false, why }` keeps it in the box with a short
+   * notice (the box holds something a plugin can't send); a throw does the same with the error.
+   */
+  send?: (text: string) => Promise<SendResult>;
 }
 
 export interface SessionApi {
@@ -238,9 +243,19 @@ export class DictationSession {
   }
 
   /** Send the text; if that fails it goes in the box instead, so it's never lost. */
-  private async deliver(id: string, text: string, send: (text: string) => Promise<void>): Promise<void> {
+  private async deliver(id: string, text: string, send: (text: string) => Promise<SendResult>): Promise<void> {
     try {
-      await send(text);
+      const result = await send(text);
+      if (!result.sent) {
+        if (this.view.id !== id) return;
+        if (this.deps.insert(text)) {
+          void this.deps.api.inserted({ id }).catch(() => undefined);
+          this.set({ phase: "done", sending: false, text, message: result.why });
+        } else {
+          this.set({ phase: "done", sending: false, text, message: "The text box closed before the text was ready. It's in Settings → Dictation." });
+        }
+        return;
+      }
     } catch (error) {
       if (this.view.id !== id) return;
       const why = (error instanceof Error ? error.message : String(error)).replace(/\.?$/, ".");

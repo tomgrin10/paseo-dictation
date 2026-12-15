@@ -131,7 +131,7 @@ describe("dictation session", () => {
     const sent: string[] = [];
     await h.session.start();
     h.speak(2);
-    await h.session.stop({ send: async (text) => { sent.push(text); } });
+    await h.session.stop({ send: async (text) => { sent.push(text); return { sent: true }; } });
     assert.equal(h.session.state.sending, true, "the bar says it will send");
     h.session.apply({ id: "rec123456", state: "done", text: " ship it ", pending: 0 });
     await until(() => h.session.state.phase === "idle");
@@ -146,7 +146,7 @@ describe("dictation session", () => {
     await h.session.start();
     h.speak(23);
     await until(() => h.sent.length === 2);
-    await h.session.stop({ send: async (text) => { sent.push(text); } });
+    await h.session.stop({ send: async (text) => { sent.push(text); return { sent: true }; } });
     assert.equal(h.session.state.phase, "transcribing");
     assert.equal(h.session.state.sending, true);
     h.session.apply({ id: "rec123456", state: "transcribing", text: "first part", pending: 2 });
@@ -170,6 +170,21 @@ describe("dictation session", () => {
     assert.equal(h.session.state.phase, "idle");
   });
 
+  test("a box with attachments: Send puts the text in the box with them and says why, never sends without them", async () => {
+    const h = harness();
+    await h.session.start();
+    h.speak(2);
+    await h.session.stop({ send: async () => ({ sent: false, why: "Your attachments can't be sent from here. Press Enter to send." }) });
+    h.session.apply({ id: "rec123456", state: "done", text: "look at this screenshot", pending: 0 });
+    await until(() => h.session.state.phase === "done");
+    assert.deepEqual(h.inserted, ["look at this screenshot"]);
+    assert.equal(h.session.state.message, "Your attachments can't be sent from here. Press Enter to send.");
+    assert.equal(h.session.state.sendFailed, false, "a notice, not an error");
+    await until(() => h.calls.includes("inserted"));
+    h.session.dismiss();
+    assert.equal(h.session.state.phase, "idle");
+  });
+
   test("a send that fails puts the text in the box and says so", async () => {
     const h = harness();
     await h.session.start();
@@ -187,7 +202,7 @@ describe("dictation session", () => {
     const sent: string[] = [];
     await h.session.start();
     h.speak(2);
-    await h.session.stop({ send: async (text) => { sent.push(text); } });
+    await h.session.stop({ send: async (text) => { sent.push(text); return { sent: true }; } });
     h.session.apply({ id: "rec123456", state: "failed", text: "", pending: 0, error: "The speech engine stopped." });
     await h.session.retry();
     h.session.apply({ id: "rec123456", state: "done", text: "after retry", pending: 0 });

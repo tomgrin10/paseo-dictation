@@ -7,15 +7,16 @@ import { cancelRpc, chunkRpc, finishRpc, insertedRpc, retryRpc, startRpc, warmRp
 import { canRecord, openMic } from "./capture";
 import { Button, IconButton, text } from "./kit";
 import { useReducedMotion, Spinner } from "./motion";
-import { DictationSession, type SessionApi, type SessionView } from "./session";
+import { DictationSession, type SendResult, type SessionApi, type SessionView } from "./session";
 import { clock, joinPrompt, tail } from "./text";
 import { tabular, withAlpha, type Theme } from "./theme";
-import { downloadFile, mirror } from "./web";
+import { downloadFile, mirror, paneHasAttachments } from "./web";
 
 export const TOGGLE_ACTION = "toggle";
 export const CANCEL_ACTION = "cancel";
 /** Enter while recording: send the text, like Paseo's own dictation. */
 export const SEND_ACTION = "send";
+const ATTACHMENTS_STAY = "Added to the box with your attachments. Press Enter to send.";
 export const RECORDING_SCOPE = "recording";
 
 
@@ -154,13 +155,17 @@ export function MicFooter({ theme, host, layout, agentId }: PluginChatFooterItem
   const paseo = usePaseo();
   const box = useRef(composer);
   box.current = composer;
+  const here = useRef<View>(null);
   // Send, like Paseo's own: what's typed plus the new text goes to this chat's agent, and the box empties.
-  const send = async (value: string) => {
+  // A plugin can't send the box's attachments, so with attachments the text stays in the box for Enter.
+  const send = async (value: string): Promise<SendResult> => {
+    if (paneHasAttachments(here.current)) return { sent: false, why: ATTACHMENTS_STAY };
     const before = box.current?.prompt ?? "";
     box.current?.setPrompt("");
     try {
       const agent: AgentRef = { kind: "agent", key: `${host.id}:${agentId}`, hostId: host.id, id: agentId };
       await paseo.agents.ref(agent).send(joinPrompt(before, value));
+      return { sent: true };
     } catch (error) {
       box.current?.setPrompt(before);
       throw error;
@@ -175,7 +180,7 @@ export function MicFooter({ theme, host, layout, agentId }: PluginChatFooterItem
   }, { enabled: canRecord() && Boolean(composer) });
   useActionHandler(CANCEL_ACTION, () => { void session.cancel(); }, { scope, enabled: live });
   if (!canRecord() || view.phase === "idle") return null;
-  return <View style={{ paddingHorizontal: layout.compact ? 8 : 0, paddingBottom: 6, alignItems: "flex-start", width: "100%", maxWidth: 560 }}><SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} send={composer ? stopAndSend : null} /></View>;
+  return <View ref={here} style={{ paddingHorizontal: layout.compact ? 8 : 0, paddingBottom: 6, alignItems: "flex-start", width: "100%", maxWidth: 560 }}><SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} send={composer ? stopAndSend : null} /></View>;
 }
 
 function SessionBar({ entry, view, wav, theme, layout, send }: { entry: Shared; view: SessionView; wav: (input: { id: string }) => Promise<{ wav: string; name: string }>; theme: Theme; layout: PluginComposerItemProps["layout"]; /** Null where there's no agent to send to yet (a new agent's box). */ send: (() => void) | null }) {

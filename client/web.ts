@@ -111,3 +111,17 @@ export function downloadFile(bytes: Uint8Array, name: string, type = "audio/wav"
   setTimeout(() => g.URL.revokeObjectURL(url), 10_000);
   return true;
 }
+
+/**
+ * True when the message box next to `node` (a view in the same chat pane) has attachments: Paseo's attachment tray
+ * (`composer-attachment-tray`, since 0.21.0) is showing. A plugin's composer only lists its own attachments, so this
+ * is the one way to know; Send then leaves the text in the box instead of sending without them.
+ */
+export function paneHasAttachments(node: unknown): boolean {
+  if (!isWeb) return false;
+  for (let el = node as Any; el && el !== g.document?.body; el = el.parentElement) {
+    if (typeof el.querySelector !== "function") continue;
+    if (el.querySelector('[data-testid="message-input-root"]')) return Boolean(el.querySelector('[data-testid="composer-attachment-tray"]'));
+  }
+  return false;
+}
