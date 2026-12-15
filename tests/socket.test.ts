@@ -14,6 +14,12 @@ let server: SocketServer;
 let socket: Socket;
 const lines: any[] = [];
 let nextId = 1;
+const lineWaits = new Set<{ match: (line: any) => boolean; resolve: (line: any) => void }>();
+/** The first line (seen or still to come) that matches: events are awaited, never polled (AGENTS.md "Events trail the state"). */
+function lineWhere(match: (line: any) => boolean): Promise<any> {
+  const seen = lines.find(match);
+  return seen ? Promise.resolve(seen) : new Promise((resolve) => lineWaits.add({ match, resolve }));
+}
 
 function call(op: string, args: Record<string, unknown> = {}): Promise<any> {
   const id = nextId++;
@@ -33,7 +39,11 @@ before(async () => {
   core = createDictationCore({ root: dir, engine: { transcribe: async (pcm) => `heard ${pcm.length}` } });
   server = (await serveSocket(join(dir, "engine.sock"), core, { status: async () => ({ state: "ready" }) }))!;
   socket = connect(server.path);
-  createInterface({ input: socket }).on("line", (line) => lines.push(JSON.parse(line)));
+  createInterface({ input: socket }).on("line", (line) => {
+    const parsed = JSON.parse(line);
+    lines.push(parsed);
+    for (const wait of [...lineWaits]) if (wait.match(parsed)) { lineWaits.delete(wait); wait.resolve(parsed); }
+  });
   await new Promise((resolve) => socket.once("connect", resolve));
 });
 after(async () => {
@@ -58,8 +68,7 @@ describe("socket", () => {
     await call("watch", { recording: rec.id });
     await call("chunk", { recording: rec.id, seq: 0, pcm: Buffer.alloc(8, 7).toString("base64") });
     await call("finish", { recording: rec.id, total: 1 });
-    for (let i = 0; i < 200 && !lines.some((line) => line.event?.state === "done"); i++) await new Promise((r) => setTimeout(r, 5));
-    const done = lines.find((line) => line.event?.state === "done");
+    const done = await lineWhere((line) => line.event?.id === rec.id && line.event?.state === "done");
     assert.equal(done.event.text, "heard 8");
     await call("inserted", { recording: rec.id });
     assert.ok((await call("get", { recording: rec.id })).insertedAt);
