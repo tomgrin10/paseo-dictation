@@ -82,6 +82,14 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   hash of the model's tokens file, so a changed model gets a new copy and old copies are removed; the worker refuses to
   write it inside the model's folder (Paseo's files stay untouched). Tests: "whisper tokens that split a letter" in
   `tests/engine.test.ts`.
+- **Parts are cut in the quiet of a pause, not where it starts.** `ChunkCutter` finds the first quiet 100 ms window,
+  then cuts at the quietest window of the next 0.5 s, so a word's fading end stays with the word. Cut at the first quiet
+  window, the next part held a scrap of the fade: not silent enough for `isSilent`, and Whisper made up text for it
+  ("Thank you.", "… … …"). Tests: "a word's fading end stays with the word" in `tests/audio.test.ts`.
+- **Whisper text never ends in dots on their own.** Whisper fills silence with standalone dots ("The end. … … …"),
+  and every Whisper part ends in silence (`padForWhisper`). The worker drops dots standing alone at the very end
+  (`dropTrailingDots`); dots attached to a word or inside the text are the speaker's and stay. Any new Whisper decode
+  path runs its text through it. Tests: "whisper dots over silence" in `tests/engine.test.ts`.
 - **The mic**: web mic in `client/web.ts` (desktop app and browsers). Phones get no mic for plugins yet:
   `client/capture.ts` feature-detects `recordAudio(onPcm, signal)` on the client context by that exact name (proposed in
   getpaseo/paseo#13375: 16 kHz PCM16, rejects `{reason: "busy"}` while Paseo's dictation has the mic). Never depend on

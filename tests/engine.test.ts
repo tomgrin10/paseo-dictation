@@ -256,6 +256,34 @@ describe("whisper tokens that split a letter", () => {
   });
 });
 
+// Whisper fills silence with standalone dots ("The end. … … …"), and every Whisper part ends in silence: the worker
+// pads it (see "whisper token cap"). Seen on a phone render of the sample clip.
+describe("whisper dots over silence", () => {
+  async function whisperSays(text: string) {
+    const modelDir = join(dir, "dots-model");
+    await mkdir(modelDir, { recursive: true });
+    await writeFile(join(modelDir, "tokens.txt"), `${Buffer.from(text).toString("base64")} 0\n`);
+    const fake = join(dir, "fake-sherpa-tokens.cjs");
+    await writeFile(fake, FAKE_SHERPA_TOKENS);
+    const whisperSpec = { id: "whisper-turbo", label: "Whisper Turbo", family: "whisper" as const, dir: modelDir, files: { encoder: "e", decoder: "d", tokens: "tokens.txt" } };
+    const engine = createWorkerEngine({ dir: join(dir, "dots-data"), target: () => ({ spec: whisperSpec, language: "", sherpa: fake }) });
+    try { return await engine.transcribe(new Uint8Array(3200)); } finally { engine.unload(); }
+  }
+
+  test("standalone dots at the end are dropped", async () => {
+    assert.equal(await whisperSays(" The end. … … …"), " The end.");
+    assert.equal(await whisperSays(" סוף. ... ..."), " סוף.");
+    assert.equal(await whisperSays(" … …"), "");
+  });
+
+  test("dots the speaker meant stay: attached to a word, or inside the text", async () => {
+    assert.equal(await whisperSays(" Well… I don't know…"), " Well… I don't know…");
+    assert.equal(await whisperSays(" Wait... what"), " Wait... what");
+    assert.equal(await whisperSays(" one … two"), " one … two");
+    assert.equal(await whisperSays(" Wait... …"), " Wait...");
+  });
+});
+
 describe("model choice", () => {
   const home = "/home/user/.paseo";
   const all = () => true;
