@@ -1,6 +1,7 @@
 // Web-only access (the desktop app and browsers): the mic, IndexedDB and file downloads.
 // Native clients get no mic here; see capture.ts for how a host recordAudio API plugs in.
 import { Platform } from "react-native";
+import { joinPrompt } from "./text";
 import { MIC_TAKEN, type StoredChunk } from "./session";
 
 // The plugin's tsconfig has no DOM lib: the few browser APIs used here are typed at the call.
@@ -162,6 +163,87 @@ export function downloadFile(bytes: Uint8Array, name: string, type = "audio/wav"
 }
 
 /**
+ * True when the message box next to `node` (a view in the same chat pane) has attachments: Paseo's attachment tray
+ * (`composer-attachment-tray`, since 0.21.0) is showing. A plugin's composer only lists its own attachments, so this
+ * is the one way to know; Send then leaves the text in the box instead of sending without them.
+ */
+export function paneHasAttachments(node: unknown): boolean {
+  const pane = paneOf(node);
+  return Boolean(pane?.querySelector('[data-testid="composer-attachment-tray"]'));
+}
+
+/** The nearest ancestor of `node` that holds a message box: its chat pane (or the box itself for a toolbar item). */
+function paneOf(node: unknown): Any {
+  if (!isWeb) return null;
+  for (let el = node as Any; el && el !== g.document?.body; el = el.parentElement) {
+    if (typeof el.querySelector !== "function") continue;
+    if (el.getAttribute?.("data-testid") === "message-input-root" || el.querySelector('[data-testid="message-input-root"]')) return el;
+  }
+  return null;
+}
+
+/**
+ * While recording, Enter in this pane's message box (or with nothing focused) runs `onEnter` instead of reaching the
+ * box. Paseo's box handles Enter itself (it would send the typed text on its own), so a plugin keybinding can't take
+ * it: this listens in the capture phase, before the box. Returns the remover.
+ */
+export function captureEnter(node: unknown, onEnter: () => void): () => void {
+  if (!isWeb || typeof g.addEventListener !== "function") return () => undefined;
+  // On a touch screen Enter in the box is a new line, not send: leave it alone there.
+  if (g.matchMedia?.("(pointer: coarse)")?.matches) return () => undefined;
+  const listener = (event: Any) => {
+    if (event.key !== "Enter" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+    const pane = paneOf(node);
+    const active = g.document?.activeElement;
+    const idle = !active || active === g.document?.body;
+    if (!pane || !(idle || pane.contains(active))) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    onEnter();
+  };
+  g.addEventListener("keydown", listener, true);
+  return () => g.removeEventListener("keydown", listener, true);
+}
+
+/**
+ * The width of the composer's pill rail around `node` (Paseo's content-width track: the nearest ancestor with a
+ * max-width), kept current with a ResizeObserver. The rail wraps each item in content-sized elements, so a plugin
+ * can't fill it with a percentage. Returns a cleanup; calls nothing off the web.
+ */
+export function watchRailWidth(node: unknown, onWidth: (width: number) => void): () => void {
+  if (!isWeb || !node || !g.ResizeObserver || !g.getComputedStyle) return () => undefined;
+  let rail: Any = (node as Any).parentElement;
+  while (rail && rail !== g.document.body && g.getComputedStyle(rail).maxWidth === "none") rail = rail.parentElement;
+  if (!rail || rail === g.document.body) return () => undefined;
+  const observer = new g.ResizeObserver(() => onWidth(rail.clientWidth));
+  observer.observe(rail);
+  onWidth(rail.clientWidth);
+  return () => observer.disconnect();
+}
+
+/**
+ * Puts `value` at the end of the message box next to `node` (a view on the same screen), for a box whose composer the
+ * plugin can't reach: on a phone, Paseo folds the New workspace toolbar into a closed sheet and doesn't mount its
+ * items. Sets the value the way typing does (the native setter, then an input event), so the screen's state follows.
+ * False when there's no such box; the caller then leaves the text in the line.
+ */
+export function insertNearBox(node: unknown, value: string): boolean {
+  if (!isWeb) return false;
+  for (let el = node as Any; el && el !== g.document?.body; el = el.parentElement) {
+    if (typeof el.querySelector !== "function") continue;
+    const box = el.querySelector('[data-testid="message-input-root"] textarea');
+    if (!box) continue;
+    const setter = Object.getOwnPropertyDescriptor(g.HTMLTextAreaElement.prototype, "value")?.set;
+    if (!setter) return false;
+    const before: string = box.value ?? "";
+    setter.call(box, joinPrompt(before, value));
+    box.dispatchEvent(new g.Event("input", { bubbles: true }));
+    return true;
+  }
+  return false;
+}
+
+/**
  * The desktop app's built-in host (`desktop_daemon_status`), or null in a browser or on a phone. Used to tell which
  * connected host is the computer the app runs on (client/devices.ts).
  */
@@ -188,4 +270,35 @@ function desktopPlatform(): string {
   if (/mac/i.test(agent)) return "darwin";
   if (/win/i.test(agent)) return "win32";
   return "linux";
+}
+
+/** The toolbar mic's test id (MicItem), so the bar can tell when Paseo folded it into a sheet. */
+export const TOOLBAR_MIC = "dictation-toolbar-mic";
+
+/**
+ * Calls `onShown` with whether the message box next to `node` (same pane) shows the toolbar mic. Paseo folds composer
+ * items into a sheet when the box is narrow (phones, a narrow panel) and doesn't mount them there, so the bar offers
+ * its own one-tap mic exactly then. Rechecked when the box resizes. Off the web it reports false (no toolbar to see).
+ */
+export function watchToolbarMic(node: unknown, onShown: (shown: boolean) => void): () => void {
+  if (!isWeb || !node) { onShown(false); return () => undefined; }
+  let box: Any = null;
+  for (let el = node as Any; el && el !== g.document?.body; el = el.parentElement) {
+    if (typeof el.querySelector !== "function") continue;
+    box = el.querySelector('[data-testid="message-input-root"]');
+    if (box) break;
+  }
+  if (!box) { onShown(false); return () => undefined; }
+  let last: boolean | null = null;
+  const check = () => {
+    const mic = box.querySelector(`[data-testid="${TOOLBAR_MIC}"]`);
+    const shown = Boolean(mic && mic.offsetParent !== null && mic.getClientRects().length > 0);
+    if (shown !== last) { last = shown; onShown(shown); }
+  };
+  check();
+  // Paseo measures and folds after layout: look again once it settled, and whenever the box changes size.
+  const later = setTimeout(check, 300);
+  const observer = g.ResizeObserver ? new g.ResizeObserver(check) : null;
+  observer?.observe(box);
+  return () => { clearTimeout(later); observer?.disconnect(); };
 }

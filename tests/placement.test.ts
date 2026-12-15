@@ -26,7 +26,8 @@ describe("where the live bar lives", () => {
 
   test("every composer with a surface of its own gets the live bar there", async () => {
     const entry = await read("index.client.tsx");
-    // Agent chats: the chat footer above the message box.
+    // Agent chats: the composer pill slot right above the message box (the chat footer on Paseo without it).
+    assert.match(entry, /addComposerPillItem\(\{[^}]*MicFooter/);
     assert.match(entry, /addChatFooterItem\(\{[^}]*MicFooter/);
     // New workspace: a New workspace item, drawn with the setup fields right above the composer.
     assert.match(entry, /addNewWorkspaceItem\(\{[^}]*MicNewWorkspace/);

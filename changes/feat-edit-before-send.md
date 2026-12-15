@@ -1,0 +1,1 @@
+- Dictation works like Paseo's own: press Send (or Enter) to send what you said, or the pencil to put it in the message box and edit it first.
