@@ -1,0 +1,1 @@
+- A new live bar: it spans the message box and shows your voice as it comes in, with the newest words in full ink. When you stop, it shows how much is transcribed, then the text drops into the box.

@@ -183,3 +183,33 @@ describe("dictation session", () => {
     assert.equal(h.session.state.text, "");
   });
 });
+
+describe("the live meter in the session", () => {
+  test("keeps the mic's real levels, newest last, and starts empty each recording", async () => {
+    const levels: Array<(level: number) => void> = [];
+    const h = harness();
+    // Reach the level callback the session gives the mic.
+    const session = h.session as unknown as { deps: { openMic: (a: unknown, l: (level: number) => void) => Promise<unknown> } };
+    const open = session.deps.openMic;
+    session.deps.openMic = (a, l) => { levels.push(l); return open(a, l); };
+    await h.session.start();
+    levels[0](0.1);
+    levels[0](0.4);
+    assert.deepEqual(h.session.state.levels, [0.1, 0.4]);
+    assert.equal(h.session.state.level, 0.4);
+    await h.session.stop();
+    levels[0](0.9);
+    assert.deepEqual(h.session.state.levels, [0.1, 0.4], "the meter freezes when the mic stops");
+    await h.session.cancel();
+    await h.session.start();
+    assert.deepEqual(h.session.state.levels, []);
+  });
+
+  test("counts the parts it sent, for the transcribing progress", async () => {
+    const h = harness();
+    await h.session.start();
+    h.speak(23);
+    await h.session.stop();
+    assert.equal(h.session.state.parts, 3);
+  });
+});

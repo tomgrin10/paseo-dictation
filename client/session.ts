@@ -1,5 +1,6 @@
 // One dictation from mic to text, without React or the DOM: the composer item drives it.
 import { ChunkCutter, bytesToBase64, floatToPcm16, resampleTo16k } from "../shared/audio.ts";
+import { pushLevel } from "./wave.ts";
 import type { DictationEventInfo, RecordingSummary } from "../shared/contracts.ts";
 
 export type Phase = "idle" | "starting" | "recording" | "transcribing" | "done" | "failed" | "error";
@@ -12,6 +13,10 @@ export interface SessionView {
   /** Seconds recorded. */
   seconds: number;
   level: number;
+  /** The mic's recent levels, newest last: the live meter. Frozen once the mic stops. */
+  levels: number[];
+  /** Parts sent to the host so far (with `pending`, the transcribing progress). */
+  parts: number;
   /** Parts still waiting: uploads plus the engine's queue. */
   pending: number;
   /** Plain words for "failed" and "error". */
@@ -57,7 +62,7 @@ export interface SessionDeps {
   now?: () => number;
 }
 
-const IDLE: SessionView = { phase: "idle", id: null, text: "", seconds: 0, level: 0, pending: 0, message: null, saved: true, sending: false, sendFailed: false };
+const IDLE: SessionView = { phase: "idle", id: null, text: "", seconds: 0, level: 0, levels: [], parts: 0, pending: 0, message: null, saved: true, sending: false, sendFailed: false };
 
 export function randomId(): string {
   const bytes = new Uint8Array(12);
@@ -109,7 +114,7 @@ export class DictationSession {
     }).catch(() => undefined);
     try {
       await this.deps.api.start({ id });
-      const mic = await this.deps.openMic((samples, rate) => this.onAudio(generation, samples, rate), (level) => { if (generation === this.generation) this.set({ level }); });
+      const mic = await this.deps.openMic((samples, rate) => this.onAudio(generation, samples, rate), (level) => { if (generation === this.generation && this.view.phase !== "transcribing") this.set({ level, levels: pushLevel(this.view.levels, level) }); });
       if (generation !== this.generation) { mic.stop(); return; }
       this.mic = mic;
       this.set({ phase: "recording" });
@@ -136,7 +141,7 @@ export class DictationSession {
     const pcm = new Uint8Array(pcm16.buffer, pcm16.byteOffset, pcm16.byteLength);
     const chunk = { host: this.deps.host, id, seq, pcm, final };
     this.uploading++;
-    this.set({});
+    this.set({ parts: this.seq });
     const backoff = this.deps.uploadBackoffMs ?? ((attempt: number) => Math.min(30_000, 500 * 2 ** attempt));
     // The browser copy first; uploads go one at a time, in order, and retry until the server has it.
     this.uploads = this.uploads.then(async () => {

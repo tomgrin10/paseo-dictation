@@ -1,15 +1,17 @@
 import { useActionHandler, useActionScope, useComposer, useComposers, usePaseo, useRpc, useSubscription, type AgentRef, type PluginChatFooterItemProps, type PluginComposer, type PluginComposerItemProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { Animated, Easing, Text, View } from "react-native";
+import { Animated, Text, View } from "react-native";
 import { base64ToBytes } from "../shared/audio.ts";
 import { cancelRpc, chunkRpc, finishRpc, insertedRpc, retryRpc, startRpc, warmRpc, watchSubscription, wavRpc, type DictationEventInfo } from "../shared/contracts.ts";
 import { canRecord, openMic } from "./capture";
 import { Button, IconButton, text } from "./kit";
-import { useReducedMotion, Spinner } from "./motion";
+import { Spinner } from "./motion";
+import { Clock, Landing, LevelDot, LiveWords, Meter, Shell, useLanding } from "./bar";
+import { doneFraction } from "./wave.ts";
 import { DictationSession, type SessionApi, type SessionView } from "./session";
-import { clock, joinPrompt, tail } from "./text";
-import { tabular, withAlpha, type Theme } from "./theme";
+import { clock, joinPrompt } from "./text";
+import { withAlpha, type Theme } from "./theme";
 import { downloadFile, mirror } from "./web";
 
 export const TOGGLE_ACTION = "toggle";
@@ -22,33 +24,6 @@ export const RECORDING_SCOPE = "recording";
 function Watch({ id, onEvent }: { id: string; onEvent: (event: DictationEventInfo) => void }) {
   useSubscription(watchSubscription, { id }, onEvent);
   return null;
-}
-
-function RecordingDot({ theme, level }: { theme: Theme; level: number }) {
-  const reduced = useReducedMotion();
-  const pulse = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    if (reduced) return;
-    const loop = Animated.loop(Animated.sequence([
-      Animated.timing(pulse, { toValue: 1, duration: 700, easing: Easing.inOut(Easing.quad), useNativeDriver: false }),
-      Animated.timing(pulse, { toValue: 0, duration: 700, easing: Easing.inOut(Easing.quad), useNativeDriver: false }),
-    ]));
-    loop.start();
-    return () => loop.stop();
-  }, [reduced]);
-  const danger = theme.colors.statusDanger;
-  const ring = 8 + Math.round(level * 8);
-  return <View style={{ width: 18, height: 18, alignItems: "center", justifyContent: "center" }}>
-    <View style={{ position: "absolute", width: ring, height: ring, borderRadius: ring, backgroundColor: withAlpha(danger, 0.22) }} />
-    <Animated.View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: danger, opacity: reduced ? 1 : pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 0.45] }) }} />
-  </View>;
-}
-
-function Bar({ theme, children, tone }: { theme: Theme; children: React.ReactNode; tone?: string }) {
-  const c = theme.colors;
-  return <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 28, paddingLeft: 8, paddingRight: 2, borderRadius: 8, backgroundColor: tone ? withAlpha(tone, 0.1) : c.surface1, borderWidth: 1, borderColor: tone ? withAlpha(tone, 0.28) : c.border, flexShrink: 1, minWidth: 0, maxWidth: "100%" }}>
-    {children}
-  </View>;
 }
 
 type Api = SessionApi;
@@ -140,7 +115,7 @@ export function MicItem({ theme, host, layout }: PluginComposerItemProps) {
         disabled={view.phase === "transcribing"} onPress={() => { if (live) void session.stop(); else if (!session.busy) start(); }} theme={theme} compact={layout.compact} />
     </View>;
   }
-  return <SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} send={null} />;
+  return <SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} inline send={null} />;
 }
 
 /** The live bar above an agent chat's message box: always on screen while you dictate. */
@@ -174,41 +149,75 @@ export function MicFooter({ theme, host, layout, agentId }: PluginChatFooterItem
     void session.start();
   }, { enabled: canRecord() && Boolean(composer) });
   useActionHandler(CANCEL_ACTION, () => { void session.cancel(); }, { scope, enabled: live });
-  if (!canRecord() || view.phase === "idle") return null;
-  return <View style={{ paddingHorizontal: layout.compact ? 8 : 0, paddingBottom: 6, alignItems: "flex-start", width: "100%", maxWidth: 560 }}><SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} send={composer ? stopAndSend : null} /></View>;
+  if (!canRecord()) return null;
+  return <SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} send={composer ? stopAndSend : null} />;
 }
 
-function SessionBar({ entry, view, wav, theme, layout, send }: { entry: Shared; view: SessionView; wav: (input: { id: string }) => Promise<{ wav: string; name: string }>; theme: Theme; layout: PluginComposerItemProps["layout"]; /** Null where there's no agent to send to yet (a new agent's box). */ send: (() => void) | null }) {
+/**
+ * The live bar. One capsule, one row: the meter (your voice, newest on the right), the time, the words so far, and the
+ * actions on the right. Each state keeps that shape, so nothing jumps: listening is live, transcribing freezes the meter
+ * and inks it as parts finish, a failure tints it, and when the text lands in the box the bar fills, drops and fades.
+ */
+type BarProps = { entry: Shared; view: SessionView; wav: (input: { id: string }) => Promise<{ wav: string; name: string }>; theme: Theme; layout: PluginComposerItemProps["layout"]; /** In the toolbar of a box with no chat footer (a new agent's). */ inline?: boolean; /** Null where there's no agent to send to yet (a new agent's box). */ send: (() => void) | null };
+function SessionBar(props: BarProps) {
+  const { shown, landing, motion } = useLanding(props.view);
+  if (!shown) return null;
+  const body = <BarBody {...props} view={shown} landing={landing} motion={motion} />;
+  if (props.inline) return <View style={{ flexShrink: 1, minWidth: 0, maxWidth: 520 }}>{body}</View>;
+  // Full width of the message box, so the bar reads as part of it.
+  return <View style={{ paddingHorizontal: props.layout.compact ? 8 : 0, paddingBottom: 8, width: "100%" }}>{body}</View>;
+}
+
+function BarBody({ entry, view, wav, theme, layout, inline = false, send, landing, motion }: BarProps & { landing: "inserted" | "cancelled" | null; motion: Animated.Value }) {
   const session = entry.session;
   const c = theme.colors;
   const t = text(c);
-  const watch = view.id && view.phase !== "idle" && view.phase !== "error" ? <Watch id={view.id} onEvent={(event) => session.apply(event)} /> : null;
-
-  if (view.phase === "idle") return null;
+  const compact = layout.compact;
+  const bars = inline ? (compact ? 12 : 20) : compact ? 18 : 36;
+  const watch = !landing && view.id && view.phase !== "idle" && view.phase !== "error" ? <Watch id={view.id} onEvent={(event) => session.apply(event)} /> : null;
+  // PR B's model and language control sits here, between the words and the actions.
+  const slot = null;
 
   if (view.phase === "starting" || view.phase === "recording") {
-    return <>{watch}<Bar theme={theme} tone={c.statusDanger}>
-      <RecordingDot theme={theme} level={view.level} />
-      <Text style={{ ...t.meta, color: c.foreground, ...tabular }}>{clock(view.seconds)}</Text>
-      <Text numberOfLines={1} style={{ ...t.meta, flexShrink: 1, minWidth: 0 }}>{view.message ?? (view.text ? tail(view.text) : view.phase === "starting" ? "Starting the mic…" : "Listening…")}</Text>
+    const live = view.phase === "recording" && !landing;
+    return <>{watch}<Landing motion={motion} landing={landing}><Shell theme={theme} tone="live" level={live ? view.level : 0} compact={compact}>
+      <LevelDot theme={theme} level={view.level} live={live} />
+      <Meter theme={theme} levels={live ? view.levels : []} count={bars} tone="live" />
+      <Clock theme={theme} value={clock(view.seconds)} />
+      <View accessibilityLiveRegion="polite" style={{ flex: 1, minWidth: 0, flexDirection: "row" }}>
+        <LiveWords theme={theme} value={view.message ?? view.text} max={inline || compact ? 40 : 96} placeholder={view.phase === "starting" ? "Starting the mic…" : "Listening…"} />
+      </View>
+      {slot}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-        <IconButton icon="X" label="Cancel dictation" onPress={() => void session.cancel()} theme={theme} compact={layout.compact} />
+        <IconButton icon="X" label="Cancel dictation" onPress={() => void session.cancel()} theme={theme} compact={compact} />
         {send
           ? <>
-            <IconButton icon="Pencil" label="Stop and insert the text to edit" onPress={() => void session.stop()} theme={theme} compact={layout.compact} />
-            <Button title="Send" icon="ArrowUp" kind="primary" small inRow compact={layout.compact} trailing="↵" onPress={send} theme={theme} accessibilityLabel="Stop and send" />
+            <IconButton icon="Pencil" label="Stop and insert the text to edit" onPress={() => void session.stop()} theme={theme} compact={compact} />
+            <Button title="Send" icon="ArrowUp" kind="primary" small inRow compact={compact} trailing="↵" onPress={send} theme={theme} accessibilityLabel="Stop and send" />
           </>
-          : <Button title="Insert" icon="Pencil" kind="primary" small inRow compact={layout.compact} onPress={() => void session.stop()} theme={theme} accessibilityLabel="Stop and insert the text to edit" />}
+          : <Button title="Insert" icon="Pencil" kind="primary" small inRow compact={compact} onPress={() => void session.stop()} theme={theme} accessibilityLabel="Stop and insert the text to edit" />}
       </View>
-    </Bar></>;
+    </Shell></Landing></>;
   }
 
   if (view.phase === "transcribing") {
+    const landed = landing === "inserted";
+    const fill = landed ? 1 : doneFraction(view.parts, view.pending);
     const left = view.pending > 1 ? ` · ${view.pending} parts left` : "";
-    return <>{watch}<Bar theme={theme}>
-      <Spinner color={c.foregroundMuted} size={12} label="Transcribing" />
-      <Text numberOfLines={1} style={{ ...t.meta, flexShrink: 1 }}>{!view.saved ? "Saving your recording…" : view.sending ? `Transcribing, then it sends${left}` : `Still transcribing, your recording is saved${left}`}</Text>
-    </Bar></>;
+    const words = landed ? (view.sending ? "Sent" : "In the message box") : !view.saved ? "Saving your recording…" : view.sending ? `Transcribing, then it sends${left}` : `Transcribing${left}`;
+    return <>{watch}<Landing motion={motion} landing={landing}><Shell theme={theme} tone="working" compact={compact}>
+      <View style={{ width: 16, alignItems: "center" }}>{landed ? <Icon name={view.sending ? "ArrowUp" : "Check"} size={14} color={c.foreground} /> : <Spinner color={c.foregroundMuted} size={12} label="Transcribing" />}</View>
+      <View accessibilityRole="progressbar" accessibilityLabel="Transcribed" accessibilityValue={{ min: 0, max: 100, now: Math.round(fill * 100) }}>
+        <Meter theme={theme} levels={view.levels} count={bars} tone="working" fill={fill} />
+      </View>
+      <Clock theme={theme} value={clock(view.seconds)} />
+      <View accessibilityLiveRegion="polite" style={{ flex: 1, minWidth: 0, flexDirection: "row" }}>
+        <Text numberOfLines={1} style={{ ...t.meta, flexShrink: 1 }} accessibilityHint={view.saved && !landed ? "Your recording is saved. Slow is never lost." : undefined}>
+          {words}{view.saved && !landed && !compact && !inline ? <Text style={{ color: withAlpha(c.foregroundMuted, 0.75) }}>{" · saved"}</Text> : null}
+        </Text>
+      </View>
+      {slot}
+    </Shell></Landing></>;
   }
 
   const download = async () => {
@@ -217,22 +226,31 @@ function SessionBar({ entry, view, wav, theme, layout, send }: { entry: Shared; 
     downloadFile(base64ToBytes(file.wav), file.name);
   };
   if (view.phase === "failed") {
-    return <>{watch}<Bar theme={theme} tone={c.statusWarning}>
+    return <>{watch}<Landing motion={motion} landing={landing}><Shell theme={theme} tone="warning" compact={compact}>
       <Icon name="TriangleAlert" size={14} color={c.statusWarning} />
-      <Text numberOfLines={1} style={{ ...t.meta, color: c.foreground, flexShrink: 1 }} accessibilityHint={view.message ?? undefined}>{layout.compact ? "Couldn't transcribe" : "Couldn't transcribe. Your recording is saved."}</Text>
-      <Button title="Retry" icon="RotateCw" small inRow compact={layout.compact} onPress={() => void session.retry()} theme={theme} />
-      {layout.compact
-        ? <IconButton icon="Download" label="Download the recording (.wav)" onPress={() => void download()} theme={theme} compact />
-        : <Button title="Download" icon="Download" small inRow kind="ghost" onPress={() => void download()} theme={theme} accessibilityLabel="Download the recording (.wav)" />}
-      <IconButton icon="X" label="Dismiss (it stays in Settings)" onPress={() => session.dismiss()} theme={theme} compact={layout.compact} />
-    </Bar></>;
+      {inline ? null : <Meter theme={theme} levels={view.levels} count={bars} tone="warning" fill={doneFraction(view.parts, view.pending)} />}
+      <View style={{ flex: 1, minWidth: 0, flexDirection: "row" }}>
+        <Text numberOfLines={1} style={{ ...t.meta, color: c.foreground, flexShrink: 1 }} accessibilityHint={view.message ?? undefined}>{compact || inline ? "Couldn't transcribe" : "Couldn't transcribe. Your recording is saved."}</Text>
+      </View>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+        <Button title="Retry" icon="RotateCw" kind="primary" small inRow compact={compact} onPress={() => void session.retry()} theme={theme} />
+        {compact || inline
+          ? <IconButton icon="Download" label="Download the recording (.wav)" onPress={() => void download()} theme={theme} compact={compact} />
+          : <Button title="Download" icon="Download" small inRow kind="ghost" onPress={() => void download()} theme={theme} accessibilityLabel="Download the recording (.wav)" />}
+        <IconButton icon="X" label="Dismiss (it stays in Settings)" onPress={() => session.dismiss()} theme={theme} compact={compact} />
+      </View>
+    </Shell></Landing></>;
   }
 
-  // "error" (the mic or the engine couldn't start, or a send failed) and "done" (the text box went away).
-  const tone = view.sendFailed ? c.statusWarning : view.phase === "error" ? c.statusDanger : undefined;
-  return <Bar theme={theme} tone={tone}>
-    <Icon name={view.sendFailed ? "TriangleAlert" : view.phase === "error" ? "MicOff" : "Check"} size={14} color={tone ?? c.foregroundMuted} />
-    <Text numberOfLines={2} style={{ ...t.meta, color: c.foreground, flexShrink: 1 }}>{view.message}</Text>
-    <IconButton icon="X" label="Dismiss" onPress={() => session.dismiss()} theme={theme} compact={layout.compact} />
-  </Bar>;
+  // "error" (the mic or the engine couldn't start) and "done" (the text box went away).
+  // A send that couldn't go out put the text in the box: a warning, not a mic error.
+  const error = view.phase === "error" && !view.sendFailed;
+  const tone = view.sendFailed ? "warning" : error ? "danger" : "quiet";
+  return <Landing motion={motion} landing={landing}><Shell theme={theme} tone={tone} compact={compact}>
+    <Icon name={view.sendFailed ? "TriangleAlert" : error ? "MicOff" : "Check"} size={14} color={view.sendFailed ? c.statusWarning : error ? c.statusDanger : c.foregroundMuted} />
+    <View style={{ flex: 1, minWidth: 0, flexDirection: "row", paddingVertical: 8 }}>
+      <Text numberOfLines={2} style={{ ...t.meta, color: c.foreground, flexShrink: 1 }}>{view.message}</Text>
+    </View>
+    <IconButton icon="X" label="Dismiss" onPress={() => session.dismiss()} theme={theme} compact={compact} />
+  </Shell></Landing>;
 }
