@@ -22,8 +22,8 @@ export const text = (colors: Colors) => ({
 
 type ButtonKind = "primary" | "secondary" | "ghost";
 /** One button vocabulary: 28–32px with a hit slop on desktop, 44px on touch layouts. */
-export function Button({ title, onPress, theme, kind = "secondary", disabled = false, loading = false, icon, compact = false, small = false, accessibilityLabel, accessibilityHint, grow = false, trailing }: {
-  title: string; onPress: () => void; theme: Theme; kind?: ButtonKind; disabled?: boolean; loading?: boolean; icon?: string; compact?: boolean; small?: boolean; accessibilityLabel?: string; accessibilityHint?: string; grow?: boolean;
+export function Button({ title, onPress, theme, kind = "secondary", disabled = false, loading = false, icon, compact = false, small = false, accessibilityLabel, accessibilityHint, grow = false, trailing, inRow = false }: {
+  title: string; onPress: () => void; theme: Theme; kind?: ButtonKind; disabled?: boolean; loading?: boolean; icon?: string; compact?: boolean; small?: boolean; accessibilityLabel?: string; accessibilityHint?: string; grow?: boolean; /** In a row of controls: centre it on the row instead of pinning it to the top. */ inRow?: boolean;
   /** A short keyboard hint after the title (desktop only), e.g. ↵. */
   trailing?: string;
 }) {
@@ -32,7 +32,7 @@ export function Button({ title, onPress, theme, kind = "secondary", disabled = f
   const inactive = disabled || loading;
   const height = compact ? 44 : small ? 28 : 32;
   return <PressScale accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? title} accessibilityHint={accessibilityHint} accessibilityState={{ disabled: inactive, busy: loading }}
-    disabled={inactive} onPress={onPress} hitSlop={compact ? 0 : 4} outerStyle={grow ? { flexGrow: 1 } : { alignSelf: "flex-start" }}
+    disabled={inactive} onPress={onPress} hitSlop={compact ? 0 : 4} outerStyle={grow ? { flexGrow: 1 } : { alignSelf: inRow ? "center" : "flex-start" }}
     style={({ pressed, hovered }) => ({
       minHeight: height, paddingHorizontal: compact ? 14 : small ? 9 : 11, borderRadius: compact ? 8 : 6, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6,
       opacity: disabled ? 0.45 : 1,

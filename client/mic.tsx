@@ -172,7 +172,7 @@ function SessionBar({ entry, view, wav, theme, layout }: { entry: Shared; view: 
       <Text numberOfLines={1} style={{ ...t.meta, flexShrink: 1, minWidth: 0 }}>{view.message ?? (view.text ? tail(view.text) : view.phase === "starting" ? "Starting the mic…" : "Listening…")}</Text>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
         <IconButton icon="X" label="Cancel dictation" onPress={() => void session.cancel()} theme={theme} compact={layout.compact} />
-        <Button title="Done" icon="Check" kind="primary" small onPress={() => void session.stop()} theme={theme} accessibilityLabel="Stop and insert the text" />
+        <Button title="Done" icon="Check" kind="primary" small inRow compact={layout.compact} onPress={() => void session.stop()} theme={theme} accessibilityLabel="Stop and insert the text" />
         {layout.compact ? null : <Shortcut action={TOGGLE_ACTION} />}
       </View>
     </Bar></>;
@@ -194,9 +194,11 @@ function SessionBar({ entry, view, wav, theme, layout }: { entry: Shared; view: 
   if (view.phase === "failed") {
     return <>{watch}<Bar theme={theme} tone={c.statusWarning}>
       <Icon name="TriangleAlert" size={14} color={c.statusWarning} />
-      <Text numberOfLines={1} style={{ ...t.meta, color: c.foreground, flexShrink: 1 }} accessibilityHint={view.message ?? undefined}>Couldn't transcribe. Your recording is saved.</Text>
-      <Button title="Retry" icon="RotateCw" small onPress={() => void session.retry()} theme={theme} />
-      <Button title="Download" icon="Download" small kind="ghost" onPress={() => void download()} theme={theme} accessibilityLabel="Download the recording (.wav)" />
+      <Text numberOfLines={1} style={{ ...t.meta, color: c.foreground, flexShrink: 1 }} accessibilityHint={view.message ?? undefined}>{layout.compact ? "Couldn't transcribe. It's saved." : "Couldn't transcribe. Your recording is saved."}</Text>
+      <Button title="Retry" icon="RotateCw" small inRow compact={layout.compact} onPress={() => void session.retry()} theme={theme} />
+      {layout.compact
+        ? <IconButton icon="Download" label="Download the recording (.wav)" onPress={() => void download()} theme={theme} compact />
+        : <Button title="Download" icon="Download" small inRow kind="ghost" onPress={() => void download()} theme={theme} accessibilityLabel="Download the recording (.wav)" />}
       <IconButton icon="X" label="Dismiss (it stays in Settings)" onPress={() => session.dismiss()} theme={theme} compact={layout.compact} />
     </Bar></>;
   }
