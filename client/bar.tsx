@@ -112,18 +112,23 @@ export function useLanding<T extends { phase: string }>(view: T): { shown: T | n
   const last = useRef<T | null>(null);
   const [exit, setExit] = useState<{ view: T; kind: "inserted" | "cancelled" } | null>(null);
   const motion = useRef(new Animated.Value(1)).current;
+  const phase = view.phase;
+  // The last view on screen before idle, for the exit. Kept during render, read by the effect below.
+  if (phase !== "idle") last.current = view;
+  // Keyed on the phase only: an idle view changes often (the line, notes), and re-running this would stop the fade
+  // before it finishes, leaving an invisible bar that still takes the one-tap mic's place (phone renders, 12-15).
   useEffect(() => {
+    if (phase !== "idle") { setExit(null); motion.setValue(1); return; }
     const before = last.current;
-    last.current = view.phase === "idle" ? null : view;
-    if (view.phase !== "idle") { setExit(null); motion.setValue(1); return; }
+    last.current = null;
     if (!before || reduced) return;
     const kind = before.phase === "transcribing" ? "inserted" : "cancelled";
     setExit({ view: before, kind });
     motion.setValue(1);
     const animation = Animated.timing(motion, { toValue: 0, duration: kind === "inserted" ? 260 : 160, delay: kind === "inserted" ? 380 : 0, easing: out(), useNativeDriver: native() });
-    animation.start(({ finished }) => { if (finished) setExit(null); });
+    animation.start(() => setExit(null));
     return () => animation.stop();
-  }, [view]);
+  }, [phase]);
   if (view.phase !== "idle") return { shown: view, landing: null, motion };
   return exit ? { shown: exit.view, landing: exit.kind, motion } : { shown: null, landing: null, motion };
 }

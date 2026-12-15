@@ -48,7 +48,8 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   plugin's own) the text goes in the box with a one-line notice instead. A send that fails puts the text back in the box (`tests/session.test.ts`), and a Retry never sends on its own.
 - **The live bar moves only with data.** The meter is the mic's real levels (`client/wave.ts`), the fill is parts done
   over parts sent; nothing loops on its own, and the meter freezes when the mic stops. Reduced motion stills the glow and
-  the landing. Pieces in `client/bar.tsx`, tested maths in `tests/wave.test.ts`.
+  the landing. A landing runs on a phase change only (`useLanding` keys on `phase`): an idle view changes often, and an
+  effect keyed on the view stopped the fade halfway and left an invisible bar in the one-tap mic's place (12-15). Pieces in `client/bar.tsx`, tested maths in `tests/wave.test.ts`.
 - **Every stop names where the text goes** (`targetKey`, intent send or edit), so the host's line can deliver it; the
   toolbar mic in a chat goes through the footer's pencil. Delivery happens only after `dictation.claim` says ok, in
   `client/line.ts` (`tests/line.test.ts`); a box that can't take the text leaves it in the line, never dropped.
