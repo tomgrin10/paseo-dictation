@@ -230,6 +230,13 @@ export function MicFooter({ theme, host, layout, agentId }: PluginChatFooterItem
   return <View ref={here} style={{ width: "100%", paddingHorizontal: layout.compact ? 8 : 0 }}>
     <Rows entry={entry} items={items} landed={landed} theme={theme} compact={layout.compact} wav={wav} />
     <SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} send={composer ? stopAndSend : null} stop={stopAndEdit} />
+    {/* Phones: Paseo moves the toolbar mic into the model sheet (three taps). Here it's one tap, under the thumb,
+        right above the box; the live bar takes its place while you talk. */}
+    {layout.compact && view.phase === "idle" && composer
+      ? <View style={{ flexDirection: "row", justifyContent: "flex-end", paddingBottom: 6 }}>
+        <IconButton icon="Mic" label="Dictate" onPress={() => { entry.target.current = composer; void session.start(); }} theme={theme} compact />
+      </View>
+      : null}
   </View>;
 }
 
