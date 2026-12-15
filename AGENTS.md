@@ -9,6 +9,11 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   timeout: slow is "transcribing", never "failed". Recordings are deleted only 24 h after their text was inserted (or
   24 h after cancel); failed, interrupted and never-used ones stay until a person or agent deletes them. The client
   keeps each part in IndexedDB until the server acknowledges it. Keep the tests in `tests/core.test.ts` for all of this.
+- **Events trail the state.** `core.get()` changes the moment a recording settles; its event goes out only after
+  `meta.json` is saved, so a poller can read `done` before the `done` event arrives (the 12-15 macOS CI race in
+  `tests/core.test.ts`). Anything that asserts on events subscribes first and awaits the event itself (`watch` in
+  `tests/core.test.ts`, `lineWhere` in `tests/socket.test.ts`), never polls `get()` or sleeps. Events always carry the
+  live state, so the last event is always the final one.
 - **Local only.** No cloud speech provider, no network call with audio, ever (Tom's ruling). `tests/plugin.test.ts`
   fails on `fetch`, `node:http(s)`, `XMLHttpRequest` or `WebSocket` in plugin code.
 - **The engine** is one shared worker process per Paseo home (`server/dictation-core/engine.ts`), never per agent. It

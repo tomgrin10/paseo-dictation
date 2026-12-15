@@ -6,11 +6,16 @@ import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import type { DictationCore } from "./index.ts";
 
-export const SOCKET_VERSION = 1;
+/** 2: `start` takes the caller's own recording id (`recording`); `warm`. */
+export const SOCKET_VERSION = 2;
+/** The same shape the plugin's own client uses for its recording ids (shared/contracts.ts recordingId). */
+const RECORDING_ID = /^[A-Za-z0-9_-]{6,64}$/;
 
 export interface SocketExtras {
   /** The engine's state for the "status" op. */
   status(): Promise<unknown>;
+  /** Loads the model now, so the first part doesn't wait for it. */
+  warm(): Promise<{ ok: boolean; problem: string | null }>;
 }
 
 type Request = { id?: unknown; op?: unknown; [key: string]: unknown };
@@ -28,8 +33,14 @@ async function handle(core: DictationCore, extras: SocketExtras, request: Reques
   switch (request.op) {
     case "hello":
       return { version: SOCKET_VERSION };
-    case "start":
-      return core.start({ source: typeof request.source === "string" ? request.source.slice(0, 40) : "socket" });
+    case "start": {
+      const source = typeof request.source === "string" ? request.source.slice(0, 40) : "socket";
+      if (request.recording === undefined || request.recording === null) return core.start({ source });
+      if (typeof request.recording !== "string" || !RECORDING_ID.test(request.recording)) throw new Error('"recording" must be 6 to 64 letters, digits, "-" or "_"');
+      return core.start({ id: request.recording, source });
+    }
+    case "warm":
+      return extras.warm();
     case "chunk": {
       const pcm = Buffer.from(str(request.pcm, "pcm"), "base64");
       return core.addChunk(str(request.recording, "recording"), int(request.seq, "seq"), new Uint8Array(pcm));
