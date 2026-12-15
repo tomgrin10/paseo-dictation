@@ -1,12 +1,13 @@
 import { strict as assert } from "node:assert";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { DictationService } from "../server/service.ts";
+import { SettingsFile } from "../server/settings-file.ts";
 import { dictationTools } from "../server/tools.ts";
 import { describe, test } from "node:test";
-import { chooseWhere, findThisDevice, isRegistered, isThisDevice, onCopiesChange, registerCopy, RENDEZVOUS_VERSION, type DesktopHost, type DeviceEngine, type RegisteredCopy } from "../client/devices.ts";
+import { chooseWhere, findThisDevice, isRegistered, movedLeftovers, isThisDevice, onCopiesChange, registerCopy, RENDEZVOUS_VERSION, type DesktopHost, type DeviceEngine, type RegisteredCopy } from "../client/devices.ts";
 import { Router } from "../client/route.ts";
 import { DictationSession } from "../client/session.ts";
 import type { DeviceInfo, DictationEventInfo, RecordingSummary, TranscribeOn } from "../shared/contracts.ts";
@@ -197,6 +198,56 @@ describe("transcribing on this device", () => {
     assert.ok(r.box.calls.includes("finish 3"));
   });
 
+  test("after a move, the leftover on the Mac is cancelled once the host is done, so the 24 h cleanup deletes it", async () => {
+    const r = rig();
+    await r.session.start();
+    r.speak(11);
+    await until(() => r.mac.calls.includes("chunk 0"), "first part on the Mac");
+    r.leave();
+    r.speak(3);
+    await r.session.stop();
+    await until(() => r.inserted.length === 1, "text inserted");
+    await until(() => r.box.recs.get("rec123456")!.inserted, "marked inserted on the host");
+    // The Mac's copy comes back; Settings merges both lists and cleans up (client/settings.tsx).
+    registerCopy({ device: MAC, engine: r.mac }, r.scope);
+    const host = (await r.box.list()).recordings.map((rec) => ({ ...rec, ...(r.box.recs.get(rec.id)!.inserted ? { insertedAt: 2 } : {}) }));
+    const leftovers = movedLeftovers(host, (await r.mac.list()).recordings);
+    assert.deepEqual(leftovers, ["rec123456"]);
+    for (const id of leftovers) await r.mac.cancel({ id });
+    assert.equal(r.mac.recs.get("rec123456")!.state, "cancelled");
+    assert.deepEqual(movedLeftovers(host, (await r.mac.list()).recordings), [], "nothing left to cancel");
+  });
+
+  test("leftovers: only when the host finished it, never a recording that lives only on the Mac or is still going", () => {
+    const rec = (id: string, patch: Partial<RecordingSummary> = {}): RecordingSummary => ({ id, createdAt: 1, state: "recording", text: "", seconds: 1, pending: 0, source: "composer", ...patch });
+    const host = [rec("moved1", { state: "done" }), rec("moved2", { state: "transcribing" }), rec("moved3", { state: "failed", insertedAt: 5 })];
+    const mac = [rec("moved1"), rec("moved2"), rec("moved3", { state: "failed" }), rec("maconly", { state: "failed" }), rec("moved1x", { state: "cancelled" })];
+    assert.deepEqual(movedLeftovers(host, mac), ["moved1", "moved3"]);
+    assert.deepEqual(movedLeftovers(host, [rec("moved1", { state: "done", insertedAt: 3 })]), [], "a Mac recording whose own text was used is left alone");
+  });
+
+  test("no Mac copy possible (a phone, a plain browser): Auto runs on the host with no note; This Mac says why", async () => {
+    const base = { copy: null, hostIsThisDevice: false, hostLabel: "dev-box", desktop: null };
+    assert.deepEqual(await chooseWhere({ ...base, setting: "auto" }), { where: "host", copy: null, note: null });
+    assert.deepEqual(await chooseWhere({ ...base, setting: "host" }), { where: "host", copy: null, note: null });
+    assert.match((await chooseWhere({ ...base, setting: "this-device" })).note ?? "", /so this runs on dev-box\.$/);
+    // End to end: a browser without the desktop app, nothing registered.
+    for (const [setting, note] of [["auto", null], ["host", null]] as const) {
+      const r = rig({ setting, desktop: null, withMac: false });
+      await r.session.start();
+      assert.deepEqual(r.router.where("rec123456"), { onDevice: false, label: "dev-box", note }, setting);
+      r.speak(3);
+      await r.session.stop();
+      await until(() => r.inserted.length === 1, "text inserted");
+      assert.equal(r.router.where("rec123456").note, null);
+    }
+    // Auto on the desktop app whose Mac has no Dictation: also silent.
+    const r = rig({ setting: "auto", withMac: false });
+    await r.session.start();
+    assert.equal(r.router.where("rec123456").note, null);
+    await r.session.cancel();
+  });
+
   test("a Mac copy that stops answering (still registered) also moves to the host", async () => {
     const r = rig();
     await r.session.start();
@@ -254,6 +305,40 @@ describe("transcribing on this device", () => {
       const device = service.device();
       assert.equal(device.home, home);
       assert.equal(device.ppid, process.ppid);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test("the settings file keeps keys it doesn't know, merges concurrent updates, and never overwrites a broken file", async () => {
+    const home = await mkdtemp(join(tmpdir(), "dictation-settings-"));
+    const path = join(home, "dictation", "settings.json");
+    try {
+      const file = new SettingsFile(path);
+      assert.deepEqual(await file.read(), {});
+      await file.update({ model: "whisper-turbo", language: { primary: "he", also: ["en"] } });
+      const service = new DictationService({ home, serveSocket: false, engine: { transcribe: async () => "" } });
+      await service.setTranscribeOn("host");
+      assert.deepEqual(JSON.parse(await readFile(path, "utf8")), { model: "whisper-turbo", language: { primary: "he", also: ["en"] }, transcribeOn: "host" }, "Transcribe on doesn't drop the others' keys");
+      // Two callers at once: both keys land.
+      await Promise.all([file.update({ buttons: ["send", "edit"] }), service.settings.update({ futureKey: 1 }), service.setTranscribeOn("auto")]);
+      const merged = await new SettingsFile(path).read();
+      assert.equal(merged.model, "whisper-turbo");
+      assert.equal(merged.transcribeOn, "auto");
+      assert.deepEqual(merged.buttons, ["send", "edit"]);
+      assert.equal(merged.futureKey, 1);
+      await file.update({ futureKey: undefined });
+      assert.equal("futureKey" in (await file.read()), false, "undefined removes a key");
+      assert.deepEqual((await readdir(join(home, "dictation"))).filter((name) => name.endsWith(".tmp")), [], "no temp files left");
+      // A hand-edited, broken file is kept aside, not lost.
+      await writeFile(path, "{ not json");
+      assert.equal(await service.transcribeOn(), "auto");
+      await service.setTranscribeOn("this-device");
+      const names = await readdir(join(home, "dictation"));
+      const aside = names.find((name) => name.startsWith("settings.json.unreadable-"));
+      assert.ok(aside, "the broken file is kept");
+      assert.equal(await readFile(join(home, "dictation", aside!), "utf8"), "{ not json");
+      assert.equal(await service.transcribeOn(), "this-device");
     } finally {
       await rm(home, { recursive: true, force: true });
     }

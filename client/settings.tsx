@@ -6,7 +6,7 @@ import { Text, View } from "react-native";
 import { base64ToBytes } from "../shared/audio.ts";
 import { listRpc, removeRpc, retryRpc, statusRpc, wavRpc, type EngineStatusInfo, type RecordingSummary } from "../shared/contracts.ts";
 import { canRecord } from "./capture";
-import { deviceName, findThisDevice, onCopiesChange, type DeviceEngine, type RegisteredCopy } from "./devices";
+import { deviceName, findThisDevice, movedLeftovers, onCopiesChange, type DeviceEngine, type RegisteredCopy } from "./devices";
 import { Button, errorText, text } from "./kit";
 import { raised, tabular, type Theme } from "./theme";
 import { desktopHost, downloadFile, isWeb } from "./web";
@@ -113,6 +113,14 @@ export function SettingsScreen({ theme, host }: PluginSurfaceProps) {
     ...(device ? (deviceRecordings.data?.recordings ?? []).filter((rec) => !seen.has(rec.id)).map((rec) => ({ rec, api: device.engine as RowApi, where: deviceLabel })) : []),
   ].sort((a, b) => b.rec.createdAt - a.rec.createdAt);
   const refresh = () => { void recordings.refetch(); void deviceRecordings.refetch(); void engine.refetch(); };
+  // A recording that moved to this host leaves its first parts on this computer: once it's done here, cancel the
+  // leftover there so its 24 h cleanup deletes it (best effort; the next refresh tries again).
+  const leftovers = device ? movedLeftovers(hostItems, deviceRecordings.data?.recordings ?? []) : [];
+  const leftoverKey = leftovers.join(",");
+  useEffect(() => {
+    if (!device || !leftovers.length) return;
+    for (const id of leftovers) void device.engine.cancel({ id }).catch(() => undefined);
+  }, [device, leftoverKey]);
   return <View style={{ gap: 20 }}>
     <SettingsSection title="Engine">
       <SettingsRow label={engine.data?.model ?? "Local speech model"} hint={engine.error ? errorText(engine.error) : engineLine(engine.data)} />

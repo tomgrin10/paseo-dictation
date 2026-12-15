@@ -1,5 +1,5 @@
 // Puts the core, the engine and the socket together for this plugin's server.
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { transcribeOn as transcribeOnSchema, type DeviceInfo, type EngineStatusInfo, type RecordingSummary, type TranscribeOn } from "../shared/contracts.ts";
@@ -7,6 +7,7 @@ import { createDictationCore, RETENTION_MS, type DictationCore, type Engine, typ
 import { createWorkerEngine, type EngineTarget, type WorkerEngine } from "./dictation-core/engine.ts";
 import { findSherpa, paseoHome, resolveModel } from "./dictation-core/model.ts";
 import { serveSocket, type SocketServer } from "./dictation-core/socket.ts";
+import { SettingsFile } from "./settings-file.ts";
 
 const SWEEP_MS = 30 * 60_000;
 /** A recording with no new chunk for this long is treated as abandoned for keeping the engine warm. */
@@ -53,6 +54,8 @@ export class DictationService {
   readonly home: string;
   readonly root: string;
   readonly core: DictationCore;
+  /** This plugin's settings file on this host, shared by every setting (server/settings-file.ts). */
+  readonly settings: SettingsFile;
   private readonly engine: Engine & Partial<Pick<WorkerEngine, "status" | "warm" | "unload">>;
   private socket: SocketServer | null = null;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
@@ -74,6 +77,7 @@ export class DictationService {
       ...(launch ? { launch } : {}),
       log: this.log,
     });
+    this.settings = new SettingsFile(join(this.root, "settings.json"));
     this.core = createDictationCore({ root: this.root, engine: this.engine, log: this.log });
   }
 
@@ -151,25 +155,14 @@ export class DictationService {
     return { platform: process.platform, home: this.home, hostname: hostname(), pid: process.pid, ppid: process.ppid };
   }
 
-  /** "Transcribe on" for dictation started from this host's message boxes. Kept in `<root>/settings.json`. */
+  /** "Transcribe on" for dictation started from this host's message boxes (in `settings`). */
   async transcribeOn(): Promise<TranscribeOn> {
-    try {
-      const saved = JSON.parse(await readFile(join(this.root, "settings.json"), "utf8")) as { transcribeOn?: unknown };
-      return transcribeOnSchema.catch("auto").parse(saved.transcribeOn);
-    } catch {
-      return "auto";
-    }
+    return transcribeOnSchema.catch("auto").parse((await this.settings.read()).transcribeOn);
   }
 
   async setTranscribeOn(value: TranscribeOn): Promise<TranscribeOn> {
     const next = transcribeOnSchema.parse(value);
-    await mkdir(this.root, { recursive: true, mode: 0o700 });
-    const path = join(this.root, "settings.json");
-    let saved: Record<string, unknown> = {};
-    try { saved = JSON.parse(await readFile(path, "utf8")); } catch { /* first write */ }
-    const temp = `${path}.${process.pid}.tmp`;
-    await writeFile(temp, `${JSON.stringify({ ...saved, transcribeOn: next }, null, 2)}\n`, { mode: 0o600 });
-    await rename(temp, path);
+    await this.settings.update({ transcribeOn: next });
     return next;
   }
 

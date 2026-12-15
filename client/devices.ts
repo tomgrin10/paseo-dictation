@@ -158,3 +158,13 @@ export async function chooseWhere(input: ChooseInput): Promise<Choice> {
 }
 
 const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
+
+/**
+ * Recordings that moved to the host mid-way leave their first parts on this computer, listed there as interrupted.
+ * Once the host's copy is done (or its text was used), cancelling the leftover lets the normal 24 h cleanup delete it.
+ * Returns the ids to cancel on this computer's copy.
+ */
+export function movedLeftovers(host: readonly RecordingSummary[], device: readonly RecordingSummary[]): string[] {
+  const finished = new Set(host.filter((rec) => rec.state === "done" || rec.insertedAt !== undefined).map((rec) => rec.id));
+  return device.filter((rec) => finished.has(rec.id) && rec.state !== "cancelled" && rec.insertedAt === undefined).map((rec) => rec.id);
+}

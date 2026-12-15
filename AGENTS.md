@@ -35,7 +35,14 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   client keeps every part, and if that copy goes away or stops answering, every part is sent to the host and it
   finishes there. Retry, Download and Delete go to the copy that holds the recording; Settings merges both lists.
   "Transcribe on" (`auto` | `this-device` | `host`) lives in `<PASEO_HOME>/dictation/settings.json` on the message
-  box's host: `dictation.transcribe_on.get/set` and the `dictation_transcribe_on` agent tool.
+  box's host: `dictation.transcribe_on.get/set` and the `dictation_transcribe_on` agent tool. In the UI the host is
+  always named by its Paseo label (`dev-box`), never the word "Host"; `host` is only the stored value. A note shows only
+  when the person chose This Mac or the Mac's copy left mid-recording; Auto falls back silently. A recording that moved
+  leaves its first parts on the Mac: Settings cancels that leftover once the host's copy is done (`movedLeftovers`),
+  so the 24 h cleanup deletes it.
+- **Settings file**: every plugin setting goes through `server/settings-file.ts` (`SettingsFile.read()`,
+  `update(patch)`): it keeps keys it doesn't know, serializes writes, writes atomically (tmp, fsync, rename) and keeps
+  an unreadable file aside instead of overwriting it.
 - Shortcut: `Mod+Alt+D`, Escape cancels while recording. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
   it over; the harness checked); users can swap them in Settings → Shortcuts.
 - Every action a person has (Retry, Download, Delete, status) is also an agent tool (`server/tools.ts`).

@@ -29,11 +29,13 @@ app, pick your Mac's own host and run the same install there. Then dictation is 
 speech model your Mac's Paseo downloaded, and the bar says "on this Mac". The audio goes from the app to your Mac's own
 Paseo; it never goes over the network to the other host.
 
-"Transcribe on" decides where it runs:
+"Transcribe on" decides where it runs. The choices name the workspace's host by its Paseo label, for example
+`dev-box`:
 
-- **Auto** (the default): on your Mac when its Paseo has Dictation and a speech model ready, otherwise on the host.
-- **This Mac**: on your Mac. When it can't, the bar says why in plain words and the host does it.
-- **Host**: always on the workspace's host.
+- **Auto** (the default): on your Mac when its Paseo has Dictation and a speech model ready, otherwise on dev-box.
+  Where no Mac copy is possible (a phone, a browser), it just runs on dev-box, with no note.
+- **This Mac**: on your Mac. When it can't, the bar says why in plain words and dev-box does it.
+- **dev-box**: always on the workspace's host.
 
 If your Mac's copy goes away mid-recording (a reload, sleep, an uninstall), the rest of the recording finishes on the
 host with every part, so nothing is lost. Settings → Dictation lists the recordings from both places, and Retry,
