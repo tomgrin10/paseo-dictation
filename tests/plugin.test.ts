@@ -80,17 +80,20 @@ describe("plugin", () => {
   test("the service runs end to end with a stand-in engine, and its status names the problem when there's no model", async () => {
     const home = await mkdtemp(join(tmpdir(), "dictation-service-"));
     const service = new DictationService({ home, serveSocket: true, engine: { transcribe: async () => "hello" } });
-    await service.start();
-    const rec = await service.core.start({ id: "abcdef1234" });
-    await service.core.addChunk(rec.id, 0, new Uint8Array(32));
-    await service.core.finish(rec.id, 1);
-    for (let i = 0; i < 200 && service.core.get(rec.id)?.state !== "done"; i++) await new Promise((r) => setTimeout(r, 5));
-    assert.equal(service.require(rec.id).text, "hello");
-    const status = await service.status();
-    assert.match(status.problem ?? "", /No local speech model/);
-    assert.ok(status.socket?.endsWith("engine.sock"));
-    assert.ok((await service.exportWav(rec.id)).endsWith(".wav"));
-    await service.stop();
+    try {
+      await service.start();
+      const rec = await service.core.start({ id: "abcdef1234" });
+      await service.core.addChunk(rec.id, 0, new Uint8Array(32).fill(7));
+      await service.core.finish(rec.id, 1);
+      for (let i = 0; i < 200 && service.core.get(rec.id)?.state !== "done"; i++) await new Promise((r) => setTimeout(r, 5));
+      assert.equal(service.require(rec.id).text, "hello");
+      const status = await service.status();
+      assert.match(status.problem ?? "", /No local speech model/);
+      assert.ok(status.socket?.endsWith("engine.sock"));
+      assert.ok((await service.exportWav(rec.id)).endsWith(".wav"));
+    } finally {
+      await service.stop();
+    }
     await rm(home, { recursive: true, force: true });
   });
 });

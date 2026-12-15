@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { pcm16ToWav } from "../../shared/audio.ts";
+import { isSilent, pcm16ToWav } from "../../shared/audio.ts";
 
 export type RecordingState = "recording" | "transcribing" | "done" | "failed" | "cancelled";
 export type ChunkState = "pending" | "done" | "failed";
@@ -178,7 +178,7 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
         try {
           const pcm = new Uint8Array(await readFile(join(dirOf(rec.id), chunkFile(chunk.seq))));
           chunk.attempts++;
-          const text = await options.engine.transcribe(pcm);
+          const text = isSilent(pcm) ? "" : await options.engine.transcribe(pcm);
           if (closed) return;
           if (!recordings.has(rec.id)) continue;
           chunk.text = text.trim();

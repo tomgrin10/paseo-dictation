@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, test } from "node:test";
-import { ChunkCutter, floatToPcm16, pcm16ToWav, resampleTo16k, SAMPLE_RATE } from "../shared/audio.ts";
+import { ChunkCutter, floatToPcm16, isSilent, pcm16ToWav, resampleTo16k, SAMPLE_RATE } from "../shared/audio.ts";
 
 const tone = (seconds: number, amplitude: number, rate = SAMPLE_RATE) => {
   const out = new Float32Array(Math.round(seconds * rate));
@@ -16,6 +16,16 @@ const join = (...parts: Float32Array[]) => {
 };
 
 describe("audio", () => {
+  test("silence is silent, speech isn't", () => {
+    const bytes = (f: Float32Array) => new Uint8Array(floatToPcm16(f).buffer);
+    assert.equal(isSilent(new Uint8Array(32_000)), true, "digital silence");
+    const hiss = new Float32Array(16_000).map((_, i) => (i % 2 ? 0.003 : -0.003));
+    assert.equal(isSilent(bytes(hiss)), true, "a quiet room");
+    const speech = new Float32Array(16_000);
+    speech.set(tone(0.2, 0.05), 8_000);
+    assert.equal(isSilent(bytes(speech)), false, "a short quiet word in the middle");
+  });
+
   test("resamples 48 kHz to 16 kHz with the right length", () => {
     const out = resampleTo16k(tone(1, 0.5, 48_000), 48_000);
     assert.equal(out.length, 16_000);

@@ -50,6 +50,16 @@ afterEach(async () => {
 });
 
 describe("recordings", () => {
+  test("a silent part never reaches the engine (Whisper makes up words for silence)", async () => {
+    const rec = await core.start();
+    await core.addChunk(rec.id, 0, pcm(3200, 7));
+    await core.addChunk(rec.id, 1, new Uint8Array(32_000));
+    await core.finish(rec.id, 2);
+    await until(() => core.get(rec.id)?.state === "done", "done");
+    assert.deepEqual(engine.calls, [7]);
+    assert.equal(core.get(rec.id)?.text, "word7");
+  });
+
   test("a chunk is on disk before the engine sees it", async () => {
     const release = engine.hold();
     const rec = await core.start();

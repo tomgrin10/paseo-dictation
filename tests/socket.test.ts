@@ -56,7 +56,7 @@ describe("socket", () => {
     const rec = await call("start", { source: "follow-up" });
     assert.equal(rec.source, "follow-up");
     await call("watch", { recording: rec.id });
-    await call("chunk", { recording: rec.id, seq: 0, pcm: Buffer.alloc(8).toString("base64") });
+    await call("chunk", { recording: rec.id, seq: 0, pcm: Buffer.alloc(8, 7).toString("base64") });
     await call("finish", { recording: rec.id, total: 1 });
     for (let i = 0; i < 200 && !lines.some((line) => line.event?.state === "done"); i++) await new Promise((r) => setTimeout(r, 5));
     const done = lines.find((line) => line.event?.state === "done");

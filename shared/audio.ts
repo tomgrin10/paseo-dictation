@@ -66,6 +66,23 @@ function rms(samples: Float32Array, from: number, to: number): number {
   return Math.sqrt(sum / Math.max(1, to - from));
 }
 
+/** Below this, a 100 ms window is room noise, not speech (about -44 dBFS). */
+const SILENT_RMS = 0.006;
+
+/**
+ * True when no 100 ms window of the PCM16 part rises above room noise. Whisper makes up text for silence ("Thank
+ * you."), so silent parts never reach the engine.
+ */
+export function isSilent(pcm: Uint8Array): boolean {
+  const bytes = pcm.byteOffset % 2 ? pcm.slice() : pcm;
+  const samples = pcm16ToFloat(new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2)));
+  const window = SAMPLE_RATE / 10;
+  for (let at = 0; at < samples.length; at += window) {
+    if (rms(samples, at, Math.min(samples.length, at + window)) >= SILENT_RMS) return false;
+  }
+  return true;
+}
+
 /**
  * Cuts 16 kHz audio into chunks for transcription while recording: at the first pause after
  * CHUNK_MIN_SECONDS, or at CHUNK_MAX_SECONDS. Cutting at a pause keeps words whole, so each chunk

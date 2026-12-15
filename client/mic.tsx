@@ -194,7 +194,7 @@ function SessionBar({ entry, view, wav, theme, layout }: { entry: Shared; view: 
   if (view.phase === "failed") {
     return <>{watch}<Bar theme={theme} tone={c.statusWarning}>
       <Icon name="TriangleAlert" size={14} color={c.statusWarning} />
-      <Text numberOfLines={1} style={{ ...t.meta, color: c.foreground, flexShrink: 1 }} accessibilityHint={view.message ?? undefined}>{layout.compact ? "Couldn't transcribe. It's saved." : "Couldn't transcribe. Your recording is saved."}</Text>
+      <Text numberOfLines={1} style={{ ...t.meta, color: c.foreground, flexShrink: 1 }} accessibilityHint={view.message ?? undefined}>{layout.compact ? "Couldn't transcribe" : "Couldn't transcribe. Your recording is saved."}</Text>
       <Button title="Retry" icon="RotateCw" small inRow compact={layout.compact} onPress={() => void session.retry()} theme={theme} />
       {layout.compact
         ? <IconButton icon="Download" label="Download the recording (.wav)" onPress={() => void download()} theme={theme} compact />
