@@ -150,7 +150,7 @@ export const CATALOG: CatalogEntry[] = [
 
 CATALOG.push({
   id: "ivrit-zipformer-he", label: "Hebrew (ivrit.ai)", family: "online_transducer",
-  description: "Hebrew only. Small and fast; pairs with Whisper for Hebrew + English.",
+  description: "Small and fast; pairs with Whisper for Hebrew + English.",
   files: { encoder: "encoder.int8.onnx", decoder: "decoder.int8.onnx", joiner: "joiner.int8.onnx", tokens: "tokens.txt" },
   folder: "ivrit-zipformer2-66m-streaming-he", handles: ["he"], choices: only("he"), bytes: 72_316_960,
   source: { files: [
