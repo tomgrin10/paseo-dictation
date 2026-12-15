@@ -10,7 +10,7 @@ import { useReducedMotion, Spinner } from "./motion";
 import { DictationSession, type SendResult, type SessionApi, type SessionView } from "./session";
 import { clock, joinPrompt, tail } from "./text";
 import { tabular, withAlpha, type Theme } from "./theme";
-import { captureEnter, downloadFile, mirror, paneHasAttachments } from "./web";
+import { canSaveFiles, captureEnter, downloadFile, mirror, paneHasAttachments } from "./web";
 
 export const TOGGLE_ACTION = "toggle";
 export const CANCEL_ACTION = "cancel";
@@ -232,7 +232,7 @@ function SessionBar({ entry, view, wav, theme, layout, send }: { entry: Shared; 
       <Icon name="TriangleAlert" size={14} color={c.statusWarning} />
       <Text numberOfLines={1} style={{ ...t.meta, color: c.foreground, flexShrink: 1 }} accessibilityHint={view.message ?? undefined}>{layout.compact ? "Couldn't transcribe" : "Couldn't transcribe. Your recording is saved."}</Text>
       <Button title="Retry" icon="RotateCw" small inRow compact={layout.compact} onPress={() => void session.retry()} theme={theme} />
-      {layout.compact
+      {!canSaveFiles() ? null : layout.compact
         ? <IconButton icon="Download" label="Download the recording (.wav)" onPress={() => void download()} theme={theme} compact />
         : <Button title="Download" icon="Download" small inRow kind="ghost" onPress={() => void download()} theme={theme} accessibilityLabel="Download the recording (.wav)" />}
       <IconButton icon="X" label="Dismiss (it stays in Settings)" onPress={() => session.dismiss()} theme={theme} compact={layout.compact} />
