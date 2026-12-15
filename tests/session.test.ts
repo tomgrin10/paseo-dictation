@@ -7,7 +7,7 @@ const summary = (id: string, patch: Partial<RecordingSummary> = {}): RecordingSu
 const wait = () => new Promise((resolve) => setTimeout(resolve, 5));
 async function until(check: () => boolean) { for (let i = 0; i < 300; i++) { if (check()) return; await wait(); } throw new Error("timed out"); }
 
-function harness(options: { chunkFailures?: number; micError?: Error; insert?: boolean; queue?: boolean; ids?: string[] } = {}) {
+function harness(options: { chunkFailures?: number; micError?: Error; insert?: boolean; queue?: boolean | ((id: string) => boolean); ids?: string[] } = {}) {
   const calls: string[] = [];
   const sent: number[] = [];
   const mirrored = new Set<string>();
@@ -62,6 +62,41 @@ describe("dictation session", () => {
     assert.deepEqual(h.sent, [0, 1], "the first's parts kept retrying until the host had them");
     assert.equal(h.mirrored.size, 0);
     assert.deepEqual(h.inserted, [], "the line delivers it (claim), not the session");
+  });
+
+
+  test("queue mode, a recording on this Mac: the session waits for its text and puts it in the box itself", async () => {
+    // Until the Mac copy's line is watched (rendezvous v2), its recordings take the direct path; a host one still
+    // goes to the line. Nothing is left stranded in Settings.
+    const onMac = new Set(["recMac0001"]);
+    const h = harness({ queue: (id) => !onMac.has(id), ids: ["recMac0001", "recHost001"] });
+    await h.session.start();
+    h.speak(3);
+    const stopped = h.session.stop({ intent: "edit", target: "agent:dev-box:a1" });
+    await stopped;
+    assert.equal(h.session.state.phase, "transcribing", "it waits for the text, like before the queue");
+    await h.session.start();
+    assert.equal(h.session.state.id, "recMac0001", "a new start waits until this text is in, so it can't be stranded");
+    h.session.apply({ id: "recMac0001", state: "done", text: "from the Mac", pending: 0 });
+    assert.deepEqual(h.inserted, ["from the Mac"]);
+    assert.equal(h.session.state.phase, "idle");
+    await h.session.start();
+    h.speak(3);
+    await h.session.stop({ intent: "edit", target: "agent:dev-box:a1" });
+    assert.equal(h.session.state.phase, "idle", "a host recording still goes to the line");
+    assert.deepEqual(h.inserted, ["from the Mac"]);
+  });
+
+  test("queue mode, a recording on this Mac with Send: it's sent, not dropped in the box", async () => {
+    const sent: string[] = [];
+    const h = harness({ queue: () => false });
+    await h.session.start();
+    h.speak(3);
+    await h.session.stop({ intent: "send", target: "agent:dev-box:a1", send: async (text) => { sent.push(text); return { sent: true }; } });
+    h.session.apply({ id: "rec123456", state: "done", text: "send me", pending: 0 });
+    await until(() => sent.length === 1);
+    assert.deepEqual(sent, ["send me"]);
+    assert.deepEqual(h.inserted, []);
   });
 
 

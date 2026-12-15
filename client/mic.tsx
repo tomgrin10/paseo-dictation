@@ -101,7 +101,8 @@ function sharedFor(hostId: string): Shared {
   session = new DictationSession({
     host: hostId,
     // Stopped recordings go to the host's line: you can record the next one at once, and the line delivers in order.
-    queue: true,
+    // One on this Mac's copy waits for its text and puts it in itself (#7's path) until that copy's line is watched.
+    queue: (id) => !router.where(id).onDevice,
     api: router,
     openMic,
     mirror,
@@ -335,7 +336,8 @@ export function MicFooter({ theme, host, layout, agentId }: Pick<PluginChatFoote
   };
   const { items, landed } = useLine(entry, target, { send, insert: (value) => insertInto(box.current, value) });
   // Where the text goes is fixed when you stop; the line delivers it, in order, while you record the next one.
-  const stopAndSend = () => { void session.stop({ intent: "send", target }); };
+  // `send` is for a recording on this Mac, which sends its own text (the line does it for the host's).
+  const stopAndSend = () => { void session.stop({ intent: "send", target, send }); };
   const stopAndEdit = () => { void session.stop({ intent: "edit", target }); };
   entry.chatStop.current = stopAndEdit;
   useEffect(() => () => { if (entry.chatStop.current === stopAndEdit) entry.chatStop.current = null; });

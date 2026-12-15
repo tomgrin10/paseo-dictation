@@ -71,9 +71,10 @@ export interface SessionDeps {
   /**
    * The recording queue: stop() hands the recording to the host's line (saved, transcribed in order, delivered by
    * whoever claims it: dictation.queue-watch / dictation.claim) and the session is free for the next one at once.
-   * Without it, stop() waits for the text and inserts it, as before.
+   * Without it, stop() waits for the text and inserts it, as before. A function decides per recording: one on this
+   * Mac's copy takes the direct path until that copy's line is watched too (rendezvous v2).
    */
-  queue?: boolean;
+  queue?: boolean | ((id: string) => boolean);
 }
 
 const IDLE: SessionView = { phase: "idle", id: null, text: "", seconds: 0, level: 0, levels: [], parts: 0, pending: 0, message: null, saved: true, sending: false, sendFailed: false };
@@ -113,9 +114,15 @@ export class DictationSession {
   get busy(): boolean { return this.view.phase === "starting" || this.view.phase === "recording" || this.view.phase === "transcribing"; }
   /** Recording now (the mic is open or opening): the only thing that blocks a new start in queue mode. */
   get live(): boolean { return this.view.phase === "starting" || this.view.phase === "recording"; }
+  /** Whether this recording goes to the line (queue mode) or waits for its text here (the direct path). */
+  private queued(id: string): boolean {
+    const queue = this.deps.queue;
+    return typeof queue === "function" ? queue(id) : Boolean(queue);
+  }
 
   async start(): Promise<void> {
-    if (this.deps.queue ? this.live : this.busy) return;
+    // Queue mode: only a live recording blocks, or a direct one still waiting for its text (its text has no line).
+    if (this.deps.queue ? this.live || (this.view.phase === "transcribing" && this.view.id !== null && !this.queued(this.view.id)) : this.busy) return;
     const generation = ++this.generation;
     const id = (this.deps.newId ?? randomId)();
     this.cutter = new ChunkCutter();
@@ -196,7 +203,7 @@ export class DictationSession {
     if (rest && rest.length > 1600) this.send(rest, true);
     const id = this.view.id!;
     const total = this.seq;
-    if (this.deps.queue) {
+    if (this.queued(id)) {
       // The line has it from here: parts keep uploading in order (each already in IndexedDB), and the mic is free.
       const uploads = this.uploads;
       this.track.handedOff = true;
