@@ -125,3 +125,19 @@ export function paneHasAttachments(node: unknown): boolean {
   }
   return false;
 }
+
+/**
+ * The width of the composer's pill rail around `node` (Paseo's content-width track: the nearest ancestor with a
+ * max-width), kept current with a ResizeObserver. The rail wraps each item in content-sized elements, so a plugin
+ * can't fill it with a percentage. Returns a cleanup; calls nothing off the web.
+ */
+export function watchRailWidth(node: unknown, onWidth: (width: number) => void): () => void {
+  if (!isWeb || !node || !g.ResizeObserver || !g.getComputedStyle) return () => undefined;
+  let rail: Any = (node as Any).parentElement;
+  while (rail && rail !== g.document.body && g.getComputedStyle(rail).maxWidth === "none") rail = rail.parentElement;
+  if (!rail || rail === g.document.body) return () => undefined;
+  const observer = new g.ResizeObserver(() => onWidth(rail.clientWidth));
+  observer.observe(rail);
+  onWidth(rail.clientWidth);
+  return () => observer.disconnect();
+}

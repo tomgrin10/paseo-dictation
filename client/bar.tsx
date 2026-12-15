@@ -53,7 +53,7 @@ export function LevelDot({ theme, level, live }: { theme: Theme; level: number; 
  * The bar's shell: one capsule above the message box (or in the toolbar where there's no footer).
  * While listening a soft edge light follows your voice; otherwise it's a plain raised surface.
  */
-export function Shell({ theme, tone, level = 0, compact, children }: { theme: Theme; tone: Tone; level?: number; compact: boolean; children: ReactNode }) {
+export function Shell({ theme, tone, level = 0, compact, stacked = false, children }: { theme: Theme; tone: Tone; level?: number; compact: boolean; /** Phones: two lines, the live line on top and the actions under it. */ stacked?: boolean; children: ReactNode }) {
   const c = theme.colors;
   const reduced = useReducedMotion();
   const light = isLight(c);
@@ -62,7 +62,8 @@ export function Shell({ theme, tone, level = 0, compact, children }: { theme: Th
   const glow = tone === "live" && !reduced ? `, 0px 0px ${Math.round(6 + Math.min(1, level * 1.6) * 14)}px 0px ${withAlpha(c.statusDanger, light ? 0.1 : 0.16)}` : "";
   const lift = light ? ", 0px 1px 2px -1px rgba(0, 0, 0, 0.08), 0px 4px 12px -2px rgba(0, 0, 0, 0.06)" : ", 0px 4px 14px -4px rgba(0, 0, 0, 0.5)";
   return <View style={{
-    flexDirection: "row", alignItems: "center", gap: compact ? 8 : 10, minHeight: compact ? 44 : 40, paddingLeft: 12, paddingRight: 4,
+    flexDirection: stacked ? "column" : "row", alignItems: stacked ? "stretch" : "center", gap: stacked ? 2 : compact ? 8 : 10,
+    minHeight: compact ? 44 : 40, paddingLeft: 12, paddingRight: 4, paddingVertical: stacked ? 4 : 0,
     borderRadius: compact ? 14 : 12, backgroundColor: c.surface1, flexShrink: 1, minWidth: 0, width: "100%",
     boxShadow: `0px 0px 0px 1px ${edge}${lift}${glow}`,
   } as ViewStyle}>

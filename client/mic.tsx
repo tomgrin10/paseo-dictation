@@ -1,7 +1,7 @@
 import { useActionHandler, useActionScope, useComposer, useComposers, usePaseo, useRpc, useSubscription, type AgentRef, type PluginChatFooterItemProps, type PluginComposer, type PluginComposerItemProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef, useSyncExternalStore } from "react";
-import { Animated, Text, View } from "react-native";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Animated, Text, useWindowDimensions, View } from "react-native";
 import { base64ToBytes } from "../shared/audio.ts";
 import { cancelRpc, chunkRpc, claimRpc, fallbackRpc, finishRpc, insertedRpc, parkRpc, queueRpc, queueSubscription, retryRpc, startRpc, targetKey, warmRpc, watchSubscription, wavRpc, type DictationEventInfo, type QueueItem } from "../shared/contracts.ts";
 import { canRecord, openMic } from "./capture";
@@ -13,7 +13,7 @@ import { doneFraction } from "./wave.ts";
 import { DictationSession, randomId, type SendResult, type SessionApi, type SessionView } from "./session";
 import { clock, joinPrompt } from "./text";
 import { withAlpha, type Theme } from "./theme";
-import { downloadFile, mirror, paneHasAttachments } from "./web";
+import { downloadFile, mirror, paneHasAttachments, watchRailWidth } from "./web";
 
 export const TOGGLE_ACTION = "toggle";
 export const CANCEL_ACTION = "cancel";
@@ -242,8 +242,13 @@ export function MicFooter({ theme, host, layout, agentId }: Pick<PluginChatFoote
   }, { enabled: canRecord() && Boolean(composer) });
   useActionHandler(CANCEL_ACTION, () => { void session.cancel(); }, { scope, enabled: live });
   if (!canRecord()) return null;
+  // The pill rail sizes items to their content: take the rail's width, or the window's less its 16px sides.
+  const windowWidth = useWindowDimensions().width;
+  const [rail, setRail] = useState<number | null>(null);
+  useEffect(() => watchRailWidth(here.current, setRail), []);
+  const width = rail ?? Math.max(240, windowWidth - 32);
   // Always mounted (it has no size while idle): Send looks for attachments from here.
-  return <View ref={here} style={{ width: "100%", paddingHorizontal: layout.compact ? 8 : 0 }}>
+  return <View ref={here} style={{ width }}>
     <Notes theme={theme} notes={notesFor(view, session)} compact={layout.compact} />
     <Rows entry={entry} items={items} landed={landed} theme={theme} compact={layout.compact} wav={wav} />
     <SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} send={composer ? stopAndSend : null} stop={stopAndEdit} />
@@ -284,24 +289,31 @@ function BarBody({ entry, view, wav, theme, layout, inline = false, send, stop, 
 
   if (view.phase === "starting" || view.phase === "recording") {
     const live = view.phase === "recording" && !landing;
-    return <>{watch}<Landing motion={motion} landing={landing}><Shell theme={theme} tone="live" level={live ? view.level : 0} compact={compact}>
+    const offline = (view as SessionView & Mobile).offline;
+    // Phones get two lines: what you're saying on top, the actions under your thumb (44pt each).
+    const stacked = compact && !inline;
+    const line = <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 8 : 10, minHeight: stacked ? 36 : undefined, flex: stacked ? undefined : 1, minWidth: 0 }}>
       <LevelDot theme={theme} level={view.level} live={live} />
-      <Meter theme={theme} levels={live ? view.levels : []} count={bars} tone="live" />
+      <Meter theme={theme} levels={live ? view.levels : []} count={stacked ? 14 : bars} tone="live" />
       <Clock theme={theme} value={clock(view.seconds)} />
       <View accessibilityLiveRegion="polite" style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>
-        {(view as SessionView & Mobile).offline ? <Icon name="CloudOff" size={12} color={c.foregroundMuted} /> : null}
-        <LiveWords theme={theme} value={(view as SessionView & Mobile).offline ? OFFLINE_LIVE : view.message ?? view.text} max={inline || compact ? 40 : 96} placeholder={view.phase === "starting" ? "Starting the mic…" : "Listening…"} />
+        {offline ? <Icon name="CloudOff" size={12} color={c.foregroundMuted} /> : null}
+        <LiveWords theme={theme} value={offline ? OFFLINE_LIVE : view.message ?? view.text} max={inline || compact ? 40 : 96} placeholder={view.phase === "starting" ? "Starting the mic…" : "Listening…"} />
       </View>
+    </View>;
+    const actions = send
+      ? <>
+        <IconButton icon="Pencil" label="Stop and insert the text to edit" onPress={stop} theme={theme} compact={compact} />
+        <Button title="Send" icon="ArrowUp" kind="primary" small inRow compact={compact} trailing="↵" onPress={send} theme={theme} accessibilityLabel="Stop and send" />
+      </>
+      : <Button title="Insert" icon="Pencil" kind="primary" small inRow compact={compact} onPress={stop} theme={theme} accessibilityLabel="Stop and insert the text to edit" />;
+    const cancel = <IconButton icon="X" label="Cancel dictation" onPress={() => void session.cancel()} theme={theme} compact={compact} />;
+    return <>{watch}<Landing motion={motion} landing={landing}><Shell theme={theme} tone="live" level={live ? view.level : 0} compact={compact} stacked={stacked}>
+      {line}
       {slot}
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-        <IconButton icon="X" label="Cancel dictation" onPress={() => void session.cancel()} theme={theme} compact={compact} />
-        {send
-          ? <>
-            <IconButton icon="Pencil" label="Stop and insert the text to edit" onPress={stop} theme={theme} compact={compact} />
-            <Button title="Send" icon="ArrowUp" kind="primary" small inRow compact={compact} trailing="↵" onPress={send} theme={theme} accessibilityLabel="Stop and send" />
-          </>
-          : <Button title="Insert" icon="Pencil" kind="primary" small inRow compact={compact} onPress={stop} theme={theme} accessibilityLabel="Stop and insert the text to edit" />}
-      </View>
+      {stacked
+        ? <View style={{ flexDirection: "row", alignItems: "center", marginLeft: -12 }}>{cancel}<View style={{ flex: 1 }} />{actions}</View>
+        : <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>{cancel}{actions}</View>}
     </Shell></Landing></>;
   }
 
