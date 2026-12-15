@@ -256,6 +256,32 @@ describe("whisper tokens that split a letter", () => {
   });
 });
 
+// Stand-ins for Hebrew + English routing: "Whisper" answers by part length (as sherpa would with the worker's byte
+// tokens), the streaming "helper" always answers HELPER_TEXT.
+const HELPER_TEXT = "עברית מהמודל העברי";
+const ROUTING_SHERPA = String.raw`
+const WHISPER_SAYS = {
+  1000: "שלום לכולם",
+  2000: "مرحبا بالعالم",
+  3000: "Hello everyone",
+  4000: "תפתח pull request חדש",
+  5000: "123",
+  6000: "",
+};
+const asByteTokens = (text) => Array.from(Buffer.from(text, "utf8"), (b) => String.fromCodePoint(0xe000 + b)).join("");
+class OfflineRecognizer {
+  createStream() { const stream = { n: 0, acceptWaveform(w) { if (!stream.n) stream.n = w.samples.length; } }; return stream; }
+  decode(stream) { this.n = stream.n - 16000 * 10; } // the worker adds 10 s of silence to every Whisper part
+  getResult() { return { text: asByteTokens(WHISPER_SAYS[this.n] ?? "?") }; }
+}
+class OnlineRecognizer {
+  createStream() { return { acceptWaveform() {}, inputFinished() {} }; }
+  isReady() { return false; }
+  decode() {}
+  getResult() { return { text: ${JSON.stringify(HELPER_TEXT)} }; }
+}
+module.exports = { OfflineRecognizer, OnlineRecognizer };
+`.replace("${JSON.stringify(HELPER_TEXT)}", JSON.stringify(HELPER_TEXT));
 // Whisper fills silence with standalone dots ("The end. … … …"), and every Whisper part ends in silence: the worker
 // pads it (see "whisper token cap"). Seen on a phone render of the sample clip.
 describe("whisper dots over silence", () => {
@@ -323,6 +349,50 @@ describe("model choice", () => {
     assert.equal(whisperLanguage("en"), "en");
     assert.equal(whisperLanguage("english, hebrew"), "");
     assert.equal(whisperLanguage(undefined), "");
+  });
+});
+
+describe("Hebrew + English routing", () => {
+  const part = (samples: number) => new Uint8Array(new Int16Array(samples).fill(500).buffer);
+  async function setup(withHelper: boolean) {
+    const whisperDir = join(dir, "routing-whisper");
+    const helperDir = join(dir, "routing-helper");
+    await mkdir(whisperDir, { recursive: true });
+    await mkdir(helperDir, { recursive: true });
+    await writeFile(join(whisperDir, "tokens.txt"), `${Buffer.from("a").toString("base64")} 0\n`);
+    await writeFile(join(helperDir, "tokens.txt"), "a 0\n");
+    const fake = join(dir, "routing-sherpa.cjs");
+    await writeFile(fake, ROUTING_SHERPA);
+    const spec = { id: "whisper-turbo", label: "Whisper Turbo", family: "whisper" as const, dir: whisperDir, files: { encoder: "e", decoder: "d", tokens: "tokens.txt" } };
+    const helper = { id: "ivrit-zipformer-he", label: "Hebrew (ivrit.ai)", family: "online_transducer" as const, dir: helperDir, files: { encoder: "e", decoder: "d", joiner: "j", tokens: "tokens.txt" }, route: "non-latin" };
+    return createWorkerEngine({ dir: join(dir, "routing-data"), target: () => ({ spec, language: "", sherpa: fake, helper: withHelper ? helper : null }) });
+  }
+  test("a part Whisper heard as Hebrew is decoded by the Hebrew model", async () => {
+    const engine = await setup(true);
+    try { assert.equal(await engine.transcribe(part(1000)), HELPER_TEXT); } finally { engine.unload(); }
+  });
+  test("Hebrew that Whisper wrote as Arabic still goes to the Hebrew model", async () => {
+    const engine = await setup(true);
+    try { assert.equal(await engine.transcribe(part(2000)), HELPER_TEXT); } finally { engine.unload(); }
+  });
+  test("English stays Whisper's", async () => {
+    const engine = await setup(true);
+    try { assert.equal(await engine.transcribe(part(3000)), "Hello everyone"); } finally { engine.unload(); }
+  });
+  test("an English word inside Hebrew keeps Whisper's text, so the English isn't lost", async () => {
+    const engine = await setup(true);
+    try { assert.equal(await engine.transcribe(part(4000)), "תפתח pull request חדש"); } finally { engine.unload(); }
+  });
+  test("no letters (digits, or nothing) stays Whisper's", async () => {
+    const engine = await setup(true);
+    try {
+      assert.equal(await engine.transcribe(part(5000)), "123");
+      assert.equal(await engine.transcribe(part(6000)), "");
+    } finally { engine.unload(); }
+  });
+  test("without the helper downloaded, Whisper's text is used as is", async () => {
+    const engine = await setup(false);
+    try { assert.equal(await engine.transcribe(part(1000)), "שלום לכולם"); } finally { engine.unload(); }
   });
 });
 

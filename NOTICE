@@ -1,0 +1,13 @@
+Dictation (paseo-dictation)
+Copyright 2026 Tom Gringauz. Licensed under the MIT License (see LICENSE).
+
+This plugin can download and run third-party speech models. They are not part of this package; the plugin fetches
+them unchanged from their publishers when you pick them.
+
+zipformer2-66m-streaming-he
+  Hebrew speech recognition, used for the Hebrew + English language choice.
+  By Yakov Kolani (https://huggingface.co/thewh1teagle/zipformer2-66m-streaming-he), published by ivrit.ai
+  (https://huggingface.co/ivrit-ai/zipformer2-66m-streaming-he), files from revision
+  ee769a2a13b887f91572eec349458bfb0fe79e7a, folder sherpa-onnx/.
+  License: Creative Commons Attribution 4.0 International (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/
+  No changes were made to the model files.
