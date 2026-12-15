@@ -141,7 +141,7 @@ export const CATALOG: CatalogEntry[] = [
   },
   {
     id: "sense-voice-int8", label: "SenseVoice", family: "sense_voice", files: { model: "model.int8.onnx", tokens: "tokens.txt" }, paseo: true,
-    description: "Chinese, Cantonese, English, Japanese and Korean.",
+    description: "Fast, and works out which of its languages you speak.",
     handles: ["zh", "yue", "en", "ja", "ko"],
     choices: [{ id: "auto", code: "auto", covers: ["zh", "yue", "en", "ja", "ko"] }, ...["zh", "yue", "en", "ja", "ko"].map((code) => ({ id: code, code, covers: [code] }))],
     ...release("sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09", 165_783_878, "7305f7905bfcf77fa0b39388a313f3da35c68d971661a65475b56fb2162c8e63"),
