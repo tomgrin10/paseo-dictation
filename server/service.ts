@@ -1,7 +1,8 @@
 // Puts the core, the engine and the socket together for this plugin's server.
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import { join } from "node:path";
-import type { EngineStatusInfo, RecordingSummary } from "../shared/contracts.ts";
+import { transcribeOn as transcribeOnSchema, type DeviceInfo, type EngineStatusInfo, type RecordingSummary, type TranscribeOn } from "../shared/contracts.ts";
 import { createDictationCore, RETENTION_MS, type DictationCore, type Engine, type Recording } from "./dictation-core/index.ts";
 import { createWorkerEngine, type EngineTarget, type WorkerEngine } from "./dictation-core/engine.ts";
 import { findSherpa, paseoHome, resolveModel } from "./dictation-core/model.ts";
@@ -143,6 +144,33 @@ export class DictationService {
       root: this.root,
       socket: this.socket?.path ?? null,
     };
+  }
+
+  /** Which computer this copy runs on: the app matches it against its own built-in host (client/devices.ts). */
+  device(): DeviceInfo {
+    return { platform: process.platform, home: this.home, hostname: hostname(), pid: process.pid, ppid: process.ppid };
+  }
+
+  /** "Transcribe on" for dictation started from this host's message boxes. Kept in `<root>/settings.json`. */
+  async transcribeOn(): Promise<TranscribeOn> {
+    try {
+      const saved = JSON.parse(await readFile(join(this.root, "settings.json"), "utf8")) as { transcribeOn?: unknown };
+      return transcribeOnSchema.catch("auto").parse(saved.transcribeOn);
+    } catch {
+      return "auto";
+    }
+  }
+
+  async setTranscribeOn(value: TranscribeOn): Promise<TranscribeOn> {
+    const next = transcribeOnSchema.parse(value);
+    await mkdir(this.root, { recursive: true, mode: 0o700 });
+    const path = join(this.root, "settings.json");
+    let saved: Record<string, unknown> = {};
+    try { saved = JSON.parse(await readFile(path, "utf8")); } catch { /* first write */ }
+    const temp = `${path}.${process.pid}.tmp`;
+    await writeFile(temp, `${JSON.stringify({ ...saved, transcribeOn: next }, null, 2)}\n`, { mode: 0o600 });
+    await rename(temp, path);
+    return next;
   }
 
   /** Writes the recording as a .wav next to it and returns the path (for agents). */

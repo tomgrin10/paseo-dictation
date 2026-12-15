@@ -20,6 +20,22 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   `client/capture.ts` feature-detects `recordAudio(onPcm, signal)` on the client context by that exact name (proposed in
   getpaseo/paseo#13375: 16 kHz PCM16, rejects `{reason: "busy"}` while Paseo's dictation has the mic). Never depend on
   it: without it the mic just doesn't show on a phone. The shape may change in review; keep the adapter in one place.
+- **Transcribing on this device** ("This Mac", `client/devices.ts`, `client/route.ts`). It relies on Paseo evaluating
+  every connected host's copy of this plugin in **one renderer realm** (app `plugins/registry.ts`, `evaluate.ts`'s
+  `globalThis.eval`), each with an `rpc` bound to its own host. Every copy registers its engine on
+  `globalThis[Symbol.for("paseo-dictation.rendezvous")]` and unregisters on cleanup. The handshake is
+  `RENDEZVOUS_VERSION`: bump it on any change to `DeviceEngine` or `RegisteredCopy`; copies with another number never
+  see each other, and that means "not available" (the host transcribes), never an error. The container's own shape
+  (`shape: 1`, `copies`, `listeners`) never changes. "This device" = the copy's `dictation.device` (home + machine
+  name or parent pid) matches the desktop app's built-in host (`desktop_daemon_status`, read only in `client/web.ts`).
+  `findThisDevice` is the one lookup, so it can move to an upstream `hosts()` + `rpc({ host })` later. If Paseo ever
+  isolates plugin realms the registry stays empty and everything runs on the host with the bar saying so;
+  `tests/devices.test.ts` checks that, two fake copies, and the Mac copy vanishing mid-recording and mid-transcribing.
+  **Never lose audio across copies**: a recording stays on the copy it started on; while it's on this device the
+  client keeps every part, and if that copy goes away or stops answering, every part is sent to the host and it
+  finishes there. Retry, Download and Delete go to the copy that holds the recording; Settings merges both lists.
+  "Transcribe on" (`auto` | `this-device` | `host`) lives in `<PASEO_HOME>/dictation/settings.json` on the message
+  box's host: `dictation.transcribe_on.get/set` and the `dictation_transcribe_on` agent tool.
 - Shortcut: `Mod+Alt+D`, Escape cancels while recording. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
   it over; the harness checked); users can swap them in Settings → Shortcuts.
 - Every action a person has (Retry, Download, Delete, status) is also an agent tool (`server/tools.ts`).

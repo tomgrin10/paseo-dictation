@@ -1,14 +1,15 @@
 import { useRpc, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { copyText, Icon, SettingsRow, SettingsSection } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { base64ToBytes } from "../shared/audio.ts";
 import { listRpc, removeRpc, retryRpc, statusRpc, wavRpc, type EngineStatusInfo, type RecordingSummary } from "../shared/contracts.ts";
 import { canRecord } from "./capture";
+import { deviceName, findThisDevice, onCopiesChange, type DeviceEngine, type RegisteredCopy } from "./devices";
 import { Button, errorText, text } from "./kit";
 import { raised, tabular, type Theme } from "./theme";
-import { downloadFile, isWeb } from "./web";
+import { desktopHost, downloadFile, isWeb } from "./web";
 
 const STATE: Record<RecordingSummary["state"], { label: string; icon: string; tone: "muted" | "warning" | "danger" | "fg" }> = {
   recording: { label: "Interrupted", icon: "CirclePause", tone: "warning" },
@@ -38,12 +39,13 @@ export function engineLine(status: EngineStatusInfo | undefined): string {
   }
 }
 
-function Row({ rec, theme, onChange }: { rec: RecordingSummary; theme: Theme; onChange: () => void }) {
+/** Retry, Delete and Download go to the copy that holds the recording. */
+type RowApi = Pick<DeviceEngine, "retry" | "remove" | "wav">;
+
+function Row({ rec, api, where, theme, onChange }: { rec: RecordingSummary; api: RowApi; where: string | null; theme: Theme; onChange: () => void }) {
   const c = theme.colors;
   const t = text(c);
-  const retry = useRpc(retryRpc);
-  const remove = useRpc(removeRpc);
-  const wav = useRpc(wavRpc);
+  const { retry, remove, wav } = api;
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
@@ -59,7 +61,7 @@ function Row({ rec, theme, onChange }: { rec: RecordingSummary; theme: Theme; on
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
       <Icon name={state.icon} size={14} color={tone} />
       <Text style={{ ...t.label }}>{state.label}</Text>
-      <Text style={{ ...t.meta, ...tabular }}>{when(rec.createdAt)} · {length(rec.seconds)}{rec.insertedAt ? " · text used" : ""}</Text>
+      <Text style={{ ...t.meta, ...tabular }}>{when(rec.createdAt)} · {length(rec.seconds)}{where ? ` · on ${where}` : ""}{rec.insertedAt ? " · text used" : ""}</Text>
     </View>
     {rec.text ? <Text selectable numberOfLines={3} style={t.body}>{rec.text}</Text> : null}
     {rec.state === "failed" && rec.error ? <Text style={{ ...t.meta, color: c.statusWarning }}>{rec.error}</Text> : null}
@@ -77,14 +79,40 @@ function Row({ rec, theme, onChange }: { rec: RecordingSummary; theme: Theme; on
   </View>;
 }
 
-export function SettingsScreen({ theme }: PluginSurfaceProps) {
+/** This computer's copy, when this screen belongs to another host (so its recordings are listed here too). */
+function useThisDeviceCopy(hostId: string): RegisteredCopy | null {
+  const [copy, setCopy] = useState<RegisteredCopy | null>(null);
+  useEffect(() => {
+    let live = true;
+    const look = () => void desktopHost().then((desktop) => {
+      if (!live) return;
+      setCopy(desktop && desktop.serverId !== hostId ? findThisDevice(desktop) : null);
+    });
+    look();
+    const stop = onCopiesChange(look);
+    return () => { live = false; stop(); };
+  }, [hostId]);
+  return copy;
+}
+
+export function SettingsScreen({ theme, host }: PluginSurfaceProps) {
   const t = text(theme.colors);
   const list = useRpc(listRpc);
   const status = useRpc(statusRpc);
+  const hostApi: RowApi = { retry: useRpc(retryRpc), remove: useRpc(removeRpc), wav: useRpc(wavRpc) };
+  const device = useThisDeviceCopy(host.id);
   const recordings = useQuery({ queryKey: ["dictation", "list"], queryFn: () => list({}), refetchInterval: 5_000 });
+  const deviceRecordings = useQuery({ queryKey: ["dictation", "list", "this-device", device ? "on" : "off"], queryFn: () => device ? device.engine.list({}) : Promise.resolve({ recordings: [] }), refetchInterval: 5_000, enabled: Boolean(device) });
   const engine = useQuery({ queryKey: ["dictation", "status"], queryFn: () => status({}), refetchInterval: 5_000 });
-  const items = recordings.data?.recordings ?? [];
-  const refresh = () => { void recordings.refetch(); void engine.refetch(); };
+  const deviceLabel = device ? deviceName(device.device.platform) : null;
+  // Both lists, newest first; a recording that moved to this host mid-way shows once, from this host.
+  const hostItems = recordings.data?.recordings ?? [];
+  const seen = new Set(hostItems.map((rec) => rec.id));
+  const items: { rec: RecordingSummary; api: RowApi; where: string | null }[] = [
+    ...hostItems.map((rec) => ({ rec, api: hostApi, where: deviceLabel ? host.label : null })),
+    ...(device ? (deviceRecordings.data?.recordings ?? []).filter((rec) => !seen.has(rec.id)).map((rec) => ({ rec, api: device.engine as RowApi, where: deviceLabel })) : []),
+  ].sort((a, b) => b.rec.createdAt - a.rec.createdAt);
+  const refresh = () => { void recordings.refetch(); void deviceRecordings.refetch(); void engine.refetch(); };
   return <View style={{ gap: 20 }}>
     <SettingsSection title="Engine">
       <SettingsRow label={engine.data?.model ?? "Local speech model"} hint={engine.error ? errorText(engine.error) : engineLine(engine.data)} />
@@ -94,7 +122,7 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
       <Text style={t.meta}>Every recording is saved on this host before it's transcribed. It's deleted 24 hours after its text is used; anything else stays until you delete it.</Text>
       {recordings.error ? <Text style={{ ...t.meta, color: theme.colors.statusDanger }}>{errorText(recordings.error)}</Text> : null}
       {recordings.isLoading ? <Text style={t.meta}>Loading…</Text> : items.length === 0 ? <Text style={t.meta}>No recordings yet.</Text> : null}
-      <View style={{ gap: 8 }}>{items.map((rec) => <Row key={rec.id} rec={rec} theme={theme} onChange={refresh} />)}</View>
+      <View style={{ gap: 8 }}>{items.map((item) => <Row key={`${item.where ?? ""}/${item.rec.id}`} rec={item.rec} api={item.api} where={item.where} theme={theme} onChange={refresh} />)}</View>
     </SettingsSection>
   </View>;
 }

@@ -22,6 +22,23 @@ paseo plugin install npm:paseo-dictation
 You need Paseo 0.21 or later, and a local speech model downloaded in Paseo's Settings, under Dictation (Whisper Turbo
 if you speak more than English). The plugin uses that model and that setting; it doesn't download a second copy.
 
+### Transcribe on your Mac
+
+When your agents run on another host (a dev box or a VM), install Dictation in your Mac's Paseo too: in the desktop
+app, pick your Mac's own host and run the same install there. Then dictation is transcribed on your Mac, with the
+speech model your Mac's Paseo downloaded, and the bar says "on this Mac". The audio goes from the app to your Mac's own
+Paseo; it never goes over the network to the other host.
+
+"Transcribe on" decides where it runs:
+
+- **Auto** (the default): on your Mac when its Paseo has Dictation and a speech model ready, otherwise on the host.
+- **This Mac**: on your Mac. When it can't, the bar says why in plain words and the host does it.
+- **Host**: always on the workspace's host.
+
+If your Mac's copy goes away mid-recording (a reload, sleep, an uninstall), the rest of the recording finishes on the
+host with every part, so nothing is lost. Settings → Dictation lists the recordings from both places, and Retry,
+Download and Delete go to whichever one holds the recording.
+
 ## How it works
 
 1. **The mic records in parts.** The app cuts the audio at a pause every 6 to 10 seconds. Each part is kept in the
@@ -81,6 +98,7 @@ The keys: Paseo's own dictation keeps Cmd+D (Ctrl+D), so this mic uses Cmd+Alt+D
 - `dictation_export_audio`: save a recording as a `.wav` and return its path.
 - `dictation_delete`: delete a recording and its audio.
 - `dictation_status`: the engine's model, memory, queue and any problem.
+- `dictation_transcribe_on`: show or change where dictation is transcribed (auto, this-device or host).
 
 ## For other plugins
 

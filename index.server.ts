@@ -2,6 +2,10 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   cancelRpc,
   chunkRpc,
+  deviceRpc,
+  getRpc,
+  transcribeOnGetRpc,
+  transcribeOnSetRpc,
   finishRpc,
   insertedRpc,
   listRpc,
@@ -38,6 +42,10 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(statusRpc, async () => { await ready(); return service.status(); });
   server.handle(warmRpc, async () => { await ready(); return service.warm(); });
+  server.handle(getRpc, async ({ id }) => { await ready(); const rec = service.core.get(id); return { recording: rec ? summarize(rec) : null }; });
+  server.handle(deviceRpc, async () => service.device());
+  server.handle(transcribeOnGetRpc, async () => ({ transcribeOn: await service.transcribeOn() }));
+  server.handle(transcribeOnSetRpc, async ({ transcribeOn }) => ({ transcribeOn: await service.setTranscribeOn(transcribeOn) }));
   server.handle(watchSubscription, async ({ id }, { push }) => {
     await ready();
     const rec = service.core.get(id);
