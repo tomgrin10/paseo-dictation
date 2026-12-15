@@ -15,6 +15,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         node-version: [22, 24]
+        # One macOS leg: macOS runners are scarce on this account (2026-12-15: the macOS + Node 22 leg sat queued for
+        # over an hour on every PR). Node 22 is still covered on Ubuntu, macOS on Node 24.
+        exclude:
+          - os: macos-latest
+            node-version: 22
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
