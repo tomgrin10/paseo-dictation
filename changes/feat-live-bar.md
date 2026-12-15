@@ -1,0 +1,3 @@
+- A new live bar: it spans the message box and shows your voice as it comes in, with the newest words in full ink. When you stop, it shows how much is transcribed, then the text drops into the box.
+- On a phone, dictation is one tap: the mic sits right above the message box, and the live bar keeps its buttons under your thumb.
+- You can record the next message while the last one transcribes. Each one waits its turn and lands in the chat it came from.

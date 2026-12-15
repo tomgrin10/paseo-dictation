@@ -49,11 +49,11 @@ export function Button({ title, onPress, theme, kind = "secondary", disabled = f
 }
 
 /** A square icon-only control with an accessible name. `on` draws it as a pressed toggle. */
-export function IconButton({ icon, label, onPress, theme, compact = false, disabled = false, color, on, size }: { icon: string; label: string; onPress: () => void; theme: Theme; compact?: boolean; disabled?: boolean; color?: string; on?: boolean; size?: number }) {
+export function IconButton({ icon, label, onPress, theme, compact = false, disabled = false, color, on, size, testID }: { icon: string; label: string; onPress: () => void; theme: Theme; compact?: boolean; disabled?: boolean; color?: string; on?: boolean; size?: number; testID?: string }) {
   const c = theme.colors;
   const box = size ?? (compact ? 44 : 28);
-  return <PressScale accessibilityRole={on === undefined ? "button" : "switch"} accessibilityLabel={label} accessibilityState={on === undefined ? { disabled } : { checked: on, disabled }} disabled={disabled} onPress={onPress} hitSlop={compact ? 0 : 6}
-    style={({ pressed, hovered }) => ({ width: box, height: box, borderRadius: 6, alignItems: "center", justifyContent: "center", borderWidth: on ? 1 : 0, borderColor: c.foreground, backgroundColor: on ? c.surface2 : pressed ? c.surface2 : hovered ? c.surface1 : "transparent", opacity: disabled ? 0.4 : 1 })}>
+  return <PressScale testID={testID} accessibilityRole={on === undefined ? "button" : "switch"} accessibilityLabel={label} accessibilityState={on === undefined ? { disabled } : { checked: on, disabled }} disabled={disabled} onPress={onPress} hitSlop={compact ? 0 : 6}
+    style={({ pressed, hovered }) => ({ width: box, height: box, borderRadius: 6, alignItems: "center", justifyContent: "center", borderWidth: on ? 1 : 0, borderColor: c.foreground, backgroundColor: on ? c.surface2 : pressed ? c.surface2 : hovered && !compact ? c.surface1 : "transparent", opacity: disabled ? 0.4 : 1 })}>
     <Icon name={icon} size={compact ? 18 : 15} color={color ?? (on ? c.foreground : c.foregroundMuted)} />
   </PressScale>;
 }

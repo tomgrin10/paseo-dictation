@@ -1,5 +1,6 @@
 // One dictation from mic to text, without React or the DOM: the composer item drives it.
 import { ChunkCutter, bytesToBase64, floatToPcm16, resampleTo16k } from "../shared/audio.ts";
+import { pushLevel } from "./wave.ts";
 import type { DictationEventInfo, RecordingSummary } from "../shared/contracts.ts";
 
 /** Where the text goes, fixed when recording stops (queue mode). */
@@ -15,6 +16,10 @@ export interface SessionView {
   /** Seconds recorded. */
   seconds: number;
   level: number;
+  /** The mic's recent levels, newest last: the live meter. Frozen once the mic stops. */
+  levels: number[];
+  /** Parts sent to the host so far (with `pending`, the transcribing progress). */
+  parts: number;
   /** Parts still waiting: uploads plus the engine's queue. */
   pending: number;
   /** Plain words for "failed" and "error". */
@@ -37,10 +42,6 @@ export interface StopOptions {
    * notice (the box holds something a plugin can't send); a throw does the same with the error.
    */
   send?: (text: string) => Promise<SendResult>;
-  /** Queue mode: where the line delivers the text (see `SessionDeps.queue`). */
-  where?: StopWhere;
-  /** Why it stopped on its own (SessionView.ended); it stays until the next start() or dismiss(). */
-  note?: string;
 }
 
 export interface SessionApi {
@@ -78,9 +79,12 @@ export interface SessionDeps {
   /**
    * The recording queue: stop() hands the recording to the host's line (saved, transcribed in order, delivered by
    * whoever claims it: dictation.queue-watch / dictation.claim) and the session is free for the next one at once.
-   * Without it, stop() waits for the text and inserts it, as before.
+   * Without it, stop() waits for the text and inserts it, as before. A function decides per recording: one on this
+   * Mac's copy takes the direct path until that copy's line is watched too (rendezvous v2).
    */
-  queue?: boolean;
+  queue?: boolean | ((id: string) => boolean);
+  /** Queue mode: the box a recording that ends on its own goes to (as "edit"), or null for none. */
+  endTarget?: () => string | null;
 }
 
 /** Said when the mic went quiet with no reason given. */
@@ -88,7 +92,7 @@ export const MIC_WENT_QUIET = "The mic stopped sending sound, so the recording s
 /** Said when the page came back and the mic didn't (a phone's lock screen, a call, another app). */
 export const MIC_TAKEN = "The recording stopped when the screen locked or another app took the mic. What you said is kept.";
 
-const IDLE: SessionView = { phase: "idle", id: null, text: "", seconds: 0, level: 0, pending: 0, message: null, saved: true, ended: null, sending: false, sendFailed: false };
+const IDLE: SessionView = { phase: "idle", id: null, text: "", seconds: 0, level: 0, levels: [], parts: 0, pending: 0, message: null, saved: true, sending: false, sendFailed: false, ended: null };
 
 export function randomId(): string {
   const bytes = new Uint8Array(12);
@@ -127,9 +131,15 @@ export class DictationSession {
   get busy(): boolean { return this.view.phase === "starting" || this.view.phase === "recording" || this.view.phase === "transcribing"; }
   /** Recording now (the mic is open or opening): the only thing that blocks a new start in queue mode. */
   get live(): boolean { return this.view.phase === "starting" || this.view.phase === "recording"; }
+  /** Whether this recording goes to the line (queue mode) or waits for its text here (the direct path). */
+  private queued(id: string): boolean {
+    const queue = this.deps.queue;
+    return typeof queue === "function" ? queue(id) : Boolean(queue);
+  }
 
   async start(): Promise<void> {
-    if (this.deps.queue ? this.live : this.busy) return;
+    // Queue mode: only a live recording blocks, or a direct one still waiting for its text (its text has no line).
+    if (this.deps.queue ? this.live || (this.view.phase === "transcribing" && this.view.id !== null && !this.queued(this.view.id)) : this.busy) return;
     const generation = ++this.generation;
     const id = (this.deps.newId ?? randomId)();
     this.cutter = new ChunkCutter();
@@ -150,7 +160,7 @@ export class DictationSession {
       let opened = false;
       const mic = await this.deps.openMic(
         (samples, rate) => this.onAudio(generation, samples, rate),
-        (level) => { if (generation === this.generation) this.set({ level }); },
+        (level) => { if (generation === this.generation && this.view.phase !== "transcribing") this.set({ level, levels: pushLevel(this.view.levels, level) }); },
         (problem) => { if (opened) void this.ended(generation, problem); else endedEarly = { problem }; },
       );
       opened = true;
@@ -179,8 +189,9 @@ export class DictationSession {
       if (id) void this.deps.api.cancel({ id }).catch(() => undefined);
       return;
     }
-    // A stop on its own never sends: no `send`, so the text goes in the box to edit.
-    await this.stop({ note: problem ?? MIC_WENT_QUIET });
+    // A self-stop hands the text over as "edit" (to the box it started from), never "send".
+    const target = this.deps.endTarget?.() ?? null;
+    await this.stop({ ...(target ? { intent: "edit" as const, target } : {}), note: problem ?? MIC_WENT_QUIET });
   }
 
   /**
@@ -227,7 +238,7 @@ export class DictationSession {
     const chunk = { host: this.deps.host, id, seq, pcm, final };
     const track = this.track;
     track.uploading++;
-    this.set({});
+    this.set({ parts: this.seq });
     const backoff = this.deps.uploadBackoffMs ?? ((attempt: number) => Math.min(30_000, 500 * 2 ** attempt));
     // The browser copy first; uploads go one at a time, in order, and retry until the server has it.
     this.uploads = this.uploads.then(async () => {
@@ -249,12 +260,13 @@ export class DictationSession {
   }
 
   /**
-   * Stop recording. When the last part is transcribed the text goes in the box to edit, or is sent with `send`
-   * (queue mode: the line delivers it to `where`). `note` says why it stopped on its own (SessionView.ended); it
-   * stays until the next start() or dismiss().
+   * Stop recording. When the last part is transcribed the text goes in the box to edit, or is sent with `send`.
+   * Queue mode: `intent` and `target` say where it goes, and the line delivers it in order. `note` says why it stopped
+   * on its own (SessionView.ended); it stays until the next start() or dismiss().
    */
-  async stop(options: StopOptions = {}): Promise<void> {
-    const { where, note } = options;
+  async stop(options: StopOptions & Partial<StopWhere> & { note?: string } = {}): Promise<void> {
+    const where: StopWhere | undefined = options.intent && options.target ? { intent: options.intent, target: options.target } : undefined;
+    const note = options.note;
     if (this.view.phase === "starting") { await this.cancel(); return; }
     if (this.view.phase !== "recording") return;
     this.unwatch();
@@ -265,7 +277,7 @@ export class DictationSession {
     if (rest && rest.length > 1600) this.send(rest, true);
     const id = this.view.id!;
     const total = this.seq;
-    if (this.deps.queue) {
+    if (this.queued(id)) {
       // The line has it from here: parts keep uploading in order (each already in IndexedDB), and the mic is free.
       const uploads = this.uploads;
       this.track.handedOff = true;
@@ -375,6 +387,6 @@ export class DictationSession {
       return;
     }
     void this.deps.api.inserted({ id }).catch(() => undefined);
-    if (this.view.id === id) this.set({ ...IDLE });
+    if (this.view.id === id) this.set({ ...IDLE, ended: this.view.ended });
   }
 }

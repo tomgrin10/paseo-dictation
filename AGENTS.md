@@ -102,23 +102,38 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   dictating pane (`captureEnter` in `client/web.ts`), not with a keybinding. Not on touch screens, where Enter
   in the box is a new line. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
   it over; the harness checked); users can swap them in Settings → Shortcuts.
-- **The live bar never lives in the composer item.** Paseo measures composer items and moves them out of the toolbar
-  (hidden, or into a closed sheet) when they don't fit, so an item that grows vanishes mid-recording (the New workspace
-  bug, 2026-12-15). `MicItem` is one icon button of one size in every phase (`client/placement.ts`); the bar shows in a
-  surface that's always on screen beside the composer: the chat footer (agent chats) and a New workspace item. A
-  composer with no such surface (a draft agent tab) gets the button's states only. The watch subscription is mounted
-  by `MicItem` too, so text arrives with no bar on screen. A new composer context in Paseo gets a row in `LIVE_BAR`;
-  `tests/placement.test.ts` holds this.
 - Every action a person has (Retry, Download, Delete, Send, status) is also an agent tool (`server/tools.ts`).
-- **The live bar matches Paseo's own dictation**: X cancels, the pencil puts the text in the box to edit, Send (Enter)
-  sends it to the chat's agent with what was typed. A plugin can't submit a composer, so Send goes through
-  `usePaseo().agents.ref(...).send()` from the chat footer, which knows the agent; a New workspace box gets the pencil
-  only. Send never drops what's in the box: typed text goes with it, and with attachments (Paseo's
-  `composer-attachment-tray` in the same pane, `paneHasAttachments` in `client/web.ts`; the plugin API lists only a
-  plugin's own) the text goes in the box with a one-line notice instead. A send that fails puts the text back in the box (`tests/session.test.ts`), and a Retry never sends on its own.
 - Offer an action only where it works: Paseo's phone app can't save a file from a plugin, so Download shows only when
   `canSaveFiles()` (client/web.ts) says so; the recording stays in Settings → Dictation and `dictation_wav` serves
   agents. `tests/plugin.test.ts` fails on a `downloadFile(` call site that doesn't ask.
+- **The live bar matches Paseo's own dictation**: X cancels, the pencil puts the text in the box to edit, Send (Enter)
+  sends it to the chat's agent with what was typed. A plugin can't submit a composer, so Send goes through
+  `usePaseo().agents.ref(...).send()` from the chat footer, which knows the agent; a new agent's box gets the pencil
+  only. Send never drops what's in the box: typed text goes with it, and with attachments (Paseo's
+  `composer-attachment-tray` in the same pane, `paneHasAttachments` in `client/web.ts`; the plugin API lists only a
+  plugin's own) the text goes in the box with a one-line notice instead. A send that fails puts the text back in the box (`tests/session.test.ts`), and a Retry never sends on its own.
+- **The live bar moves only with data.** The meter is the mic's real levels (`client/wave.ts`), the fill is parts done
+  over parts sent; nothing loops on its own, and the meter freezes when the mic stops. Reduced motion stills the glow and
+  the landing. A landing runs on a phase change only (`useLanding` keys on `phase`): an idle view changes often, and an
+  effect keyed on the view stopped the fade halfway and left an invisible bar in the one-tap mic's place (12-15). Pieces in `client/bar.tsx`, tested maths in `tests/wave.test.ts`.
+- **X only ever cancels a recording** (live or queued; its audio goes after 24 h). Dismissing a failed one, which keeps it in
+  Settings, is a "Dismiss" button, never an X; an X on a note only closes the note.
+- **A recording on this Mac takes the direct path** until the Mac copy's line is watched (rendezvous v2): the session
+  waits for its text and inserts or sends it itself (`queue: (id) => !router.where(id).onDevice` in `client/mic.tsx`), and a
+  new start waits for that text, so nothing is stranded in Settings (`tests/session.test.ts`).
+- **One mic on screen, always one tap.** When Paseo folds the toolbar mic into a sheet (phones, a narrow panel) and
+  doesn't mount it, the bar above the box shows its own mic; it hides again when the toolbar mic is visible
+  (`watchToolbarMic` in `client/web.ts`, by MicItem's test id). Not by `layout.compact`: a 600 px panel folds it too.
+- **Every stop names where the text goes** (`targetKey`, intent send or edit), so the host's line can deliver it; the
+  toolbar mic in a chat goes through the footer's pencil. Delivery happens only after `dictation.claim` says ok, in
+  `client/line.ts` (`tests/line.test.ts`); a box that can't take the text leaves it in the line, never dropped.
+- **The live bar never lives in the composer item.** Paseo measures composer items and moves them out of the toolbar
+  (hidden, or into a closed sheet) when they don't fit, so an item that grows vanishes mid-recording (the New workspace
+  bug, 2026-12-15). `MicItem` is one icon button of one size in every phase (`client/placement.ts`); the bar shows in a
+  surface that's always on screen beside the composer: the composer pill slot right above the message box (agent chats; the chat footer on Paseo without it) and a New workspace item. A
+  composer with no such surface (a draft agent tab) gets the button's states only. The watch subscription is mounted
+  by `MicItem` too, so text arrives with no bar on screen. A new composer context in Paseo gets a row in `LIVE_BAR`;
+  `tests/placement.test.ts` holds this.
 - Client code: React Native primitives only; DOM access only in `client/web.ts`.
 - `docs/socket.md` is the socket's contract for other plugins (Follow-up). Change it with the code, and bump
   `SOCKET_VERSION` on a breaking change.

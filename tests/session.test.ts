@@ -7,7 +7,7 @@ const summary = (id: string, patch: Partial<RecordingSummary> = {}): RecordingSu
 const wait = () => new Promise((resolve) => setTimeout(resolve, 5));
 async function until(check: () => boolean) { for (let i = 0; i < 300; i++) { if (check()) return; await wait(); } throw new Error("timed out"); }
 
-function harness(options: { chunkFailures?: number; micError?: Error; insert?: boolean; silentAfterMs?: number; now?: () => number; queue?: boolean; ids?: string[] } = {}) {
+function harness(options: { chunkFailures?: number; micError?: Error; insert?: boolean; silentAfterMs?: number; now?: () => number; queue?: boolean | ((id: string) => boolean); ids?: string[]; endTarget?: string } = {}) {
   const calls: string[] = [];
   const sent: number[] = [];
   const mirrored = new Set<string>();
@@ -30,6 +30,7 @@ function harness(options: { chunkFailures?: number; micError?: Error; insert?: b
     host: "dev-box",
     newId: () => options.ids?.shift() ?? "rec123456",
     queue: options.queue,
+    endTarget: () => options.endTarget ?? null,
     uploadBackoffMs: () => 1,
     ...(options.silentAfterMs ? { silentAfterMs: options.silentAfterMs } : {}),
     ...(options.now ? { now: options.now } : {}),
@@ -56,7 +57,7 @@ describe("dictation session", () => {
     const h = harness({ queue: true, ids: ["recA00001", "recB00001"], chunkFailures: 2 });
     await h.session.start();
     h.speak(12);
-    const stopped = h.session.stop({ where: { intent: "send", target: "agent:dev-box:a1" } });
+    const stopped = h.session.stop({ intent: "send", target: "agent:dev-box:a1" });
     assert.equal(h.session.state.phase, "idle", "free for the next recording before the first is transcribed");
     await h.session.start();
     assert.equal(h.session.state.phase, "recording");
@@ -66,6 +67,41 @@ describe("dictation session", () => {
     assert.deepEqual(h.sent, [0, 1], "the first's parts kept retrying until the host had them");
     assert.equal(h.mirrored.size, 0);
     assert.deepEqual(h.inserted, [], "the line delivers it (claim), not the session");
+  });
+
+
+  test("queue mode, a recording on this Mac: the session waits for its text and puts it in the box itself", async () => {
+    // Until the Mac copy's line is watched (rendezvous v2), its recordings take the direct path; a host one still
+    // goes to the line. Nothing is left stranded in Settings.
+    const onMac = new Set(["recMac0001"]);
+    const h = harness({ queue: (id) => !onMac.has(id), ids: ["recMac0001", "recHost001"] });
+    await h.session.start();
+    h.speak(3);
+    const stopped = h.session.stop({ intent: "edit", target: "agent:dev-box:a1" });
+    await stopped;
+    assert.equal(h.session.state.phase, "transcribing", "it waits for the text, like before the queue");
+    await h.session.start();
+    assert.equal(h.session.state.id, "recMac0001", "a new start waits until this text is in, so it can't be stranded");
+    h.session.apply({ id: "recMac0001", state: "done", text: "from the Mac", pending: 0 });
+    assert.deepEqual(h.inserted, ["from the Mac"]);
+    assert.equal(h.session.state.phase, "idle");
+    await h.session.start();
+    h.speak(3);
+    await h.session.stop({ intent: "edit", target: "agent:dev-box:a1" });
+    assert.equal(h.session.state.phase, "idle", "a host recording still goes to the line");
+    assert.deepEqual(h.inserted, ["from the Mac"]);
+  });
+
+  test("queue mode, a recording on this Mac with Send: it's sent, not dropped in the box", async () => {
+    const sent: string[] = [];
+    const h = harness({ queue: () => false });
+    await h.session.start();
+    h.speak(3);
+    await h.session.stop({ intent: "send", target: "agent:dev-box:a1", send: async (text) => { sent.push(text); return { sent: true }; } });
+    h.session.apply({ id: "rec123456", state: "done", text: "send me", pending: 0 });
+    await until(() => sent.length === 1);
+    assert.deepEqual(sent, ["send me"]);
+    assert.deepEqual(h.inserted, []);
   });
 
 
@@ -257,6 +293,16 @@ describe("dictation session", () => {
       assert.deepEqual(h.inserted, ["what I said"]);
     });
 
+    test("queue mode: the text goes to the box it started from, to edit, never sent", async () => {
+      const h = harness({ queue: true, endTarget: "agent:dev-box:a1" });
+      await h.session.start();
+      h.speak(3);
+      h.endMic("The recording stopped when the screen locked. What you said is kept.");
+      await until(() => h.calls.some((call) => call.startsWith("finish")));
+      assert.ok(h.calls.includes("finish 1 edit agent:dev-box:a1 rec123456"), h.calls.join(" | "));
+      assert.match(h.session.state.ended ?? "", /screen locked/, "the note stays on the idle bar");
+    });
+
     test("before any audio: an error, not an empty recording", async () => {
       const h = harness();
       await h.session.start();
@@ -354,5 +400,35 @@ describe("dictation session", () => {
       assert.equal(h.session.state.ended, null);
       await h.session.cancel();
     });
+  });
+});
+
+describe("the live meter in the session", () => {
+  test("keeps the mic's real levels, newest last, and starts empty each recording", async () => {
+    const levels: Array<(level: number) => void> = [];
+    const h = harness();
+    // Reach the level callback the session gives the mic.
+    const session = h.session as unknown as { deps: { openMic: (a: unknown, l: (level: number) => void) => Promise<unknown> } };
+    const open = session.deps.openMic;
+    session.deps.openMic = (a, l) => { levels.push(l); return open(a, l); };
+    await h.session.start();
+    levels[0](0.1);
+    levels[0](0.4);
+    assert.deepEqual(h.session.state.levels, [0.1, 0.4]);
+    assert.equal(h.session.state.level, 0.4);
+    await h.session.stop();
+    levels[0](0.9);
+    assert.deepEqual(h.session.state.levels, [0.1, 0.4], "the meter freezes when the mic stops");
+    await h.session.cancel();
+    await h.session.start();
+    assert.deepEqual(h.session.state.levels, []);
+  });
+
+  test("counts the parts it sent, for the transcribing progress", async () => {
+    const h = harness();
+    await h.session.start();
+    h.speak(23);
+    await h.session.stop();
+    assert.equal(h.session.state.parts, 3);
   });
 });

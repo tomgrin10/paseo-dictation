@@ -12,8 +12,12 @@ export default function contribute(client: PluginClientContext) {
     // Offer this host's engine to the other copies in the app (transcribing on this Mac; client/devices.ts).
     joinRendezvous(client.rpc.bind(client)),
     client.addComposerItem({ id: "mic", Component: MicItem }),
-    // The live bar lives beside the composer, never in the composer item (see client/placement.ts).
-    client.addChatFooterItem({ id: "live", Component: MicFooter }),
+    // The live bar lives beside the composer, never in the composer item (client/placement.ts). In a chat it's
+    // Paseo's pill slot, anchored right above the message box on every size; the chat footer slot ends the timeline
+    // (in a short chat, far above the box), so it's only the fallback for Paseo without pill items.
+    typeof client.addComposerPillItem === "function"
+      ? client.addComposerPillItem({ id: "live", title: "Dictation", Component: MicFooter })
+      : client.addChatFooterItem({ id: "live", Component: MicFooter }),
     client.addNewWorkspaceItem({ id: "live", Component: MicNewWorkspace }),
     client.addAction({ id: TOGGLE_ACTION, title: "Start/stop local dictation", icon: "Mic", context: "global" }),
     client.addKeybinding({ action: TOGGLE_ACTION, combo: SHORTCUT }),
