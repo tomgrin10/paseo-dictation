@@ -27,3 +27,22 @@ export function doneFraction(parts: number, pending: number): number {
   if (parts <= 0) return 0;
   return Math.max(0, Math.min(1, (parts - pending) / parts));
 }
+
+/** A recording in the host's line (the queue's own shape, from feat/recording-queue). */
+export interface QueuedItem {
+  id: string;
+  state: "uploading" | "waiting" | "transcribing" | "failed" | "ready";
+  parts: number;
+  pending: number;
+  text: string;
+  intent: "send" | "edit" | null;
+  deliverable: boolean;
+}
+
+/** The few words a queued line says about itself. */
+export function queuedWords(item: QueuedItem): string {
+  if (item.state === "failed") return "Couldn't transcribe";
+  if (item.state === "ready" && !item.deliverable) return item.intent === "send" ? "Sends after the one before" : "Goes in after the one before";
+  if (item.text) return item.text;
+  return item.state === "transcribing" ? "Transcribing" : "Waiting";
+}

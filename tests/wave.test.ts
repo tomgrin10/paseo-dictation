@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, test } from "node:test";
-import { HISTORY, barHeights, doneFraction, pushLevel, shape } from "../client/wave.ts";
+import { HISTORY, barHeights, doneFraction, pushLevel, queuedWords, shape, type QueuedItem } from "../client/wave.ts";
 
 describe("the live meter", () => {
   test("keeps the last HISTORY levels, newest last", () => {
@@ -37,5 +37,20 @@ describe("the live meter", () => {
     assert.equal(doneFraction(4, 1), 0.75);
     assert.equal(doneFraction(4, 0), 1);
     assert.equal(doneFraction(2, 5), 0, "uploads can count past the parts");
+  });
+});
+
+describe("queued lines", () => {
+  const item = (patch: Partial<QueuedItem>): QueuedItem => ({ id: "q1", state: "waiting", parts: 2, pending: 2, text: "", intent: "send", deliverable: false, ...patch });
+  test("say where they are in plain words", () => {
+    assert.equal(queuedWords(item({})), "Waiting");
+    assert.equal(queuedWords(item({ state: "transcribing" })), "Transcribing");
+    assert.equal(queuedWords(item({ state: "transcribing", text: "ship the fix" })), "ship the fix");
+    assert.equal(queuedWords(item({ state: "failed", text: "half" })), "Couldn't transcribe");
+  });
+  test("a ready one behind another says it waits its turn", () => {
+    assert.equal(queuedWords(item({ state: "ready", text: "done text" })), "Sends after the one before");
+    assert.equal(queuedWords(item({ state: "ready", intent: "edit", text: "done text" })), "Goes in after the one before");
+    assert.equal(queuedWords(item({ state: "ready", deliverable: true, text: "done text" })), "done text");
   });
 });

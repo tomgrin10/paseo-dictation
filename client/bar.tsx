@@ -5,7 +5,9 @@ import { Animated, Easing, Platform, Text, View, type ViewStyle } from "react-na
 import { useReducedMotion } from "./motion";
 import { isLight, tabular, withAlpha, type Theme } from "./theme";
 import { tail } from "./text";
-import { barHeights } from "./wave.ts";
+import { barHeights, doneFraction, queuedWords, type QueuedItem } from "./wave.ts";
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { IconButton } from "./kit";
 
 const native = () => Platform.OS !== "web";
 const out = () => Easing.bezier(0.16, 1, 0.3, 1);
@@ -128,4 +130,26 @@ export function Landing({ motion, landing, children }: { motion: Animated.Value;
   if (!landing) return <>{children}</>;
   const drop = landing === "inserted" ? motion.interpolate({ inputRange: [0, 1], outputRange: [4, 0] }) : 0;
   return <Animated.View pointerEvents="none" style={{ opacity: motion, transform: [{ translateY: drop }], width: "100%" }}>{children}</Animated.View>;
+}
+
+/**
+ * Recordings still transcribing while you record the next one: one slim line each above the live bar, oldest on top.
+ * Where it goes (Send or the box), how far it is (the same inked meter, fewer bars), its newest words, and X.
+ * Two at most; the rest are counted.
+ */
+export function QueuedRows({ theme, items, compact, onCancel }: { theme: Theme; items: readonly QueuedItem[]; compact: boolean; onCancel: (id: string) => void; }) {
+  const c = theme.colors;
+  if (!items.length) return null;
+  const shown = items.slice(0, 2);
+  const more = items.length - shown.length;
+  return <View style={{ gap: 4, paddingBottom: 4 }}>
+    {shown.map((item) => <View key={item.id} accessibilityLabel={`${item.intent === "send" ? "Sends" : "Goes in the box"} when transcribed: ${queuedWords(item)}`}
+      style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 36 : 28, paddingLeft: 12, paddingRight: 2, borderRadius: 10, backgroundColor: withAlpha(c.surface1, 0.7) }}>
+      <Icon name={item.state === "failed" ? "TriangleAlert" : item.intent === "send" ? "ArrowUp" : "Pencil"} size={12} color={item.state === "failed" ? c.statusWarning : c.foregroundMuted} />
+      <Meter theme={theme} levels={[]} count={compact ? 8 : 14} tone={item.state === "failed" ? "warning" : "working"} fill={doneFraction(item.parts, item.pending)} />
+      <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: 12, lineHeight: 16, color: item.state === "failed" ? c.foreground : c.foregroundMuted }}>{tail(queuedWords(item), compact ? 32 : 72)}</Text>
+      <IconButton icon="X" label="Cancel this recording" onPress={() => onCancel(item.id)} theme={theme} compact={compact} size={compact ? 36 : 24} />
+    </View>)}
+    {more > 0 ? <Text style={{ paddingLeft: 12, fontSize: 11, lineHeight: 15, color: c.foregroundMuted, ...tabular }}>{`+${more} more`}</Text> : null}
+  </View>;
 }
