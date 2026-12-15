@@ -29,6 +29,13 @@ describe("plugin", () => {
     await readFile(join(root, manifest.icon));
   });
 
+  test("every RPC and subscription name is one Paseo accepts (lowercase, as Paseo's plugin-process checks)", async () => {
+    const modules = [await import("../shared/contracts.ts"), await import("../shared/paseo-dictation.ts")];
+    const names = modules.flatMap((mod) => Object.values(mod).filter((value): value is { name: string } => typeof value === "object" && value !== null && typeof (value as { name?: unknown }).name === "string").map((value) => value.name));
+    assert.ok(names.length >= 14, `found ${names.length}`);
+    for (const name of names) assert.match(name, /^[a-z][a-z0-9._-]*$/, name);
+  });
+
   test("the core imports only node: modules and its own files, never Paseo", async () => {
     for (const file of await files("server/dictation-core")) {
       const source = await read(file);

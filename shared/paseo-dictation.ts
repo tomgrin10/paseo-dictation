@@ -12,5 +12,5 @@ export const linkStatus = z.object({
 export type LinkStatusInfo = z.infer<typeof linkStatus>;
 
 /** Also called once when the app starts, so the server gets a Paseo connection to re-check with. */
-export const linkStatusRpc = defineRpc({ name: "dictation.paseoLink.status", input: z.object({}), output: linkStatus });
-export const linkSetRpc = defineRpc({ name: "dictation.paseoLink.set", input: z.object({ on: z.boolean() }), output: linkStatus });
+export const linkStatusRpc = defineRpc({ name: "dictation.paseo_link.status", input: z.object({}), output: linkStatus });
+export const linkSetRpc = defineRpc({ name: "dictation.paseo_link.set", input: z.object({ on: z.boolean() }), output: linkStatus });

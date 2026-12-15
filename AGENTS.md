@@ -36,12 +36,14 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
     no cleanup, the next start listens at once (failing fast) and the first call re-checks and restores. A provider
     someone picked in Paseo since then is never overwritten. `tests/paseo-link.test.ts` covers each case.
   - Paseo gives plugins its API only inside calls, so every RPC, hook and tool call offers it (`PaseoLink.offer`), and
-    the client calls `dictation.paseoLink.status` once at start.
+    the client calls `dictation.paseo_link.status` once at start.
   - The endpoint fails fast (503) when the engine can't run. Otherwise there's no timeout, as everywhere else. Audio is
     saved through the core before it's queued, and the same audio sent twice (the SDK retries) is transcribed once.
 - Every action a person has (Retry, Download, Delete, status, Use for Paseo's dictation) is also an agent tool
   (`server/tools.ts`, `server/paseo-dictation-tools.ts`). `dictation_use_for_paseo` plans first and changes Paseo's
   config only when called again with the plan's id; every change (switch or tool) is written to `audit.jsonl`.
+- RPC and subscription names are lowercase (`^[a-z][a-z0-9._-]*$`): Paseo refuses the whole plugin at install
+  otherwise. `tests/plugin.test.ts` checks every contract.
 - Client code: React Native primitives only; DOM access only in `client/web.ts`.
 - `docs/socket.md` is the socket's contract for other plugins (Follow-up). Change it with the code, and bump
   `SOCKET_VERSION` on a breaking change.
