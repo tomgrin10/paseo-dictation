@@ -73,8 +73,14 @@ describe("local transcription endpoint", () => {
     assert.equal((await core.wav(rec.id)).byteLength, 44 + 64_000);
   });
 
-  test("a long segment is cut into parts and the text joined in order", async () => {
-    const res = await post(port, wav24k(15, 300));
+  test("a segment up to 28 s goes to the engine whole, as Paseo cut it", async () => {
+    const res = await post(port, wav24k(15, 330));
+    assert.equal(res.status, 200);
+    assert.equal(((await res.json()) as { text: string }).text, "words(480000)");
+  });
+
+  test("a segment too long for one Whisper window is cut into parts and the text joined in order", async () => {
+    const res = await post(port, wav24k(40, 300));
     const body = await res.json() as { text: string };
     assert.equal(res.status, 200);
     assert.ok(body.text.split(" ").length >= 2, body.text);
@@ -92,7 +98,7 @@ describe("local transcription endpoint", () => {
     const [a, b] = await Promise.all([first, second]);
     assert.deepEqual(await a.json(), await b.json());
     assert.equal(calls - before, 1);
-    assert.equal(core.list().filter((r) => r.source === "paseo").length, 3);
+    assert.equal(core.list().filter((r) => r.source === "paseo").length, 4);
     gate = Promise.resolve();
   });
 

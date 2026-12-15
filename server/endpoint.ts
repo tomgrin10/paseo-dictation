@@ -13,6 +13,8 @@ export const DEFAULT_PORT = 6790;
 export const SOURCE = "paseo";
 const MAX_BODY = 64 * 1024 * 1024;
 const DEDUPE_MS = 10 * 60_000;
+/** Segments up to this long go to the engine whole (Whisper's window is 30 s). */
+export const WHOLE_SECONDS = 28;
 
 export function endpointPort(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env.PASEO_DICTATION_PORT?.trim();
@@ -189,13 +191,18 @@ export function wavToPcm16k(wav: Buffer): Uint8Array {
 /** Saves the audio as a recording (on disk before it's queued), waits for the shared queue, returns its text. */
 export async function transcribe(core: DictationCore, pcm: Uint8Array): Promise<{ text: string }> {
   const rec = await core.start({ source: SOURCE });
-  const cutter = new ChunkCutter();
-  const parts: Float32Array[] = [];
   const bytes = pcm.byteOffset % 2 ? pcm.slice() : pcm;
   const samples = pcm16ToFloat(new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2)));
-  for (const part of cutter.push(samples)) parts.push(part);
-  const rest = cutter.flush();
-  if (rest) parts.push(rest);
+  // Paseo already cut the audio into segments (about 15 s). Whisper reads a whole segment best: cutting it again left
+  // short tails that Whisper filled with made-up words. Only a segment too long for one Whisper window is cut.
+  const parts: Float32Array[] = [];
+  if (samples.length <= WHOLE_SECONDS * SAMPLE_RATE) parts.push(samples);
+  else {
+    const cutter = new ChunkCutter();
+    for (const part of cutter.push(samples)) parts.push(part);
+    const rest = cutter.flush();
+    if (rest) parts.push(rest);
+  }
   const done = waitForEnd(core, rec.id);
   for (let seq = 0; seq < parts.length; seq++) {
     const pcmPart = floatToPcm16(parts[seq]);
