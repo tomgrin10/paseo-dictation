@@ -22,6 +22,10 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   `tests/core.test.ts`). Anything that asserts on events subscribes first and awaits the event itself (`watch` in
   `tests/core.test.ts`, `lineWhere` in `tests/socket.test.ts`), never polls `get()` or sleeps. Events always carry the
   live state, so the last event is always the final one.
+- **RPC and subscription names pass the SDK's check.** Paseo validates every `defineRpc`/`defineSubscription` name
+  (lowercase letters, digits, `.`, `_`, `-`) and refuses the whole plugin at install on a bad one
+  (`dictation.queueWatch`, 2026-12-15). `tests/plugin.test.ts` loads `shared/contracts.ts` and runs each contract back
+  through the SDK; name new ones `dictation.kebab-case`.
 - **Local only.** No cloud speech provider, no network call with audio, ever (Tom's ruling). `tests/plugin.test.ts`
   fails on `fetch`, `node:http(s)`, `XMLHttpRequest` or `WebSocket` in plugin code.
 - **The engine** is one shared worker process per Paseo home (`server/dictation-core/engine.ts`), never per agent. It

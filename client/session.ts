@@ -70,7 +70,7 @@ export interface SessionDeps {
   now?: () => number;
   /**
    * The recording queue: stop() hands the recording to the host's line (saved, transcribed in order, delivered by
-   * whoever claims it: dictation.queueWatch / dictation.claim) and the session is free for the next one at once.
+   * whoever claims it: dictation.queue-watch / dictation.claim) and the session is free for the next one at once.
    * Without it, stop() waits for the text and inserts it, as before.
    */
   queue?: boolean;
