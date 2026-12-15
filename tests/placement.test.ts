@@ -108,3 +108,18 @@ describe("the bar's line spans this Mac and the host", () => {
     assert.doesNotMatch(rows, /useRpc\((cancel|retry|park)Rpc\)/, "a row's action never goes to the host by default");
   });
 });
+
+describe("New workspace: the bar has a line of its own", () => {
+  // Ruling 12-16: on New workspace the bar sits on its own line right above the box at every width, never beside or
+  // over the project, host or directory, and never in a short form without words.
+  test("the item takes its own line while it shows anything", async () => {
+    const item = body(await read("client/mic.tsx"), "MicNewWorkspace");
+    assert.match(item, /ownSetupLine\(root\.current\)/);
+    assert.match(item, /width: "100%"/);
+  });
+
+  test("no squeezed or short form beside the setup fields", async () => {
+    const item = body(await read("client/mic.tsx"), "MicNewWorkspace");
+    assert.doesNotMatch(item, /FULL_BAR|tight|inline=/);
+  });
+});

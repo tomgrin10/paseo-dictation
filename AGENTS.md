@@ -235,6 +235,11 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   composer with no such surface (a draft agent tab) gets the button's states only. The watch subscription is mounted
   by `MicItem` too, so text arrives with no bar on screen. A new composer context in Paseo gets a row in `LIVE_BAR`;
   `tests/placement.test.ts` holds this.
+- **New workspace: the bar has a line of its own**, last among the setup fields, right above the box, at every width
+  (ruling 12-16). Paseo has no slot there, so the item wraps the fields' row and takes a whole line (stacked fields:
+  it only moves last), through `ownSetupLine` (`client/web.ts`, logic in `client/setup-line.ts`), only while it shows
+  something, and gives Paseo's styles back after. It never sits beside or over the project, host or directory, and
+  never shrinks to a form without words. `tests/setup-line.test.ts`, `tests/placement.test.ts`.
 - Client code: React Native primitives only; DOM access only in `client/web.ts`.
 - `docs/socket.md` is the socket's contract for other plugins (Follow-up). Change it with the code, and bump
   `SOCKET_VERSION` on a breaking change.
