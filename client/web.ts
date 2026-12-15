@@ -202,6 +202,25 @@ export function watchRailWidth(node: unknown, onWidth: (width: number) => void):
 }
 
 /**
+ * Follows the width of the row `node` sits in: the nearest ancestor laid out as a flex row with more than one child
+ * (New workspace's setup row: project, host, directory, what to launch). 0 when there's none or off the web.
+ */
+export function watchRowWidth(node: unknown, onWidth: (width: number) => void): () => void {
+  if (!isWeb || !node || !g.ResizeObserver || !g.getComputedStyle) return () => undefined;
+  let row: Any = (node as Any).parentElement;
+  while (row && row !== g.document.body) {
+    const style = g.getComputedStyle(row);
+    if (style.display === "flex" && style.flexDirection === "row" && row.childElementCount > 1) break;
+    row = row.parentElement;
+  }
+  if (!row || row === g.document.body) return () => undefined;
+  const observer = new g.ResizeObserver(() => onWidth(row.clientWidth));
+  observer.observe(row);
+  onWidth(row.clientWidth);
+  return () => observer.disconnect();
+}
+
+/**
  * Puts `value` at the end of the message box next to `node` (a view on the same screen), for a box whose composer the
  * plugin can't reach: on a phone, Paseo folds the New workspace toolbar into a closed sheet and doesn't mount its
  * items. Sets the value the way typing does (the native setter, then an input event), so the screen's state follows.
