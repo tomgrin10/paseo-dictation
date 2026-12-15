@@ -4,6 +4,7 @@
 // lost; the parts already on this computer also stay there, listed as interrupted and retryable.
 import type { DictationEventInfo, RecordingSummary } from "../shared/contracts.ts";
 import { deviceName, type Choice, type DeviceEngine, type RegisteredCopy } from "./devices.ts";
+import type { PendingStamp } from "./across.ts";
 import type { SessionApi } from "./session.ts";
 
 export interface Where {
@@ -29,11 +30,15 @@ export interface RouterDeps {
   /** Events for this computer's recordings (the host's come through the watch subscription). */
   emit(event: DictationEventInfo): void;
   pollMs?: number;
+  /** This renderer's clock (the one `stampedAt` is on). */
+  now?: () => number;
   moveBackoffMs?: (attempt: number) => number;
 }
 
 interface Pinned {
   id: string;
+  /** The renderer's clock at start; a move passes the same stamp, so the recording keeps its place in line. */
+  stampedAt: number | undefined;
   /** Non-null while it's on this computer. */
   copy: RegisteredCopy | null;
   /** Mid-move to the host: every call waits for it. */
@@ -97,6 +102,19 @@ export class Router implements SessionApi {
     return { onDevice: false, label, note: rec.note };
   }
 
+  /**
+   * Recordings this window started that may not be in their copy's line yet (still recording, parts uploading, or the
+   * line not read since). The cross-copy gate (client/line.ts) holds later items for the same target behind them.
+   */
+  pending(): PendingStamp[] {
+    const out: PendingStamp[] = [];
+    for (const rec of this.pinned.values()) {
+      if (rec.stampedAt === undefined) continue;
+      out.push({ id: rec.id, stampedAt: rec.stampedAt, target: rec.finishInput?.target ?? null, where: rec.copy ? "device" : "host" });
+    }
+    return out;
+  }
+
   /** Pressing the mic warms the engine that will take the recording; start() reuses the same choice. */
   async warm(): Promise<{ ok: boolean; problem: string | null }> {
     const choice = this.choice ??= this.deps.choose();
@@ -104,11 +122,11 @@ export class Router implements SessionApi {
     return chosen.copy ? chosen.copy.engine.warm({}) : this.host().warm({});
   }
 
-  async start(input: { id: string }): Promise<RecordingSummary> {
+  async start(input: { id: string; stampedAt?: number; ageMs?: number }): Promise<RecordingSummary> {
     const choice = this.choice ?? this.deps.choose();
     this.choice = null;
     const chosen = await choice.catch((): Choice => ({ where: "host", copy: null, note: null }));
-    const rec: Pinned = { id: input.id, copy: chosen.copy, moving: null, needsMove: false, note: chosen.note, parts: new Map(), total: null, finishInput: null, finished: null, poll: null, closed: false };
+    const rec: Pinned = { id: input.id, stampedAt: input.stampedAt, copy: chosen.copy, moving: null, needsMove: false, note: chosen.note, parts: new Map(), total: null, finishInput: null, finished: null, poll: null, closed: false };
     this.pinned.set(input.id, rec);
     this.changed();
     const summary = await this.call(rec, (api) => api.start(input));
@@ -197,7 +215,9 @@ export class Router implements SessionApi {
     rec.moving ??= (async () => {
       try {
         const host = this.host();
-        await host.start({ id: rec.id });
+        // The same stamp, and how long ago it started on this renderer's clock: it keeps its place in the host's line.
+        const stamp = rec.stampedAt !== undefined ? { stampedAt: rec.stampedAt, ageMs: Math.max(0, (this.deps.now ?? Date.now)() - rec.stampedAt) } : {};
+        await host.start({ id: rec.id, ...stamp });
         for (const seq of [...rec.parts.keys()].sort((a, b) => a - b)) await host.chunk({ id: rec.id, seq, pcm: rec.parts.get(seq)! });
         if (rec.total !== null) {
           rec.finished = await host.finish(rec.finishInput ?? { id: rec.id, total: rec.total });

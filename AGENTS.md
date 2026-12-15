@@ -72,6 +72,21 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   a note shows only when the person chose This Mac or the Mac's copy left mid-recording; Auto falls back silently. A recording that moved
   leaves its first parts on the Mac: Settings cancels that leftover once the host's copy is done (`movedLeftovers`),
   so the 24 h cleanup deletes it.
+- **One line across two copies** (`client/across.ts`, rendezvous v2). `DeviceEngine` v2 adds `queue`, `claim`,
+  `fallback`, `park` and `watchQueue` (the copy's own non-hook `client.subscribe` when its Paseo has one, else reads
+  `dictation.queue` only while that line has items or a recording started there is going); a v1 copy counts as absent,
+  so Auto falls back to the host. **Order** is `stampedAt`, the renderer's `Date.now()` at start, passed to
+  `dictation.start` and kept in `QueueItem`: both copies get the same clock, while each host's `createdAt` is its own
+  and they skew. `mergeLines` interleaves the two lines by stamp and keeps each host's own order within it; an id in
+  both lines moved, and the host's row wins. A move passes the same `stampedAt` and `ageMs` (how long ago it started,
+  on the renderer's clock) to the host's `start`, so it joins the host's line where it would have been, whatever the two clocks say.
+  **The gate** is one function, `crossGate`: claim an item on its copy only when that copy says ok AND nothing
+  earlier for the same target sits in the other copy's line or is still unlisted from this window (`Router.pending()`).
+  `Across.claim/inserted/fallback` have `LineDeps`' shapes, so `Line` delivers across both copies unchanged; park,
+  cancel and retry go through `engineFor(item)`. A Mac that unregisters or stops answering drops out of the merge at
+  once (`watchDeviceLine` gives `null`), never a stale snapshot. Text that went in while the Mac vanished before hearing
+  `inserted` is owed: when the id shows up on the host (moved), it's marked inserted there, never delivered twice.
+  `tests/across.test.ts`: skewed clocks both ways, a Mac that vanishes mid-claim, two windows racing, unlisted items.
 - **Settings file**: every plugin setting goes through `server/settings-file.ts` (`SettingsFile.read()`,
   `update(patch)`): it keeps keys it doesn't know, serializes writes, writes atomically (tmp, fsync, rename) and keeps
   an unreadable file aside instead of overwriting it.

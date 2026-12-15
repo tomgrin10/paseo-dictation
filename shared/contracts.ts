@@ -34,7 +34,15 @@ export const queueIntent = z.enum(["send", "edit"]);
 /** targetKey(...) */
 export const queueTarget = z.string().min(1).max(200);
 
-export const startRpc = defineRpc({ name: "dictation.start", input: byId, output: recordingSummary });
+/**
+ * `stampedAt`: the renderer's Date.now() at start, the same clock for every host's copy (orders their lines as one).
+ * `ageMs`: a recording moved here from another copy started this long ago, so it keeps its place in this host's line.
+ */
+export const startRpc = defineRpc({
+  name: "dictation.start",
+  input: byId.extend({ stampedAt: z.number().int().positive().optional(), ageMs: z.number().min(0).max(7 * 86_400_000).optional() }),
+  output: recordingSummary,
+});
 export const chunkRpc = defineRpc({
   name: "dictation.chunk",
   input: z.object({ id: recordingId, seq: z.number().int().min(0).max(9999), pcm: z.string().max(2_000_000) }),
@@ -59,6 +67,7 @@ export const wavRpc = defineRpc({ name: "dictation.wav", input: byId, output: z.
 export const queueState = z.enum(["uploading", "waiting", "transcribing", "failed", "ready"]);
 export type QueueState = z.infer<typeof queueState>;
 export const queueFallback = z.enum(["attachments", "send-failed"]);
+export type QueueFallback = z.infer<typeof queueFallback>;
 export const queueItem = z.object({
   id: z.string(),
   /** uploading: stopped, parts still reaching the host; waiting: behind another recording; ready: the text is final. */
@@ -79,6 +88,8 @@ export const queueItem = z.object({
   error: z.string().optional(),
   source: z.string(),
   createdAt: z.number(),
+  /** The starting client's clock; order several hosts' lines by it (createdAt is each host's own clock). */
+  stampedAt: z.number().optional(),
 });
 export type QueueItem = z.infer<typeof queueItem>;
 

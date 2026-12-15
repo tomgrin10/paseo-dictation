@@ -31,7 +31,7 @@ export default function contribute(server: PluginServerContext) {
   const started = service.start().catch((error) => console.error(`[dictation] start: ${error.message}`));
   const ready = async () => { await started; };
 
-  server.handle(startRpc, async ({ id }) => { await ready(); return summarize(await service.core.start({ id, source: "composer" })); });
+  server.handle(startRpc, async ({ id, stampedAt, ageMs }) => { await ready(); return summarize(await service.core.start({ id, source: "composer", stampedAt, ageMs })); });
   server.handle(chunkRpc, async ({ id, seq, pcm }) => { await ready(); return service.core.addChunk(id, seq, base64ToBytes(pcm)); });
   server.handle(finishRpc, async ({ id, total, intent, target }) => { await ready(); return summarize(await service.core.finish(id, total, { intent, target })); });
   server.handle(queueRpc, async () => { await ready(); return { items: service.core.queue() }; });

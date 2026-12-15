@@ -42,7 +42,8 @@ class FakeHost implements DeviceEngine {
     const event = this.summary(id);
     for (const listener of this.listeners) listener({ id, state: event.state, text: event.text, pending: event.pending });
   }
-  async start({ id }: { id: string }) { this.check("start"); if (!this.recs.has(id)) this.recs.set(id, { parts: new Map(), total: null, state: "recording", inserted: false }); return this.summary(id); }
+  readonly starts: { id: string; stampedAt?: number; ageMs?: number }[] = [];
+  async start(input: { id: string; stampedAt?: number; ageMs?: number }) { const { id } = input; this.starts.push(input); this.check("start"); if (!this.recs.has(id)) this.recs.set(id, { parts: new Map(), total: null, state: "recording", inserted: false }); return this.summary(id); }
   async chunk({ id, seq, pcm }: { id: string; seq: number; pcm: string }) { this.check(`chunk ${seq}`); this.recs.get(id)!.parts.set(seq, pcm); this.settle(id); return { seq }; }
   readonly finishes: object[] = [];
   async finish(input: { id: string; total: number; intent?: "send" | "edit"; target?: string }) { const { id, total } = input; this.finishes.push(input); this.check(`finish ${total}`); const rec = this.recs.get(id)!; rec.total = total; rec.state = "transcribing"; this.settle(id); return this.summary(id); }
@@ -259,6 +260,22 @@ describe("transcribing on this device", () => {
     await until(() => r.box.finishes.length === 1, "finished on the host");
     assert.deepEqual(r.box.finishes[0], { id: "rec123456", total: 0, intent: "send", target: "agent-7" });
     await r.session.cancel();
+  });
+
+  test("a move keeps its place: the host gets the same stamp and how long ago it started", async () => {
+    const r = rig();
+    await r.session.start();
+    r.speak(11);
+    await until(() => r.mac.calls.includes("chunk 0"), "first part on the Mac");
+    const stamp = r.mac.starts[0]!.stampedAt!;
+    assert.equal(typeof stamp, "number");
+    r.leave();
+    await until(() => r.box.starts.length === 1, "the host took it");
+    assert.equal(r.box.starts[0]!.stampedAt, stamp);
+    assert.ok(r.box.starts[0]!.ageMs! >= 0 && r.box.starts[0]!.ageMs! < 60_000);
+    await r.session.stop();
+    await until(() => r.inserted.length === 1, "text inserted");
+    r.router.dispose();
   });
 
   test("a Mac copy that stops answering (still registered) also moves to the host", async () => {

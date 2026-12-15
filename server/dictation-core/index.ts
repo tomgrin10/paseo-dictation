@@ -38,6 +38,11 @@ export interface Recording {
   source: string;
   /** When it joined the line (start, or its last Retry): the engine and deliveries follow this order. */
   queuedAt?: number;
+  /**
+   * The caller's own clock at start (a client's renderer). Two hosts' clocks can disagree, so a client that shows
+   * several hosts' lines as one orders them by this; `createdAt` stays the host's own clock.
+   */
+  stampedAt?: number;
   /** Set at stop: Send or Edit, and where the text goes (persisted, so any window delivers it). */
   intent?: QueueIntent;
   target?: string;
@@ -77,6 +82,12 @@ export interface DictationCoreOptions {
 }
 
 export const RETENTION_MS = 24 * 3_600_000;
+/** A positive whole number of ms since 1970, or it isn't kept. */
+const validStamp = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
+/** At most a week back. */
+const validAge = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 7 * 86_400_000;
+
 /** A window that claimed an item and went away (reload, closed laptop) holds the line for at most this long. */
 export const LEASE_MS = 30_000;
 const ID = /^[A-Za-z0-9_-]{6,64}$/;
@@ -92,7 +103,11 @@ export function joinText(parts: string[]): string {
 
 export interface DictationCore {
   ready(): Promise<void>;
-  start(input?: { id?: string; source?: string }): Promise<Recording>;
+  /**
+   * `ageMs`: how long ago the caller started it, on the caller's own clock (a recording moved here from another host).
+   * It joins the line where it would have, in this host's clock, whatever the two clocks say.
+   */
+  start(input?: { id?: string; source?: string; stampedAt?: number; ageMs?: number }): Promise<Recording>;
   addChunk(id: string, seq: number, pcm: Uint8Array): Promise<{ seq: number }>;
   finish(id: string, total: number, where?: { intent?: QueueIntent; target?: string }): Promise<Recording>;
   cancel(id: string): Promise<Recording>;
@@ -301,7 +316,7 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
       const existing = recordings.get(id);
       if (existing) return existing;
       await mkdir(dir, { recursive: true, mode: 0o700 });
-      const rec: Recording = { id, createdAt: now(), updatedAt: now(), state: "recording", total: null, chunks: [], text: "", source: input.source ?? "composer" };
+      const rec: Recording = { id, createdAt: now(), updatedAt: now(), state: "recording", total: null, chunks: [], text: "", source: input.source ?? "composer", ...(validStamp(input.stampedAt) ? { stampedAt: input.stampedAt } : {}), ...(validAge(input.ageMs) ? { queuedAt: now() - input.ageMs } : {}) };
       recordings.set(id, rec);
       await save(rec);
       emit(rec);
