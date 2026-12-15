@@ -1,8 +1,9 @@
 // Agent tools: everything a person can do with recordings in Settings, an agent can do too.
 import { defineAgentTool } from "@getpaseo/plugin/server";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { transcribeOn, type RecordingSummary } from "../shared/contracts.ts";
-import type { DictationService } from "./service.ts";
+import { barAction, transcribeOn, type DictationSettings, type RecordingSummary } from "../shared/contracts.ts";
+import { megabytes, type DictationService } from "./service.ts";
 
 const STATE_WORDS: Record<RecordingSummary["state"], string> = {
   recording: "recording",
@@ -26,7 +27,46 @@ export function describeRecording(rec: RecordingSummary): string {
   return `- ${rec.id} · ${when} UTC · ${rec.seconds}s · ${STATE_WORDS[rec.state]}${used}${error}${text}`;
 }
 
-export function dictationTools(service: DictationService) {
+const ACTION_WORDS = { send: "Send", edit: "the pencil (edit first)" } as const;
+
+/** The settings and model list as short plain lines for agents. */
+export function describeSettings(settings: DictationSettings): string {
+  const e = settings.effective;
+  const lines = [
+    `Model: ${e.label ?? "none"}${settings.model ? " (this plugin's choice)" : e.from === "paseo" ? " (Paseo's dictation setting)" : e.label ? " (the first downloaded)" : ""}`,
+    `Language: ${e.languageLabel ?? "none"}${settings.language ? "" : " (not chosen; follows Paseo's setting)"}`,
+    ...(e.mismatch ? [`Note: ${e.mismatch}`] : []),
+    ...(e.helper ? [`With: ${e.helper} (re-decodes the parts that aren't Latin script)`] : []),
+    ...(e.needs ? [`Needs: ${e.needs.label} (${megabytes(e.needs.bytes)}) for ${e.languageLabel ?? "this language"}; until it's downloaded the model detects on its own. Plan it with dictation_models download "${e.needs.id}".`] : []),
+    ...(e.problem ? [`Problem: ${e.problem}`] : []),
+    `Main button: ${ACTION_WORDS[settings.mainAction]}; Enter while recording: ${ACTION_WORDS[settings.enterKey]}`,
+    "Models (id · name · size · files · languages):",
+    ...settings.models.map((model) => {
+      const files = model.download ? `${model.download.state} ${Math.floor((model.download.received / Math.max(1, model.download.total)) * 100)}%${model.download.error ? ` (${model.download.error})` : ""}` : model.files === "none" ? "not downloaded" : model.files === "paseo" ? "downloaded (Paseo's)" : "downloaded";
+      const languages = model.handles.length > 6 ? `${model.handles.length} languages` : model.handles.join(", ");
+      return `  - ${model.id} · ${model.label} · ${megabytes(model.bytes)} · ${files} · ${languages}${model.handlesChoice ? "" : " · doesn't handle the chosen language"}; choices: ${model.choices.map((choice) => choice.id).join(", ")}`;
+    }),
+  ];
+  return lines.join("\n");
+}
+
+const PLAN_MS = 10 * 60_000;
+
+export function dictationTools(service: DictationService, now: () => number = Date.now) {
+  // Download and delete plan first, then act only when called again with the plan's id (as dictation_use_for_paseo).
+  const plans = new Map<string, { action: "download" | "delete"; id: string; at: number }>();
+  const planned = (action: "download" | "delete", model: string) => {
+    const summary = service.planModel(action, model);
+    const planId = randomUUID();
+    plans.set(planId, { action, id: model, at: now() });
+    return { summary, planId };
+  };
+  const confirmed = (action: "download" | "delete", model: string, planId: string) => {
+    const plan = plans.get(planId);
+    plans.delete(planId);
+    return Boolean(plan && plan.action === action && plan.id === model && now() - plan.at <= PLAN_MS);
+  };
+  const STALE = { text: "That plan isn't valid any more. Call without planId for a new one.", isError: true };
   const id = z.string().min(6).max(64).describe("The recording's id, as dictation_list shows it");
   return [
     defineAgentTool({
@@ -103,6 +143,61 @@ export function dictationTools(service: DictationService) {
         service.require(recording);
         await service.core.park(recording);
         return { text: `Took ${recording} out of the queue; it stays in Settings.`, structuredContent: { id: recording, dismissed: true } };
+      },
+    }),
+    defineAgentTool({
+      name: "dictation_models",
+      title: "Dictation models and languages",
+      description: "Lists the local speech models this plugin can run: size, whether each is downloaded, the languages it handles and the language choices it offers, and which model and language are in use. With `download`, plans downloading that model (as Download in Settings does) and returns its size and a planId; show the user the size, and call again with the planId only when they agree. Model weights only; audio never leaves the machine.",
+      input: z.object({
+        download: z.string().max(100).optional().describe("A model id to download; leave it out to only list"),
+        planId: z.string().optional().describe("The planId from a call with `download`, to start it"),
+      }),
+      async execute({ download, planId }, context) {
+        if (download && !planId) {
+          const plan = planned("download", download);
+          return { text: `${plan.summary}\nTo start it, call dictation_models again with download "${download}" and planId "${plan.planId}".`, structuredContent: { planId: plan.planId, summary: plan.summary } };
+        }
+        if (download && planId && !confirmed("download", download, planId)) return STALE;
+        const settings = download ? await service.downloadModel(download, `agent ${context?.agent?.id ?? "unknown"}`) : service.dictationSettings();
+        const started = download ? `Started downloading ${download}; call again to see its progress.\n` : "";
+        return { text: started + describeSettings(settings), structuredContent: settings };
+      },
+    }),
+    defineAgentTool({
+      name: "dictation_settings",
+      title: "Change dictation's model, language or buttons",
+      description: "Changes what Settings → Dictation and the live bar change: the model, the language choice (\"auto\" detects; a code like \"he\" or \"en\" forces one; each model offers its own, see dictation_models), which button is the main one (send or edit), and what Enter does while recording. null puts a model or language back to Paseo's dictation setting. Change only what the user asks for. A model switch finishes parts already in progress on the old model, unloads it, then loads the new one.",
+      input: z.object({
+        model: z.string().max(100).nullable().optional(),
+        language: z.string().max(40).nullable().optional(),
+        mainAction: barAction.optional(),
+        enterKey: barAction.optional(),
+      }),
+      async execute(patch, context) {
+        const settings = await service.setDictationSettings(patch, `agent ${context?.agent?.id ?? "unknown"}`);
+        // A choice that needs a second model (Hebrew + English) plans its download too; it starts only on confirm.
+        const needs = settings.effective.needs;
+        if (needs) {
+          const plan = planned("download", needs.id);
+          return { text: `Saved.\n${describeSettings(settings)}\n${plan.summary}\nTo start it, call dictation_models with download "${needs.id}" and planId "${plan.planId}".`, structuredContent: { ...settings, planId: plan.planId } };
+        }
+        return { text: `Saved.\n${describeSettings(settings)}`, structuredContent: settings };
+      },
+    }),
+    defineAgentTool({
+      name: "dictation_model_delete",
+      title: "Delete a downloaded dictation model",
+      description: "Deletes a model this plugin downloaded, freeing its disk space, as Delete next to the model in Settings does. Models Paseo downloaded stay (they're Paseo's), and the model in use can't be deleted until another is picked. Only when the user asks. Call without planId to see what would be deleted, then again with the returned planId to do it.",
+      input: z.object({ id: z.string().max(100), planId: z.string().optional().describe("The planId from a call without it, to confirm") }),
+      async execute({ id: model, planId }, context) {
+        if (!planId) {
+          const plan = planned("delete", model);
+          return { text: `${plan.summary}\nTo do it, call dictation_model_delete again with planId "${plan.planId}".`, structuredContent: { planId: plan.planId, summary: plan.summary } };
+        }
+        if (!confirmed("delete", model, planId)) return STALE;
+        const settings = await service.deleteModel(model, `agent ${context?.agent?.id ?? "unknown"}`);
+        return { text: `Deleted ${model}'s files.\n${describeSettings(settings)}`, structuredContent: settings };
       },
     }),
     defineAgentTool({

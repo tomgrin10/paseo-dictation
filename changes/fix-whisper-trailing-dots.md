@@ -1,0 +1,1 @@
+- A recording no longer ends with made-up words or a row of dots (… … …) after you stop talking.

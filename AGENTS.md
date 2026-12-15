@@ -27,12 +27,56 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   (`dictation.queueWatch`, 2026-12-15). `tests/plugin.test.ts` loads `shared/contracts.ts` and runs each contract back
   through the SDK; name new ones `dictation.kebab-case`.
 - **Local only.** No cloud speech provider, no network call with audio, ever (Tom's ruling). `tests/plugin.test.ts`
-  fails on `fetch`, `node:http(s)`, `XMLHttpRequest` or `WebSocket` in plugin code.
-- **The engine** is one shared worker process per Paseo home (`server/dictation-core/engine.ts`), never per agent. It
-  runs `sherpa-onnx-node` from Paseo's own install (resolved from the plugin process's entry, `process.argv[1]`) with
-  the model Paseo already downloaded (`<PASEO_HOME>/models/local-speech`, chosen by Paseo's `features.dictation.stt`).
-  This plugin never downloads models and never writes Paseo's config. 4 threads, loaded on first use, unloaded after
-  10 idle minutes. `PASEO_DICTATION_LAUNCH` (a command prefix) can start it in its own cgroup; see README.
+  fails on `fetch`, `node:http(s)`, `XMLHttpRequest` or `WebSocket` in plugin code, except the files in its
+  `NETWORK_EXCEPTIONS` list (each with why, its one allowed import and its own checks; a new one is a row there, never
+  a second test). The model download (`server/dictation-core/download.ts`) is one: https only (plain http only to
+  127.0.0.1, in tests), it imports only `node:` modules and the model list, never sees audio, and only
+  `server/service.ts` imports it.
+- **One engine, memory budget about one Whisper Turbo + 70 MB** (coordinator, 12-15: Turbo plus ivrit.ai's Hebrew
+  model for Hebrew + English). One shared worker process per
+  Paseo home (`server/dictation-core/engine.ts`), never per agent and never a second copy per plugin. It runs
+  `sherpa-onnx-node` from Paseo's own install (resolved from the plugin process's entry, `process.argv[1]`). 4 threads,
+  loaded on first use, unloaded after 10 idle minutes. `PASEO_DICTATION_LAUNCH` (a command prefix) can start it in its
+  own cgroup; see README. A second model loads only as a language choice's `helper` (Hebrew + English), with the main
+  one and in the same worker; never two main models, never one per plugin.
+- **Switching models.** Starts are serialized (`start()` in `engine.ts`). When the model or language in effect differs
+  from the loaded worker's (`targetKey`), the old worker finishes the parts it was already sent, exits, and only then
+  the new one loads; parts not sent yet run on the new model. Nothing is re-run and nothing is lost
+  (`tests/engine.test.ts`, "switching models"). A loaded engine switches as soon as the choice changes; an unloaded one
+  loads the new choice on the next dictation.
+- **The model list is data** (`server/dictation-core/catalog.ts`): id, label, engine family (Whisper, NeMo or zipformer
+  transducers, streaming zipformer, SenseVoice, ...), files, the languages it handles, its language choices, size and
+  where its files come from. A model is one or more files plus its languages. A new model is one entry; Settings, the
+  live bar and the tools list it with no other change. A language choice is `auto` (detect), one code (`he`), or a mix
+  (`he+en`) only where a benchmark backs it. Hebrew + English (12-15 benchmark: Hebrew WER 34.8% → 21.0%, English stays
+  4.3%) is Whisper plus a `helper` choice: ivrit.ai's Hebrew zipformer (72 MB, CC BY 4.0, credited wherever it's offered)
+  re-decodes the parts Whisper's routing sends it (`route`, measured and owned by the routing engine, never the UI).
+  Until the helper is downloaded, Whisper runs alone, detecting (`helperMissing`), so the mic never breaks; picking the
+  choice plans the helper's download (Settings: the size and a Download button; tools: a planId). Whisper can only force one code or detect among all its
+  languages. A model's `defaultChoice` is set only from benchmark data (the mixed Hebrew + English table), never by
+  guess; `tests/models.test.ts` checks there's none until then.
+- **Hebrew + English routing** (worker, `routeToHelper` in `server/dictation-core/worker-source.ts`). Whisper decodes
+  every part first. A part whose text has letters but no Latin word (two or more letters) is decoded again by the
+  helper and the helper's text is used; any English word keeps Whisper's text. Measured 12-15 against "Latin share
+  <= 50%" and "Hebrew share > X" on FLEURS he/en, 60 mixed clips and 30 synthetic mid-sentence clips: same English and
+  mixed results, and Hebrew-share rules miss the Hebrew parts Whisper writes as Arabic (5 in 100). Known limit: when
+  Whisper writes Hebrew in Latin letters (1 in 100 FLEURS clips, often on mid-sentence switches), Whisper's text is
+  kept. The helper is a streaming zipformer fed the whole part plus 1.5 s of silence (1.5 s measured better than
+  0.66 s). Tests: "Hebrew + English routing" in `tests/engine.test.ts` (Hebrew, Hebrew written as Arabic, English, an
+  English word inside Hebrew, no letters, no helper).
+- **Which model runs**: this plugin's choice (`model`, `language` in `<PASEO_HOME>/dictation/settings.json`, through
+  `server/settings-file.ts`, the same file and module as "Transcribe on") overrides Paseo's `features.dictation.stt`;
+  with no choice it follows Paseo's setting as before: a fresh install uses Paseo's own dictation model, never a mic
+  that doesn't work (`tests/models.test.ts`). The language: the person's choice when the model offers it, else
+  the model's benchmark default, else Paseo's language setting, else detect; a model that can't do the chosen one says
+  so in plain words (`pickChoice` in `model.ts`). The plugin never writes Paseo's config.
+- **Downloads.** Tom, 12-15: "make me be able to switch models and stuff and choose languages, I want the best model for
+  hebrew + english on my machine". So the plugin may download a model it lists; it shows the size first; a person or an
+  agent tool starts the download; files go in the plugin's data dir (`<PASEO_HOME>/dictation/models`); delete removes
+  them; it never writes Paseo's config; speech stays local (downloading weights isn't cloud speech). Models in Paseo's
+  catalog that Paseo already downloaded keep using Paseo's files, and the plugin never deletes those. A download
+  resumes (Range) or restarts safely, checks the catalog's size and sha256, writes to a temp file and unpacks into a
+  temp folder, then renames into place; one at a time; https only. `tests/models.test.ts` covers each of these.
 - **Whisper never gets a part without trailing silence.** sherpa-onnx stops Whisper after 6 tokens per second of audio
   (`csrc/offline-whisper-greedy-search-decoder.cc:193`, v1.12.28), and Hebrew needs 7 to 10, so dense Hebrew was cut off
   mid-word. The worker adds 10 s of silence to every Whisper part (at most 29 s in all) and sets `tailPaddings` to 50, so
@@ -47,10 +91,25 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   hash of the model's tokens file, so a changed model gets a new copy and old copies are removed; the worker refuses to
   write it inside the model's folder (Paseo's files stay untouched). Tests: "whisper tokens that split a letter" in
   `tests/engine.test.ts`.
+- **Parts are cut in the quiet of a pause, not where it starts.** `ChunkCutter` finds the first quiet 100 ms window,
+  then cuts at the quietest window of the next 0.5 s, so a word's fading end stays with the word. Cut at the first quiet
+  window, the next part held a scrap of the fade: not silent enough for `isSilent`, and Whisper made up text for it
+  ("Thank you.", "… … …"). Tests: "a word's fading end stays with the word" in `tests/audio.test.ts`.
+- **Whisper text never ends in dots on their own.** Whisper fills silence with standalone dots ("The end. … … …"),
+  and every Whisper part ends in silence (`padForWhisper`). The worker drops dots standing alone at the very end
+  (`dropTrailingDots`); dots attached to a word or inside the text are the speaker's and stay. Any new Whisper decode
+  path runs its text through it. Tests: "whisper dots over silence" in `tests/engine.test.ts`.
 - **The mic**: web mic in `client/web.ts` (desktop app and browsers). Phones get no mic for plugins yet:
   `client/capture.ts` feature-detects `recordAudio(onPcm, signal)` on the client context by that exact name (proposed in
   getpaseo/paseo#13375: 16 kHz PCM16, rejects `{reason: "busy"}` while Paseo's dictation has the mic). Never depend on
   it: without it the mic just doesn't show on a phone. The shape may change in review; keep the adapter in one place.
+- **The mic can end on its own** (a phone locks, a call, Siri or another app takes it, a headset goes, the permission is
+  revoked, Paseo's app goes to the background). Every mic source reports that through `openMic`'s `onEnded`, and
+  `DictationSession.ended()` stops there and keeps and transcribes what was said (`SessionView.ended` says why, until
+  the next start or dismiss); with nothing said yet it's an error. A silence watchdog (awake time only) catches a mic
+  that goes quiet without saying so. The bar never says "Listening" over a dead mic. Tests: `tests/session.test.ts`
+  ("the mic can end on its own") and `tests/host-mic.test.ts`. Host rejections map to words by `reason`, never by
+  the native message.
 - **Transcribing on this device** ("This Mac", `client/devices.ts`, `client/route.ts`). It relies on Paseo evaluating
   every connected host's copy of this plugin in **one renderer realm** (app `plugins/registry.ts`, `evaluate.ts`'s
   `globalThis.eval`), each with an `rpc` bound to its own host. Every copy registers its engine on
@@ -97,9 +156,17 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   setting read as Auto (`savedSetting`, `tests/plugin.test.ts`, `tests/devices.test.ts`).
 - **44 px touch targets on phones**: every `Button` and `IconButton` takes the layout's `compact` (44 px tall there);
   `tests/plugin.test.ts` checks it. Errors on screen are one line (`firstLine` in the engine), never a stack.
-- Shortcut: `Mod+Alt+D` (stops into the box, like the pencil), Enter sends and Escape cancels while recording. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
+- Shortcut: `Mod+Alt+D` (stops into the box, like the pencil), Enter sends and Escape cancels while recording. Paseo's
+  box handles Enter itself (it would send the typed text alone), so Enter is taken in the capture phase, scoped to the
+  dictating pane (`captureEnter` in `client/web.ts`), not with a keybinding. Not on touch screens, where Enter
+  in the box is a new line. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
   it over; the harness checked); users can swap them in Settings → Shortcuts.
-- Every action a person has (Retry, Download, Delete, Send, status) is also an agent tool (`server/tools.ts`).
+- Every action a person has (Retry, Download, Delete, Send, status, the model, language and buttons, model download
+  and delete) is also an agent tool (`server/tools.ts`: `dictation_models`, `dictation_settings`,
+  `dictation_model_delete`). Downloading and deleting a model plan first and act only when called again with the
+  plan's id (10 minutes, once). Every download, delete and settings change, from Settings or a tool, is a line in
+  `<PASEO_HOME>/dictation/audit.jsonl`. The model in use can't be deleted (pick another first), and Paseo's own
+  downloads are never deleted.
 - Offer an action only where it works: Paseo's phone app can't save a file from a plugin, so Download shows only when
   `canSaveFiles()` (client/web.ts) says so; the recording stays in Settings → Dictation and `dictation_wav` serves
   agents. `tests/plugin.test.ts` fails on a `downloadFile(` call site that doesn't ask.
@@ -115,6 +182,12 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   effect keyed on the view stopped the fade halfway and left an invisible bar in the one-tap mic's place (12-15). Pieces in `client/bar.tsx`, tested maths in `tests/wave.test.ts`.
 - **X only ever cancels a recording** (live or queued; its audio goes after 24 h). Dismissing a failed one, which keeps it in
   Settings, is a "Dismiss" button, never an X; an X on a note only closes the note.
+- **A recording on this Mac takes the direct path** until the Mac copy's line is watched (rendezvous v2): the session
+  waits for its text and inserts or sends it itself (`queue: (id) => !router.where(id).onDevice` in `client/mic.tsx`), and a
+  new start waits for that text, so nothing is stranded in Settings (`tests/session.test.ts`).
+- **One mic on screen, always one tap.** When Paseo folds the toolbar mic into a sheet (phones, a narrow panel) and
+  doesn't mount it, the bar above the box shows its own mic; it hides again when the toolbar mic is visible
+  (`watchToolbarMic` in `client/web.ts`, by MicItem's test id). Not by `layout.compact`: a 600 px panel folds it too.
 - **Every stop names where the text goes** (`targetKey`, intent send or edit), so the host's line can deliver it; the
   toolbar mic in a chat goes through the footer's pencil. Delivery happens only after `dictation.claim` says ok, in
   `client/line.ts` (`tests/line.test.ts`); a box that can't take the text leaves it in the line, never dropped.
