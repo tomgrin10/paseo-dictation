@@ -47,7 +47,7 @@ function harness(options: { chunkFailures?: number; micError?: Error; insert?: b
     for (let i = 0; i < samples.length; i++) samples[i] = 0.3 * Math.sin(i / 7);
     for (let i = 0; i < samples.length; i += 4096) feed!(samples.subarray(i, i + 4096), rate);
   };
-  return { session, calls, sent, mirrored, inserted, speak, micOpen: () => micOpen, endMic: (problem: string | null) => end!(problem) };
+  return { session, calls, sent, mirrored, inserted, speak, micOpen: () => micOpen, feed: (samples: Float32Array, rate: number) => feed!(samples, rate), endMic: (problem: string | null) => end!(problem) };
 }
 
 describe("dictation session", () => {
@@ -222,6 +222,22 @@ describe("dictation session", () => {
       h.speak(1); // the mic resumed
       for (let i = 0; i < 10; i++) { clock += 100; await new Promise((resolve) => setTimeout(resolve, 100)); if (h.session.state.phase !== "recording") break; }
       assert.equal(h.session.state.phase, "transcribing", "real silence after waking still stops it");
+    });
+
+    test("a long pause (60 s of zero-level samples) keeps recording: only a dead stream stops it", async () => {
+      const h = harness({ silentAfterMs: 100 });
+      await h.session.start();
+      // 60 s of silence at 48 kHz, arriving as a live mic delivers it, over ~600 ms: six times the watchdog's limit.
+      const quiet = new Float32Array(4096);
+      const blocks = Math.ceil((60 * 48_000) / quiet.length);
+      for (let i = 0; i < blocks; i++) {
+        h.feed(quiet, 48_000);
+        if (i % 12 === 0) await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.equal(h.session.state.phase, "recording");
+      assert.equal(h.session.state.ended, null);
+      assert.ok(h.session.state.seconds >= 59);
+      await h.session.cancel();
     });
   });
 });
