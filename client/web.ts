@@ -2,6 +2,7 @@
 // Native clients get no mic here; see capture.ts for how a host recordAudio API plugs in.
 import { Platform } from "react-native";
 import { joinPrompt } from "./text";
+import { MIC_TAKEN } from "./session";
 
 // The plugin's tsconfig has no DOM lib: the few browser APIs used here are typed at the call.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -19,17 +20,14 @@ export interface MicHandle {
   stop(): void;
 }
 
-/** Plain words for the browser's mic errors. */
-export function micErrorText(error: unknown): string {
-  const name = (error as { name?: string } | null)?.name;
-  if (name === "NotAllowedError" || name === "SecurityError") return "Paseo isn't allowed to use the microphone. Allow it in your system or browser settings, then try again.";
-  if (name === "NotFoundError" || name === "OverconstrainedError") return "No microphone was found.";
-  if (name === "NotReadableError") return "The microphone is busy in another app.";
-  return `The microphone didn't start: ${(error as Error)?.message ?? String(error)}`;
-}
+export { micErrorText } from "./errors";
 
-/** Opens the mic and calls `onAudio` with mono float samples at the device rate. */
-export async function openWebMic(onAudio: (samples: Float32Array, rate: number) => void, onLevel: (level: number) => void): Promise<MicHandle> {
+/**
+ * Opens the mic and calls `onAudio` with mono float samples at the device rate. `onEnded` fires when the mic ends on
+ * its own: the track ends (permission revoked, the device went away, another app took it), or the page comes back
+ * (a phone's lock screen, another app) and the audio can't be resumed.
+ */
+export async function openWebMic(onAudio: (samples: Float32Array, rate: number) => void, onLevel: (level: number) => void, onEnded: (problem: string | null) => void = () => undefined): Promise<MicHandle> {
   const stream = await g.navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   const Context = g.AudioContext || g.webkitAudioContext;
   const context = new Context();
@@ -50,9 +48,35 @@ export async function openWebMic(onAudio: (samples: Float32Array, rate: number) 
   processor.connect(mute);
   mute.connect(context.destination);
   if (context.state === "suspended") await context.resume().catch(() => undefined);
+
+  let stopped = false;
+  const end = (problem: string | null) => { if (!stopped) onEnded(problem); };
+  const tracks: Any[] = stream.getAudioTracks();
+  const onTrackEnded = () => end(MIC_TAKEN);
+  // Phones suspend (Safari: "interrupted") the audio while the page is hidden and leave it so when it comes back.
+  let check: ReturnType<typeof setTimeout> | null = null;
+  const revive = () => {
+    if (stopped || g.document?.visibilityState === "hidden") return;
+    if (context.state !== "running") void context.resume().catch(() => undefined);
+    if (check) clearTimeout(check);
+    check = setTimeout(() => {
+      if (stopped) return;
+      if (context.state !== "running" || tracks.every((track) => track.readyState === "ended")) end(MIC_TAKEN);
+    }, 1_500);
+  };
+  for (const track of tracks) track.addEventListener?.("ended", onTrackEnded);
+  context.onstatechange = revive;
+  g.document?.addEventListener?.("visibilitychange", revive);
+  g.addEventListener?.("pageshow", revive);
   return {
     rate: context.sampleRate,
     stop() {
+      stopped = true;
+      if (check) clearTimeout(check);
+      for (const track of tracks) track.removeEventListener?.("ended", onTrackEnded);
+      context.onstatechange = null;
+      g.document?.removeEventListener?.("visibilitychange", revive);
+      g.removeEventListener?.("pageshow", revive);
       processor.onaudioprocess = null;
       try { source.disconnect(); processor.disconnect(); mute.disconnect(); } catch { /* already gone */ }
       for (const track of stream.getTracks()) track.stop();
