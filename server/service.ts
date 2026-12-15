@@ -1,5 +1,5 @@
 // Puts the core, the engine and the socket together for this plugin's server.
-import { mkdir, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { barAction, type BarAction, type DictationSettings, type EngineStatusInfo, type ModelInfo, type RecordingSummary } from "../shared/contracts.ts";
 import { CATALOG, catalogEntry, choiceLabel, handlesChoice, type CatalogEntry } from "./dictation-core/catalog.ts";
@@ -221,7 +221,7 @@ export class DictationService {
    * Changes this plugin's choices (null clears one, back to Paseo's setting). A model or language change switches the
    * engine now when it's loaded: parts it already has finish on the old model, which unloads before the new one loads.
    */
-  async setDictationSettings(patch: { model?: string | null; language?: string | null; mainAction?: BarAction; enterKey?: BarAction }): Promise<DictationSettings> {
+  async setDictationSettings(patch: { model?: string | null; language?: string | null; mainAction?: BarAction; enterKey?: BarAction }, by = "settings"): Promise<DictationSettings> {
     if (patch.model && !catalogEntry(patch.model, this.catalog)) throw new Error(`"${patch.model}" isn't a model this plugin lists. dictation_models lists them.`);
     if (patch.language && !this.catalog.some((entry) => entry.choices.some((item) => item.id === patch.language))) throw new Error(`"${patch.language}" isn't a language choice any model offers.`);
     const saved = await this.settings.update({
@@ -232,6 +232,7 @@ export class DictationService {
     });
     const before = JSON.stringify([this.choices.model, this.choices.language]);
     this.choices = parseChoices(saved);
+    await this.audit({ what: "settings", ...patch, by });
     if (before !== JSON.stringify([this.choices.model, this.choices.language])) void this.switchEngine();
     return this.dictationSettings();
   }
@@ -244,27 +245,46 @@ export class DictationService {
     if (!result.ok) this.log(`switch: ${result.problem}`);
   }
 
-  /** Starts downloading a listed model into this plugin's folder. Returns at once; the settings show progress. */
-  downloadModel(id: string): DictationSettings {
+  /** What a download or delete would do, in plain words, before anything happens (the tools' plan step). */
+  planModel(action: "download" | "delete", id: string): string {
     const entry = catalogEntry(id, this.catalog);
-    if (!entry) throw new Error(`"${id}" isn't a model this plugin lists.`);
-    if (locate(entry, modelDirs(this.home))) throw new Error(`${entry.label} is already downloaded.`);
+    if (!entry) throw new Error(`"${id}" isn't a model this plugin lists. dictation_models lists them.`);
+    const found = locate(entry, modelDirs(this.home));
+    if (action === "download") {
+      if (found) throw new Error(`${entry.label} is already downloaded.`);
+      const from = "archive" in entry.source ? entry.source.archive.url : entry.source.files[0]?.url ?? "";
+      return `Downloads ${entry.label} (${megabytes(entry.bytes)}) from ${new URL(from).host} into this plugin's models folder. Model weights only: audio never leaves this machine.`;
+    }
+    this.checkDelete(entry, found?.owner);
+    if (!found) return `${entry.label} isn't downloaded; there's nothing to delete.`;
+    return `Deletes ${entry.label}'s files (${megabytes(entry.bytes)}) from this plugin's models folder. Downloading it again takes a while.`;
+  }
+
+  /** Starts downloading a listed model into this plugin's folder. Returns at once; the settings show progress. */
+  async downloadModel(id: string, by: string): Promise<DictationSettings> {
+    this.planModel("download", id);
     this.downloads.start(id);
+    await this.audit({ what: "model-download", id, by });
     return this.dictationSettings();
   }
 
-  /** Deletes this plugin's copy of a model. Paseo's own downloads are Paseo's to delete. */
-  async deleteModel(id: string): Promise<DictationSettings> {
-    const entry = catalogEntry(id, this.catalog);
-    if (!entry) throw new Error(`"${id}" isn't a model this plugin lists.`);
-    const found = locate(entry, modelDirs(this.home));
-    if (found?.owner === "paseo") throw new Error(`${entry.label} is Paseo's own download; delete it in Paseo's Settings, under Dictation.`);
-    if (this.resolve().spec?.id === id) {
-      if (this.core.queued() > 0) throw new Error(`${entry.label} is transcribing; delete it when the queue is empty.`);
-      this.engine.unload?.();
-    }
+  /** Deletes this plugin's copy of a model. Paseo's own downloads are Paseo's; the model in use stays until you switch. */
+  async deleteModel(id: string, by: string): Promise<DictationSettings> {
+    this.planModel("delete", id);
     await this.downloads.remove(id);
+    await this.audit({ what: "model-delete", id, by });
     return this.dictationSettings();
+  }
+
+  private checkDelete(entry: CatalogEntry, owner: "paseo" | "plugin" | undefined): void {
+    if (owner === "paseo") throw new Error(`${entry.label} is Paseo's own download; delete it in Paseo's Settings, under Dictation.`);
+    if (owner && this.resolve().spec?.id === entry.id) throw new Error(`${entry.label} is the model in use. Pick another model first, then delete it.`);
+  }
+
+  /** Every model download, delete and settings change, one JSON line each, in <PASEO_HOME>/dictation/audit.jsonl. */
+  private async audit(entry: Record<string, unknown>): Promise<void> {
+    await mkdir(this.root, { recursive: true, mode: 0o700 });
+    await appendFile(join(this.root, "audit.jsonl"), `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`, { mode: 0o600 });
   }
 
   /** Writes the recording as a .wav next to it and returns the path (for agents). */

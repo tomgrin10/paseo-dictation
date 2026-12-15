@@ -1,5 +1,6 @@
 // Agent tools: everything a person can do with recordings in Settings, an agent can do too.
 import { defineAgentTool } from "@getpaseo/plugin/server";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { barAction, type DictationSettings, type RecordingSummary } from "../shared/contracts.ts";
 import { megabytes, type DictationService } from "./service.ts";
@@ -41,7 +42,23 @@ export function describeSettings(settings: DictationSettings): string {
   return lines.join("\n");
 }
 
-export function dictationTools(service: DictationService) {
+const PLAN_MS = 10 * 60_000;
+
+export function dictationTools(service: DictationService, now: () => number = Date.now) {
+  // Download and delete plan first, then act only when called again with the plan's id (as dictation_use_for_paseo).
+  const plans = new Map<string, { action: "download" | "delete"; id: string; at: number }>();
+  const planned = (action: "download" | "delete", model: string) => {
+    const summary = service.planModel(action, model);
+    const planId = randomUUID();
+    plans.set(planId, { action, id: model, at: now() });
+    return { summary, planId };
+  };
+  const confirmed = (action: "download" | "delete", model: string, planId: string) => {
+    const plan = plans.get(planId);
+    plans.delete(planId);
+    return Boolean(plan && plan.action === action && plan.id === model && now() - plan.at <= PLAN_MS);
+  };
+  const STALE = { text: "That plan isn't valid any more. Call without planId for a new one.", isError: true };
   const id = z.string().min(6).max(64).describe("The recording's id, as dictation_list shows it");
   return [
     defineAgentTool({
@@ -113,10 +130,18 @@ export function dictationTools(service: DictationService) {
     defineAgentTool({
       name: "dictation_models",
       title: "Dictation models and languages",
-      description: "Lists the local speech models this plugin can run: size, whether each is downloaded, the languages it handles and the language choices it offers, and which model and language are in use. With `download`, starts downloading that model (as Download in Settings does): show the user the size and ask first. Model weights only; audio never leaves the machine.",
-      input: z.object({ download: z.string().max(100).optional().describe("A model id to download; leave it out to only list") }),
-      async execute({ download }) {
-        const settings = download ? service.downloadModel(download) : service.dictationSettings();
+      description: "Lists the local speech models this plugin can run: size, whether each is downloaded, the languages it handles and the language choices it offers, and which model and language are in use. With `download`, plans downloading that model (as Download in Settings does) and returns its size and a planId; show the user the size, and call again with the planId only when they agree. Model weights only; audio never leaves the machine.",
+      input: z.object({
+        download: z.string().max(100).optional().describe("A model id to download; leave it out to only list"),
+        planId: z.string().optional().describe("The planId from a call with `download`, to start it"),
+      }),
+      async execute({ download, planId }, context) {
+        if (download && !planId) {
+          const plan = planned("download", download);
+          return { text: `${plan.summary}\nTo start it, call dictation_models again with download "${download}" and planId "${plan.planId}".`, structuredContent: { planId: plan.planId, summary: plan.summary } };
+        }
+        if (download && planId && !confirmed("download", download, planId)) return STALE;
+        const settings = download ? await service.downloadModel(download, `agent ${context?.agent?.id ?? "unknown"}`) : service.dictationSettings();
         const started = download ? `Started downloading ${download}; call again to see its progress.\n` : "";
         return { text: started + describeSettings(settings), structuredContent: settings };
       },
@@ -131,18 +156,23 @@ export function dictationTools(service: DictationService) {
         mainAction: barAction.optional(),
         enterKey: barAction.optional(),
       }),
-      async execute(patch) {
-        const settings = await service.setDictationSettings(patch);
+      async execute(patch, context) {
+        const settings = await service.setDictationSettings(patch, `agent ${context?.agent?.id ?? "unknown"}`);
         return { text: `Saved.\n${describeSettings(settings)}`, structuredContent: settings };
       },
     }),
     defineAgentTool({
       name: "dictation_model_delete",
       title: "Delete a downloaded dictation model",
-      description: "Deletes a model this plugin downloaded, freeing its disk space, as Delete next to the model in Settings does. Models Paseo downloaded stay (they're Paseo's). Only when the user asks.",
-      input: z.object({ id: z.string().max(100) }),
-      async execute({ id: model }) {
-        const settings = await service.deleteModel(model);
+      description: "Deletes a model this plugin downloaded, freeing its disk space, as Delete next to the model in Settings does. Models Paseo downloaded stay (they're Paseo's), and the model in use can't be deleted until another is picked. Only when the user asks. Call without planId to see what would be deleted, then again with the returned planId to do it.",
+      input: z.object({ id: z.string().max(100), planId: z.string().optional().describe("The planId from a call without it, to confirm") }),
+      async execute({ id: model, planId }, context) {
+        if (!planId) {
+          const plan = planned("delete", model);
+          return { text: `${plan.summary}\nTo do it, call dictation_model_delete again with planId "${plan.planId}".`, structuredContent: { planId: plan.planId, summary: plan.summary } };
+        }
+        if (!confirmed("delete", model, planId)) return STALE;
+        const settings = await service.deleteModel(model, `agent ${context?.agent?.id ?? "unknown"}`);
         return { text: `Deleted ${model}'s files.\n${describeSettings(settings)}`, structuredContent: settings };
       },
     }),

@@ -19,6 +19,8 @@ async function files(dir: string): Promise<string[]> {
   return out;
 }
 
+const stripComments = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+
 describe("plugin", () => {
   test("every RPC and subscription name passes the SDK's own check (Paseo refuses the plugin at install otherwise)", async () => {
     // Loading the contracts runs @getpaseo/plugin's defineRpc/defineSubscription, which throw on a bad name (lowercase,
@@ -59,24 +61,45 @@ describe("plugin", () => {
     }
   });
 
-  test("no network calls with audio: no fetch, http or sockets beyond the local one, except the model download", async () => {
-    // One file may reach the network: the model download, which fetches catalog weights and never sees audio.
-    const DOWNLOAD = "server/dictation-core/download.ts";
-    const network = /\bfetch\(|node:https?"|XMLHttpRequest|WebSocket\(/;
+  /**
+   * The only files allowed network code, each with why, the one import it may use, and its own checks. Everything
+   * else fails on fetch, node:http(s), XMLHttpRequest or WebSocket (AGENTS.md: local only, never audio off the host).
+   */
+  const NETWORK_EXCEPTIONS: { file: string; why: string; allowedImport: string; check: (source: string) => void }[] = [
+    {
+      file: "server/dictation-core/download.ts",
+      why: "Models: downloads the weights the catalog lists, over https; never sees audio.",
+      allowedImport: 'import { request as httpsRequest } from "node:https";',
+      check(source) {
+        for (const [, spec] of source.matchAll(/from "([^"]+)"/g)) assert.ok(spec.startsWith("node:") || spec === "./catalog.ts", `imports ${spec}: it may only see the model list`);
+        assert.doesNotMatch(source, /node:(net|dgram|tls|http)"|\bfetch\(|\.listen\(/);
+        assert.doesNotMatch(stripComments(source), /\b(pcm|wav|audio|chunk|recording)s?\b/i, "never handles audio");
+        assert.match(source, /protocol !== "https:" && !local/, "https only, plain http only to 127.0.0.1 in tests");
+      },
+    },
+  ];
+
+  test("no network calls with audio: no fetch, http or sockets outside the listed exceptions", async () => {
     for (const file of [...(await files("server")), ...(await files("client")), ...(await files("shared"))]) {
       const source = await read(file);
-      if (file === DOWNLOAD) continue;
-      assert.doesNotMatch(source, network, file);
+      const exception = NETWORK_EXCEPTIONS.find((entry) => entry.file === file);
+      const rest = exception ? source.split(exception.allowedImport).join("") : source;
+      assert.doesNotMatch(rest, /\bfetch\(|node:https?"|XMLHttpRequest|WebSocket\(/, file);
     }
-    const download = await read(DOWNLOAD);
-    assert.match(download, network, "the exemption is still needed (drop it if the download moves)");
-    for (const [, spec] of download.matchAll(/from "([^"]+)"/g)) assert.ok(spec.startsWith("node:") || spec === "./catalog.ts", `${DOWNLOAD} imports ${spec}: it may only see the model list`);
-    const code = download.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
-    assert.doesNotMatch(code, /\b(pcm|wav|audio|chunk|recording)s?\b/i, `${DOWNLOAD} never handles audio`);
-    // And nothing hands it audio: only the service uses it.
+  });
+
+  for (const exception of NETWORK_EXCEPTIONS) {
+    test(`network exception ${exception.file} stays within its rules (${exception.why})`, async () => {
+      const source = await read(exception.file);
+      assert.equal(source.split(exception.allowedImport).length, 2, "the allowed import appears exactly once");
+      exception.check(source);
+    });
+  }
+
+  test("only the service hands work to the model download, so it never gets audio", async () => {
     for (const file of [...(await files("server")), ...(await files("client")), ...(await files("shared"))]) {
-      if (file === DOWNLOAD || file === "server/service.ts") continue;
-      assert.doesNotMatch(await read(file), /download\.ts"/, `${file} imports the download module`);
+      if (file === "server/dictation-core/download.ts" || file === "server/service.ts") continue;
+      assert.doesNotMatch(await read(file), /download\.ts"/, `${file} imports the model download`);
     }
   });
 

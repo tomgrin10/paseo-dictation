@@ -53,8 +53,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(warmRpc, async () => { await ready(); return service.warm(); });
   server.handle(settingsGetRpc, async () => { await ready(); return service.dictationSettings(); });
   server.handle(settingsSetRpc, async (patch) => { await ready(); return service.setDictationSettings(patch); });
-  server.handle(modelDownloadRpc, async ({ id }) => { await ready(); return service.downloadModel(id); });
-  server.handle(modelDeleteRpc, async ({ id }) => { await ready(); return service.deleteModel(id); });
+  server.handle(modelDownloadRpc, async ({ id }) => { await ready(); return service.downloadModel(id, "settings"); });
+  server.handle(modelDeleteRpc, async ({ id }) => { await ready(); return service.deleteModel(id, "settings"); });
   server.handle(watchSubscription, async ({ id }, { push }) => {
     await ready();
     const rec = service.core.get(id);

@@ -9,11 +9,12 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, readdir, rename, rm, stat, truncate } from "node:fs/promises";
-import type { IncomingMessage } from "node:http";
-import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { join } from "node:path";
 import type { CatalogEntry } from "./catalog.ts";
+
+type Request = typeof httpsRequest;
+type Response = Parameters<NonNullable<Parameters<Request>[2]>>[0];
 
 export type DownloadState = "downloading" | "verifying" | "unpacking" | "done" | "failed";
 
@@ -32,6 +33,8 @@ export interface DownloaderOptions {
   onProgress?: (progress: DownloadProgress) => void;
   /** How often progress is reported while bytes arrive. */
   progressMs?: number;
+  /** Tests only: plain http to 127.0.0.1, through this request function. Everything else is https. */
+  loopbackRequest?: Request;
 }
 
 export interface Downloader {
@@ -69,7 +72,7 @@ export function createDownloader(options: DownloaderOptions): Downloader {
       for (const file of files) {
         const part = join(temp, `${file.name}.part`);
         await mkdir(join(part, ".."), { recursive: true, mode: 0o700 });
-        await fetchResumable(file.url, part, file.bytes, (bytes) => {
+        await fetchResumable(get(options.loopbackRequest), file.url, part, file.bytes, (bytes) => {
           progress.received = before + bytes;
           report(progress);
         }, every, () => options.onProgress?.({ ...progress }));
@@ -135,13 +138,15 @@ export function createDownloader(options: DownloaderOptions): Downloader {
   };
 }
 
+type Get = (url: string, headers: Record<string, string>) => Promise<Response>;
+
 /** Fetches `url` into `part`, resuming from what's there; restarts when the server won't resume. */
-async function fetchResumable(url: string, part: string, total: number, onBytes: (bytes: number) => void, every: number, tick: () => void): Promise<void> {
+async function fetchResumable(get: Get, url: string, part: string, total: number, onBytes: (bytes: number) => void, every: number, tick: () => void): Promise<void> {
   let have = await stat(part).then((info) => info.size, () => 0);
   if (have > total) { await truncate(part, 0); have = 0; }
   if (have === total) { onBytes(have); return; }
   const response = await get(url, have ? { Range: `bytes=${have}-` } : {});
-  if (response.statusCode === 416) { response.resume(); await truncate(part, 0); return fetchResumable(url, part, total, onBytes, every, tick); }
+  if (response.statusCode === 416) { response.resume(); await truncate(part, 0); return fetchResumable(get, url, part, total, onBytes, every, tick); }
   if (response.statusCode !== 200 && response.statusCode !== 206) {
     response.resume();
     throw new Error(`The download server answered ${response.statusCode}. Try again later.`);
@@ -168,25 +173,29 @@ async function fetchResumable(url: string, part: string, total: number, onBytes:
   if (bytes < total) throw new Error("The download stopped early. Start it again to resume.");
 }
 
-function get(url: string, headers: Record<string, string>, redirects = REDIRECTS): Promise<IncomingMessage> {
-  const parsed = new URL(url);
-  const loopback = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost";
-  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && loopback)) return Promise.reject(new Error(`Models download over https only (${parsed.protocol}).`));
-  const request = parsed.protocol === "https:" ? httpsRequest : httpRequest;
-  return new Promise((resolve, reject) => {
-    const req = request(parsed.toString(), { headers: { "User-Agent": "paseo-dictation", ...headers } }, (response) => {
-      const location = response.headers.location;
-      if (response.statusCode && response.statusCode >= 300 && response.statusCode < 400 && location) {
-        response.resume();
-        if (redirects <= 0) { reject(new Error("The download redirected too many times.")); return; }
-        resolve(get(new URL(location, parsed).toString(), headers, redirects - 1));
-        return;
-      }
-      resolve(response);
+/** A GET that follows redirects: https only, or plain http to 127.0.0.1 when a test hands in its own request. */
+function get(loopback: Request | undefined): Get {
+  const fetchOne = (url: string, headers: Record<string, string>, redirects: number): Promise<Response> => {
+    const parsed = new URL(url);
+    const local = parsed.protocol === "http:" && (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost") && loopback;
+    if (parsed.protocol !== "https:" && !local) return Promise.reject(new Error(`Models download over https only (${parsed.protocol}).`));
+    const request = local ? loopback : httpsRequest;
+    return new Promise((resolve, reject) => {
+      const req = request(parsed.toString(), { headers: { "User-Agent": "paseo-dictation", ...headers } }, (response) => {
+        const location = response.headers.location;
+        if (response.statusCode && response.statusCode >= 300 && response.statusCode < 400 && location) {
+          response.resume();
+          if (redirects <= 0) { reject(new Error("The download redirected too many times.")); return; }
+          resolve(fetchOne(new URL(location, parsed).toString(), headers, redirects - 1));
+          return;
+        }
+        resolve(response);
+      });
+      req.on("error", (error) => reject(new Error(`The download couldn't connect: ${error.message}`)));
+      req.end();
     });
-    req.on("error", (error) => reject(new Error(`The download couldn't connect: ${error.message}`)));
-    req.end();
-  });
+  };
+  return (url, headers) => fetchOne(url, headers, REDIRECTS);
 }
 
 async function verify(path: string, bytes: number, sha256: string): Promise<void> {

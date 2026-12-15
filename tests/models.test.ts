@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
+import { createServer, request as loopbackRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -170,6 +170,64 @@ describe("settings, tools and switching", () => {
   });
 });
 
+describe("no choice, plans and the audit", () => {
+  let home: string;
+  const turbo = CATALOG.find((entry) => entry.id === "whisper-turbo")!;
+  const base = CATALOG.find((entry) => entry.id === "whisper-base")!;
+  const place = async (root: string, entry: CatalogEntry) => {
+    await mkdir(join(root, entry.folder), { recursive: true });
+    for (const file of Object.values(entry.files)) await writeFile(join(root, entry.folder, file), "x");
+  };
+  before(async () => {
+    home = await mkdtemp(join(tmpdir(), "dictation-fresh-"));
+    await writeFile(join(home, "config.json"), JSON.stringify({ features: { dictation: { stt: { provider: "local", model: "whisper-turbo" } } } }));
+    await place(join(home, "models", "local-speech"), turbo);
+    await place(join(home, "dictation", "models"), base);
+  });
+  after(async () => { await rm(home, { recursive: true, force: true }); });
+
+  test("a fresh install with no choice uses Paseo's own dictation model, as before", async () => {
+    const service = new DictationService({ home, serveSocket: false, engine: { transcribe: async () => "" } });
+    await service.start();
+    const settings = service.dictationSettings();
+    assert.equal(settings.model, null);
+    assert.equal(settings.effective.model, "whisper-turbo");
+    assert.equal(settings.effective.from, "paseo");
+    assert.equal(settings.effective.problem, undefined, "the mic works: no problem to show");
+    assert.equal(settings.models.find((model) => model.id === "whisper-turbo")!.files, "paseo");
+    assert.equal((await service.status()).problem, null);
+    await service.stop();
+  });
+
+  test("download and delete plan first, act only with the plan's id, and are audited; the model in use can't be deleted", async () => {
+    const service = new DictationService({ home, serveSocket: false, engine: { transcribe: async () => "" } });
+    await service.start();
+    const tools = dictationTools(service);
+    const tool = (name: string) => tools.find((candidate) => candidate.name === name)!;
+    const context = { agent: { id: "agent-1" } } as never;
+    await service.setDictationSettings({ model: "whisper-base" });
+    await assert.rejects(Promise.resolve(tool("dictation_model_delete").execute({ id: "whisper-base" }, context)), /is the model in use. Pick another model first/);
+    await assert.rejects(Promise.resolve(tool("dictation_model_delete").execute({ id: "whisper-turbo" }, context)), /Paseo's own download/);
+    await service.setDictationSettings({ model: null });
+    const plan = await tool("dictation_model_delete").execute({ id: "whisper-base" }, context) as { text: string; structuredContent: { planId: string } };
+    assert.match(plan.text, /Deletes Whisper Base's files \(208 MB\)/);
+    assert.ok(existsSync(join(home, "dictation", "models", base.folder)), "a plan changes nothing");
+    const wrong = await tool("dictation_model_delete").execute({ id: "whisper-base", planId: "made-up" }, context) as { isError?: boolean };
+    assert.equal(wrong.isError, true);
+    const again = await tool("dictation_model_delete").execute({ id: "whisper-base" }, context) as { structuredContent: { planId: string } };
+    await tool("dictation_model_delete").execute({ id: "whisper-base", planId: again.structuredContent.planId }, context);
+    assert.ok(!existsSync(join(home, "dictation", "models", base.folder)));
+    const reused = await tool("dictation_model_delete").execute({ id: "whisper-base", planId: again.structuredContent.planId }, context) as { isError?: boolean };
+    assert.equal(reused.isError, true, "a plan works once");
+    const download = await tool("dictation_models").execute({ download: "whisper-base" }, context) as { text: string };
+    assert.match(download.text, /Downloads Whisper Base \(208 MB\) from github\.com/);
+    assert.deepEqual(service.downloads.progress(), [], "a plan starts nothing");
+    const audit = (await readFile(join(home, "dictation", "audit.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+    assert.deepEqual(audit.map((entry) => [entry.what, entry.by]), [["settings", "settings"], ["settings", "settings"], ["model-delete", "agent agent-1"]]);
+    await service.stop();
+  });
+});
+
 describe("downloads", () => {
   let dir: string;
   let server: Server;
@@ -214,7 +272,7 @@ describe("downloads", () => {
   test("downloads, checks the checksum, unpacks and renames into place, reporting progress", async () => {
     const models = join(dir, "models-a");
     const seen: DownloadProgress[] = [];
-    const downloads = createDownloader({ dir: models, entry: () => entry(), onProgress: (progress) => seen.push(progress), progressMs: 0 });
+    const downloads = createDownloader({ loopbackRequest: loopbackRequest as never, dir: models, entry: () => entry(), onProgress: (progress) => seen.push(progress), progressMs: 0 });
     requests = [];
     assert.equal(downloads.start("example-model").state, "downloading");
     const done = await downloads.settled("example-model");
@@ -229,7 +287,7 @@ describe("downloads", () => {
 
   test("a stopped download resumes where it left off; a server that won't resume starts over", async () => {
     const models = join(dir, "models-b");
-    const downloads = createDownloader({ dir: models, entry: () => entry(), progressMs: 0 });
+    const downloads = createDownloader({ loopbackRequest: loopbackRequest as never, dir: models, entry: () => entry(), progressMs: 0 });
     cut = Math.floor(archive.length / 2);
     downloads.start("example-model");
     const broken = await downloads.settled("example-model").finally(() => { cut = null; });
@@ -247,7 +305,7 @@ describe("downloads", () => {
     await mkdir(join(models2, ".downloads"), { recursive: true });
     await writeFile(join(models2, ".downloads", "example-model.archive.part"), archive.subarray(0, 100));
     honorRange = false;
-    const restart = createDownloader({ dir: models2, entry: () => entry(), progressMs: 0 });
+    const restart = createDownloader({ loopbackRequest: loopbackRequest as never, dir: models2, entry: () => entry(), progressMs: 0 });
     restart.start("example-model");
     assert.equal((await restart.settled("example-model"))?.state, "done", "a 200 answer to a Range request restarts from zero");
     honorRange = true;
@@ -255,7 +313,7 @@ describe("downloads", () => {
 
   test("a checksum mismatch deletes the file and says so", async () => {
     const models = join(dir, "models-d");
-    const downloads = createDownloader({ dir: models, entry: () => entry("f".repeat(64)), progressMs: 0 });
+    const downloads = createDownloader({ loopbackRequest: loopbackRequest as never, dir: models, entry: () => entry("f".repeat(64)), progressMs: 0 });
     downloads.start("example-model");
     const failed = await downloads.settled("example-model");
     assert.equal(failed?.state, "failed");
@@ -266,12 +324,12 @@ describe("downloads", () => {
 
   test("https only (plain http only to this machine), one download at a time, listed models only", async () => {
     const models = join(dir, "models-e");
-    const insecure = createDownloader({ dir: models, entry: () => entry(undefined, "http://example.com/model.tar.bz2") });
+    const insecure = createDownloader({ loopbackRequest: loopbackRequest as never, dir: models, entry: () => entry(undefined, "http://example.com/model.tar.bz2") });
     insecure.start("example-model");
     assert.match((await insecure.settled("example-model"))?.error ?? "", /https only/);
-    const unknown = createDownloader({ dir: models, entry: () => undefined });
+    const unknown = createDownloader({ loopbackRequest: loopbackRequest as never, dir: models, entry: () => undefined });
     assert.throws(() => unknown.start("nope"), /isn't a model this plugin lists/);
-    const two = createDownloader({ dir: join(dir, "models-f"), entry: (id) => ({ ...entry(), id, label: id }) });
+    const two = createDownloader({ loopbackRequest: loopbackRequest as never, dir: join(dir, "models-f"), entry: (id) => ({ ...entry(), id, label: id }) });
     two.start("first");
     assert.throws(() => two.start("second"), /one download at a time/);
     await two.settled("first");

@@ -109,9 +109,11 @@ Downloading a model fetches its files once. Your voice never leaves your machine
 - `dictation_delete`: delete a recording and its audio.
 - `dictation_dismiss`: take a recording out of the queue without sending it (it stays in Settings).
 - `dictation_status`: the engine's model, memory and any problem, and the recording queue in order.
-- `dictation_models`: the models with their size, languages and download state; downloads one when asked.
+- `dictation_models`: the models with their size, languages and download state. To download one, it shows the size
+  first and starts only when called again to confirm.
 - `dictation_settings`: change the model, the language, the main button (Send or the pencil) and what Enter does.
-- `dictation_model_delete`: delete a model the plugin downloaded.
+- `dictation_model_delete`: delete a model the plugin downloaded, after a confirm step. The model in use stays until
+  another is picked.
 
 ## For other plugins
 
