@@ -163,15 +163,14 @@ function useHostLabel(host: { id: string; label: string }): string {
  * Optional here so the bar builds before that lands; the names are the session's own.
  */
 type Mobile = { ended?: string | null; offline?: boolean; local?: { id: string; seconds: number; since: number }[] };
-/** Names the host, never "host" (the plugin's rule since #7). */
-const offlineLive = (label: string) => `Saved on this device. It goes to ${label} when you're back online.`;
-const OFFLINE_LINE = "Saved on this device, sends when you're back online";
+/** The mobile work's own words (#10), so the live bar, the stopped row and its note match. */
+const OFFLINE = "Saved on this device. It's sent when you're back online.";
 
 /** The notes a box shows above its lines: why the mic stopped, and recordings still only on this device. */
 function notesFor(view: SessionView & Mobile, session: DictationSession): Note[] {
   const notes: Note[] = [];
   if (view.ended && view.phase === "idle") notes.push({ key: "ended", icon: "MicOff", text: view.ended, onDismiss: () => session.dismiss() });
-  for (const local of view.local ?? []) notes.push({ key: `local-${local.id}`, icon: "CloudOff", text: `${OFFLINE_LINE} · ${clock(Math.round(local.seconds))}` });
+  for (const local of view.local ?? []) notes.push({ key: `local-${local.id}`, icon: "CloudOff", text: `${OFFLINE} · ${clock(Math.round(local.seconds))}` });
   return notes;
 }
 
@@ -403,7 +402,7 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, send,
       {stacked || inline ? null : place}
       <View accessibilityLiveRegion="polite" style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>
         {offline ? <Icon name="CloudOff" size={12} color={c.foregroundMuted} /> : null}
-        <LiveWords theme={theme} value={offline ? offlineLive(where.label) : view.message ?? view.text} max={inline || compact ? 40 : 96} placeholder={where.note ?? (view.phase === "starting" ? "Starting the mic…" : "Listening…")} />
+        <LiveWords theme={theme} value={offline ? OFFLINE : view.message ?? view.text} max={inline || compact ? 40 : 96} placeholder={where.note ?? (view.phase === "starting" ? "Starting the mic…" : "Listening…")} />
       </View>
     </View>;
     const actions = send
