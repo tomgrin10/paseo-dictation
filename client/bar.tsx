@@ -156,7 +156,7 @@ function Row({ theme, compact, tone, landing, children }: { theme: Theme; compac
   }, [landing, reduced]);
   const edge = tone === "warning" ? withAlpha(c.statusWarning, 0.4) : isLight(c) ? "rgba(0, 0, 0, 0.07)" : "rgba(255, 255, 255, 0.07)";
   return <Animated.View style={{ opacity: value, transform: [{ translateY: value.interpolate({ inputRange: [0, 1], outputRange: [landing ? 4 : -4, 0] }) }] }}>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 40 : 32, paddingLeft: 12, paddingRight: 2, borderRadius: 10, backgroundColor: c.surface1, boxShadow: `0px 0px 0px 1px ${edge}` } as ViewStyle}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 48 : 32, paddingLeft: 12, paddingRight: 2, borderRadius: 10, backgroundColor: c.surface1, boxShadow: `0px 0px 0px 1px ${edge}` } as ViewStyle}>
       {children}
     </View>
   </Animated.View>;
@@ -193,7 +193,7 @@ export function QueuedRows({ theme, items, landed, compact, onCancel, onRetry, o
         <Icon name={kind === "sent" ? "ArrowUp" : kind === "attachments" ? "Paperclip" : warn ? "TriangleAlert" : "Check"} size={12} color={warn ? c.statusWarning : c.foreground} />
         {notice ? null : <Meter theme={theme} levels={[]} count={bars} tone="working" fill={1} />}
         <Text accessibilityLiveRegion="polite" numberOfLines={2} style={{ ...words, color: notice ? c.foreground : c.foregroundMuted, paddingVertical: notice ? 6 : 0 }}>{LANDED_WORDS[kind]}</Text>
-        {notice ? <IconButton icon="X" label="Dismiss" onPress={() => onForget(item.id)} theme={theme} compact={compact} size={compact ? 40 : 24} /> : null}
+        {notice ? <IconButton icon="X" label="Dismiss" onPress={() => onForget(item.id)} theme={theme} compact={compact} size={compact ? 44 : 24} /> : null}
       </Row>;
     })}
     {shown.map((item) => {
@@ -207,10 +207,10 @@ export function QueuedRows({ theme, items, landed, compact, onCancel, onRetry, o
         </View>
         <Text numberOfLines={1} accessibilityHint={failed ? item.error : undefined} style={{ ...words, color: failed ? c.foreground : c.foregroundMuted }}>{tail(queuedWords(item), compact ? 32 : 80)}</Text>
         {failed ? <>
-          <IconButton icon="RotateCw" label="Retry" onPress={() => onRetry(item.id)} theme={theme} compact={compact} size={compact ? 40 : 24} />
-          <IconButton icon="Download" label="Download the recording (.wav)" onPress={() => onDownload(item.id)} theme={theme} compact={compact} size={compact ? 40 : 24} />
-          <IconButton icon="X" label="Dismiss (it stays in Settings)" onPress={() => onPark(item.id)} theme={theme} compact={compact} size={compact ? 40 : 24} />
-        </> : <IconButton icon="X" label="Cancel this recording" onPress={() => onCancel(item.id)} theme={theme} compact={compact} size={compact ? 40 : 24} />}
+          <IconButton icon="RotateCw" label="Retry" onPress={() => onRetry(item.id)} theme={theme} compact={compact} size={compact ? 44 : 24} />
+          <IconButton icon="Download" label="Download the recording (.wav)" onPress={() => onDownload(item.id)} theme={theme} compact={compact} size={compact ? 44 : 24} />
+          <IconButton icon="X" label="Dismiss (it stays in Settings)" onPress={() => onPark(item.id)} theme={theme} compact={compact} size={compact ? 44 : 24} />
+        </> : <IconButton icon="X" label="Cancel this recording" onPress={() => onCancel(item.id)} theme={theme} compact={compact} size={compact ? 44 : 24} />}
       </Row>;
     })}
     {more > 0 ? <Text style={{ paddingLeft: 12, fontSize: 11, lineHeight: 15, color: c.foregroundMuted, ...tabular }}>{`+${more} more`}</Text> : null}
