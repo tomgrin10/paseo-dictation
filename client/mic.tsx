@@ -9,15 +9,16 @@ import { Button, IconButton, text } from "./kit";
 import { Spinner } from "./motion";
 import { Clock, Landing, LevelDot, LiveWords, Meter, Shell, useLanding } from "./bar";
 import { doneFraction } from "./wave.ts";
-import { DictationSession, type SessionApi, type SessionView } from "./session";
+import { DictationSession, type SendResult, type SessionApi, type SessionView } from "./session";
 import { clock, joinPrompt } from "./text";
 import { withAlpha, type Theme } from "./theme";
-import { downloadFile, mirror } from "./web";
+import { downloadFile, mirror, paneHasAttachments } from "./web";
 
 export const TOGGLE_ACTION = "toggle";
 export const CANCEL_ACTION = "cancel";
 /** Enter while recording: send the text, like Paseo's own dictation. */
 export const SEND_ACTION = "send";
+const ATTACHMENTS_STAY = "Added to the box with your attachments. Press Enter to send.";
 export const RECORDING_SCOPE = "recording";
 
 
@@ -129,13 +130,17 @@ export function MicFooter({ theme, host, layout, agentId }: PluginChatFooterItem
   const paseo = usePaseo();
   const box = useRef(composer);
   box.current = composer;
+  const here = useRef<View>(null);
   // Send, like Paseo's own: what's typed plus the new text goes to this chat's agent, and the box empties.
-  const send = async (value: string) => {
+  // A plugin can't send the box's attachments, so with attachments the text stays in the box for Enter.
+  const send = async (value: string): Promise<SendResult> => {
+    if (paneHasAttachments(here.current)) return { sent: false, why: ATTACHMENTS_STAY };
     const before = box.current?.prompt ?? "";
     box.current?.setPrompt("");
     try {
       const agent: AgentRef = { kind: "agent", key: `${host.id}:${agentId}`, hostId: host.id, id: agentId };
       await paseo.agents.ref(agent).send(joinPrompt(before, value));
+      return { sent: true };
     } catch (error) {
       box.current?.setPrompt(before);
       throw error;
@@ -150,7 +155,8 @@ export function MicFooter({ theme, host, layout, agentId }: PluginChatFooterItem
   }, { enabled: canRecord() && Boolean(composer) });
   useActionHandler(CANCEL_ACTION, () => { void session.cancel(); }, { scope, enabled: live });
   if (!canRecord()) return null;
-  return <SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} send={composer ? stopAndSend : null} />;
+  // Always mounted (it has no size while idle): Send looks for attachments from here.
+  return <View ref={here} style={{ width: "100%" }}><SessionBar entry={entry} view={view} wav={wav} theme={theme} layout={layout} send={composer ? stopAndSend : null} /></View>;
 }
 
 /**

@@ -39,7 +39,9 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
 - **The live bar matches Paseo's own dictation**: X cancels, the pencil puts the text in the box to edit, Send (Enter)
   sends it to the chat's agent with what was typed. A plugin can't submit a composer, so Send goes through
   `usePaseo().agents.ref(...).send()` from the chat footer, which knows the agent; a new agent's box gets the pencil
-  only. A send that fails puts the text back in the box (`tests/session.test.ts`), and a Retry never sends on its own.
+  only. Send never drops what's in the box: typed text goes with it, and with attachments (Paseo's
+  `composer-attachment-tray` in the same pane, `paneHasAttachments` in `client/web.ts`; the plugin API lists only a
+  plugin's own) the text goes in the box with a one-line notice instead. A send that fails puts the text back in the box (`tests/session.test.ts`), and a Retry never sends on its own.
 - Client code: React Native primitives only; DOM access only in `client/web.ts`.
 - `docs/socket.md` is the socket's contract for other plugins (Follow-up). Change it with the code, and bump
   `SOCKET_VERSION` on a breaking change.

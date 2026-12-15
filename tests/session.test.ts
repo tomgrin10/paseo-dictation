@@ -149,13 +149,32 @@ describe("dictation session", () => {
     const sent: string[] = [];
     await h.session.start();
     h.speak(2);
-    await h.session.stop({ send: async (text) => { sent.push(text); } });
+    await h.session.stop({ send: async (text) => { sent.push(text); return { sent: true }; } });
     assert.equal(h.session.state.sending, true, "the bar says it will send");
     h.session.apply({ id: "rec123456", state: "done", text: " ship it ", pending: 0 });
     await until(() => h.session.state.phase === "idle");
     assert.deepEqual(sent, ["ship it"]);
     assert.deepEqual(h.inserted, [], "nothing is left in the box");
     await until(() => h.calls.includes("inserted"));
+  });
+
+  test("Send while parts are still transcribing: one click, it sends when the text is ready", async () => {
+    const h = harness();
+    const sent: string[] = [];
+    await h.session.start();
+    h.speak(23);
+    await until(() => h.sent.length === 2);
+    await h.session.stop({ send: async (text) => { sent.push(text); return { sent: true }; } });
+    assert.equal(h.session.state.phase, "transcribing");
+    assert.equal(h.session.state.sending, true);
+    h.session.apply({ id: "rec123456", state: "transcribing", text: "first part", pending: 2 });
+    h.session.apply({ id: "rec123456", state: "transcribing", text: "first part second part", pending: 1 });
+    assert.deepEqual(sent, [], "nothing goes before the last part");
+    assert.equal(h.session.state.sending, true, "still set to send");
+    h.session.apply({ id: "rec123456", state: "done", text: "first part second part third part", pending: 0 });
+    await until(() => h.session.state.phase === "idle");
+    assert.deepEqual(sent, ["first part second part third part"]);
+    assert.deepEqual(h.inserted, []);
   });
 
   test("Pencil (no send) puts the text in the box to edit", async () => {
@@ -166,6 +185,21 @@ describe("dictation session", () => {
     assert.equal(h.session.state.sending, false);
     h.session.apply({ id: "rec123456", state: "done", text: "edit me first", pending: 0 });
     assert.deepEqual(h.inserted, ["edit me first"]);
+    assert.equal(h.session.state.phase, "idle");
+  });
+
+  test("a box with attachments: Send puts the text in the box with them and says why, never sends without them", async () => {
+    const h = harness();
+    await h.session.start();
+    h.speak(2);
+    await h.session.stop({ send: async () => ({ sent: false, why: "Your attachments can't be sent from here. Press Enter to send." }) });
+    h.session.apply({ id: "rec123456", state: "done", text: "look at this screenshot", pending: 0 });
+    await until(() => h.session.state.phase === "done");
+    assert.deepEqual(h.inserted, ["look at this screenshot"]);
+    assert.equal(h.session.state.message, "Your attachments can't be sent from here. Press Enter to send.");
+    assert.equal(h.session.state.sendFailed, false, "a notice, not an error");
+    await until(() => h.calls.includes("inserted"));
+    h.session.dismiss();
     assert.equal(h.session.state.phase, "idle");
   });
 
@@ -186,7 +220,7 @@ describe("dictation session", () => {
     const sent: string[] = [];
     await h.session.start();
     h.speak(2);
-    await h.session.stop({ send: async (text) => { sent.push(text); } });
+    await h.session.stop({ send: async (text) => { sent.push(text); return { sent: true }; } });
     h.session.apply({ id: "rec123456", state: "failed", text: "", pending: 0, error: "The speech engine stopped." });
     await h.session.retry();
     h.session.apply({ id: "rec123456", state: "done", text: "after retry", pending: 0 });

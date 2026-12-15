@@ -16,7 +16,8 @@ When you're done, like Paseo's own dictation:
 - **The pencil** (or Cmd+Alt+D again) puts the text in the message box instead, so you can edit it before you send.
 
 Every few seconds of audio is saved on your host before it's transcribed, so a busy machine or a crash means "still
-transcribing", not "lost". If a send fails, the text goes in the message box instead.
+transcribing", not "lost". If a send fails, the text goes in the message box instead. If the box has attachments,
+Send adds the text to the box with them and you press Enter: a plugin can't send attachments yet.
 
 ## Install
 
