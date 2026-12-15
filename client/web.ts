@@ -142,6 +142,49 @@ export function downloadFile(bytes: Uint8Array, name: string, type = "audio/wav"
 }
 
 /**
+ * True when the message box next to `node` (a view in the same chat pane) has attachments: Paseo's attachment tray
+ * (`composer-attachment-tray`, since 0.21.0) is showing. A plugin's composer only lists its own attachments, so this
+ * is the one way to know; Send then leaves the text in the box instead of sending without them.
+ */
+export function paneHasAttachments(node: unknown): boolean {
+  const pane = paneOf(node);
+  return Boolean(pane?.querySelector('[data-testid="composer-attachment-tray"]'));
+}
+
+/** The nearest ancestor of `node` that holds a message box: its chat pane (or the box itself for a toolbar item). */
+function paneOf(node: unknown): Any {
+  if (!isWeb) return null;
+  for (let el = node as Any; el && el !== g.document?.body; el = el.parentElement) {
+    if (typeof el.querySelector !== "function") continue;
+    if (el.getAttribute?.("data-testid") === "message-input-root" || el.querySelector('[data-testid="message-input-root"]')) return el;
+  }
+  return null;
+}
+
+/**
+ * While recording, Enter in this pane's message box (or with nothing focused) runs `onEnter` instead of reaching the
+ * box. Paseo's box handles Enter itself (it would send the typed text on its own), so a plugin keybinding can't take
+ * it: this listens in the capture phase, before the box. Returns the remover.
+ */
+export function captureEnter(node: unknown, onEnter: () => void): () => void {
+  if (!isWeb || typeof g.addEventListener !== "function") return () => undefined;
+  // On a touch screen Enter in the box is a new line, not send: leave it alone there.
+  if (g.matchMedia?.("(pointer: coarse)")?.matches) return () => undefined;
+  const listener = (event: Any) => {
+    if (event.key !== "Enter" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+    const pane = paneOf(node);
+    const active = g.document?.activeElement;
+    const idle = !active || active === g.document?.body;
+    if (!pane || !(idle || pane.contains(active))) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    onEnter();
+  };
+  g.addEventListener("keydown", listener, true);
+  return () => g.removeEventListener("keydown", listener, true);
+}
+
+/**
  * The desktop app's built-in host (`desktop_daemon_status`), or null in a browser or on a phone. Used to tell which
  * connected host is the computer the app runs on (client/devices.ts).
  */

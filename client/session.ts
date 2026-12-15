@@ -21,8 +21,26 @@ export interface SessionView {
   message: string | null;
   /** True once every chunk is on the server's disk. */
   saved: boolean;
+  /** Send was pressed: the text goes to the agent when it's ready, not into the box. */
+  sending: boolean;
+  /** The "error" is a send that failed (the text went in the box), not the mic. */
+  sendFailed: boolean;
   /** Why the recording stopped on its own (the phone locked, a call or another app took the mic); null when you stopped it. */
   ended: string | null;
+}
+
+export type SendResult = { sent: true } | { sent: false; why: string };
+
+export interface StopOptions {
+  /**
+   * Send the text instead of putting it in the box to edit. `{ sent: false, why }` keeps it in the box with a short
+   * notice (the box holds something a plugin can't send); a throw does the same with the error.
+   */
+  send?: (text: string) => Promise<SendResult>;
+  /** Queue mode: where the line delivers the text (see `SessionDeps.queue`). */
+  where?: StopWhere;
+  /** Why it stopped on its own (SessionView.ended); it stays until the next start() or dismiss(). */
+  note?: string;
 }
 
 export interface SessionApi {
@@ -70,7 +88,7 @@ export const MIC_WENT_QUIET = "The mic stopped sending sound, so the recording s
 /** Said when the page came back and the mic didn't (a phone's lock screen, a call, another app). */
 export const MIC_TAKEN = "The recording stopped when the screen locked or another app took the mic. What you said is kept.";
 
-const IDLE: SessionView = { phase: "idle", id: null, text: "", seconds: 0, level: 0, pending: 0, message: null, saved: true, ended: null };
+const IDLE: SessionView = { phase: "idle", id: null, text: "", seconds: 0, level: 0, pending: 0, message: null, saved: true, ended: null, sending: false, sendFailed: false };
 
 export function randomId(): string {
   const bytes = new Uint8Array(12);
@@ -92,6 +110,7 @@ export class DictationSession {
   private serverPending = 0;
   private finished = false;
   private generation = 0;
+  private sender: StopOptions["send"] | null = null;
   private silence = 0;
   private watchdog: ReturnType<typeof setInterval> | null = null;
 
@@ -119,6 +138,7 @@ export class DictationSession {
     this.track = { uploading: 0, handedOff: false };
     this.serverPending = 0;
     this.finished = false;
+    this.sender = null;
     this.uploads = Promise.resolve();
     this.set({ ...IDLE, phase: "starting", id });
     void this.deps.api.warm({}).then((warm) => {
@@ -159,8 +179,8 @@ export class DictationSession {
       if (id) void this.deps.api.cancel({ id }).catch(() => undefined);
       return;
     }
-    // TODO(#5/#6): once intents exist, this self-stop hands the text over as "edit", never "send".
-    await this.stop(undefined, problem ?? MIC_WENT_QUIET);
+    // A stop on its own never sends: no `send`, so the text goes in the box to edit.
+    await this.stop({ note: problem ?? MIC_WENT_QUIET });
   }
 
   /**
@@ -229,13 +249,16 @@ export class DictationSession {
   }
 
   /**
-   * Stop recording; the text goes in the box when the last part is transcribed (queue mode: to `where`, in line).
-   * `note` says why it stopped on its own (SessionView.ended); it stays until the next start() or dismiss().
+   * Stop recording. When the last part is transcribed the text goes in the box to edit, or is sent with `send`
+   * (queue mode: the line delivers it to `where`). `note` says why it stopped on its own (SessionView.ended); it
+   * stays until the next start() or dismiss().
    */
-  async stop(where?: StopWhere, note?: string): Promise<void> {
+  async stop(options: StopOptions = {}): Promise<void> {
+    const { where, note } = options;
     if (this.view.phase === "starting") { await this.cancel(); return; }
     if (this.view.phase !== "recording") return;
     this.unwatch();
+    this.sender = options.send ?? null;
     this.mic?.stop();
     this.mic = null;
     const rest = this.cutter.flush();
@@ -252,7 +275,7 @@ export class DictationSession {
       await this.deps.api.finish({ id, total, ...(where ?? {}) });
       return;
     }
-    this.set({ phase: "transcribing", level: 0, ended: note ?? null });
+    this.set({ phase: "transcribing", level: 0, sending: Boolean(this.sender), ended: note ?? null });
     await this.uploads;
     if (this.view.id !== id) return;
     try {
@@ -260,7 +283,8 @@ export class DictationSession {
       const summary = await this.deps.api.finish({ id, total, ...(where ?? {}) });
       this.apply({ id, state: summary.state, text: summary.text, pending: summary.pending, ...(summary.error ? { error: summary.error } : {}) });
     } catch (error) {
-      this.set({ phase: "failed", message: `${error instanceof Error ? error.message : String(error)} Your recording is saved.` });
+      this.sender = null;
+      this.set({ phase: "failed", sending: false, message: `${error instanceof Error ? error.message : String(error)} Your recording is saved.` });
     }
   }
 
@@ -300,7 +324,9 @@ export class DictationSession {
     this.serverPending = event.pending;
     if (event.state === "cancelled") return;
     if (event.state === "failed" && this.finished) {
-      this.set({ phase: "failed", text: event.text, message: event.error ?? "The engine couldn't transcribe it." });
+      // A Retry later puts the text in the box: it never sends on its own.
+      this.sender = null;
+      this.set({ phase: "failed", sending: false, text: event.text, message: event.error ?? "The engine couldn't transcribe it." });
       return;
     }
     if (event.state === "done" && this.finished && this.view.phase === "transcribing") {
@@ -309,6 +335,9 @@ export class DictationSession {
       // A note on why the mic ended stays until the next start() or dismiss(), so the bar can still say it.
       const ended = this.view.ended;
       if (!text) { this.set({ ...IDLE, ended }); void this.deps.api.inserted({ id }).catch(() => undefined); return; }
+      const send = this.sender;
+      this.sender = null;
+      if (send) { void this.deliver(id, text, send); return; }
       if (this.deps.insert(text)) {
         void this.deps.api.inserted({ id }).catch(() => undefined);
         this.set({ ...IDLE, ended });
@@ -318,5 +347,34 @@ export class DictationSession {
       return;
     }
     this.set({ text: event.text });
+  }
+
+  /** Send the text; if that fails it goes in the box instead, so it's never lost. */
+  private async deliver(id: string, text: string, send: (text: string) => Promise<SendResult>): Promise<void> {
+    try {
+      const result = await send(text);
+      if (!result.sent) {
+        if (this.view.id !== id) return;
+        if (this.deps.insert(text)) {
+          void this.deps.api.inserted({ id }).catch(() => undefined);
+          this.set({ phase: "done", sending: false, text, message: result.why });
+        } else {
+          this.set({ phase: "done", sending: false, text, message: "The text box closed before the text was ready. It's in Settings → Dictation." });
+        }
+        return;
+      }
+    } catch (error) {
+      if (this.view.id !== id) return;
+      const why = (error instanceof Error ? error.message : String(error)).replace(/\.?$/, ".");
+      if (this.deps.insert(text)) {
+        void this.deps.api.inserted({ id }).catch(() => undefined);
+        this.set({ phase: "error", sending: false, sendFailed: true, message: `Couldn't send: ${why} The text is in the message box.` });
+      } else {
+        this.set({ phase: "done", sending: false, text, message: `Couldn't send: ${why} The text is in Settings → Dictation.` });
+      }
+      return;
+    }
+    void this.deps.api.inserted({ id }).catch(() => undefined);
+    if (this.view.id === id) this.set({ ...IDLE });
   }
 }
