@@ -198,3 +198,34 @@ function desktopPlatform(): string {
   if (/win/i.test(agent)) return "win32";
   return "linux";
 }
+
+/** The toolbar mic's test id (MicItem), so the bar can tell when Paseo folded it into a sheet. */
+export const TOOLBAR_MIC = "dictation-toolbar-mic";
+
+/**
+ * Calls `onShown` with whether the message box next to `node` (same pane) shows the toolbar mic. Paseo folds composer
+ * items into a sheet when the box is narrow (phones, a narrow panel) and doesn't mount them there, so the bar offers
+ * its own one-tap mic exactly then. Rechecked when the box resizes. Off the web it reports false (no toolbar to see).
+ */
+export function watchToolbarMic(node: unknown, onShown: (shown: boolean) => void): () => void {
+  if (!isWeb || !node) { onShown(false); return () => undefined; }
+  let box: Any = null;
+  for (let el = node as Any; el && el !== g.document?.body; el = el.parentElement) {
+    if (typeof el.querySelector !== "function") continue;
+    box = el.querySelector('[data-testid="message-input-root"]');
+    if (box) break;
+  }
+  if (!box) { onShown(false); return () => undefined; }
+  let last: boolean | null = null;
+  const check = () => {
+    const mic = box.querySelector(`[data-testid="${TOOLBAR_MIC}"]`);
+    const shown = Boolean(mic && mic.offsetParent !== null && mic.getClientRects().length > 0);
+    if (shown !== last) { last = shown; onShown(shown); }
+  };
+  check();
+  // Paseo measures and folds after layout: look again once it settled, and whenever the box changes size.
+  const later = setTimeout(check, 300);
+  const observer = g.ResizeObserver ? new g.ResizeObserver(check) : null;
+  observer?.observe(box);
+  return () => { clearTimeout(later); observer?.disconnect(); };
+}

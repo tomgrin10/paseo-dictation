@@ -16,7 +16,7 @@ import { doneFraction } from "./wave.ts";
 import { DictationSession, randomId, type SendResult, type SessionView } from "./session";
 import { clock, joinPrompt } from "./text";
 import { withAlpha, type Theme } from "./theme";
-import { canSaveFiles, desktopHost, downloadFile, insertNearBox, mirror, paneHasAttachments, watchRailWidth } from "./web";
+import { canSaveFiles, desktopHost, downloadFile, insertNearBox, mirror, paneHasAttachments, TOOLBAR_MIC, watchRailWidth, watchToolbarMic } from "./web";
 
 export const TOGGLE_ACTION = "toggle";
 export const CANCEL_ACTION = "cancel";
@@ -253,7 +253,7 @@ export function MicItem({ theme, host, layout }: PluginComposerItemProps) {
   return <View style={{ flexDirection: "row", alignItems: "center" }}>
     {/* The live words arrive through this watch even when no bar is on screen (a draft tab, a folded toolbar). */}
     <SessionWatch entry={entry} view={view} />
-    <IconButton icon={button.icon} label={button.label} on={live || undefined} color={color}
+    <IconButton testID={TOOLBAR_MIC} icon={button.icon} label={button.label} on={live || undefined} color={color}
       disabled={button.press === null} onPress={press} theme={theme} compact={layout.compact} />
   </View>;
 }
@@ -261,9 +261,12 @@ export function MicItem({ theme, host, layout }: PluginComposerItemProps) {
 /** The live bar on the New workspace screen, with the setup fields right above its composer. */
 export function MicNewWorkspace({ theme, host, layout }: PluginNewWorkspaceItemProps) {
   const { entry, view, where, wav } = useShared(host);
-  const here = useRef<View>(null);
+  // Always on screen (zero size, out of the fields' flow): finds this screen's box and its toolbar mic.
+  const probe = useRef<View>(null);
   // This screen's box: through its composer when the toolbar mic is mounted, else found next to this item (phones).
-  const { items, landed } = useLine(entry, NEW_WORKSPACE_BOX, { insert: (value) => entry.newBox.current ? insertInto(entry.newBox.current, value) : insertNearBox(here.current, value) });
+  const { items, landed } = useLine(entry, NEW_WORKSPACE_BOX, { insert: (value) => entry.newBox.current ? insertInto(entry.newBox.current, value) : insertNearBox(probe.current, value) });
+  const [toolbarMic, setToolbarMic] = useState(true);
+  useEffect(() => watchToolbarMic(probe.current, setToolbarMic), []);
   // On wide layouts the bar shares one row with the setup fields and the launch control. It takes up to FULL_BAR;
   // when the row squeezes it below that, it goes to its short form (no live words, no shortcut hint) so it never
   // spills over the launch control. Phones stack the fields, so it gets the whole width there.
@@ -271,19 +274,20 @@ export function MicNewWorkspace({ theme, host, layout }: PluginNewWorkspaceItemP
   useEffect(() => { if (view.phase === "idle") setTight(false); }, [view.phase]);
   // Only for a recording that started in a New workspace composer; a chat's has its own bar.
   const mine = entry.target.current?.context === "new-workspace" || entry.onNewWorkspace.current;
-  // Phones fold the toolbar mic into the model sheet: one tap here instead, right above the box.
-  const tap = layout.compact && view.phase === "idle"
+  // Paseo folded the toolbar mic into the model sheet (phones, a narrow window): one tap here instead.
+  const tap = !toolbarMic && view.phase === "idle"
     ? <OneTap theme={theme} onPress={() => startFrom(entry, entry.newBox.current, true)} />
     : null;
   if (!canRecord()) return null;
-  if ((view.phase === "idle" || !mine) && !items.length && !landed.length && !tap) return null;
+  const anchor = <View ref={probe} pointerEvents="none" style={{ position: "absolute", width: 0, height: 0 }} />;
+  if ((view.phase === "idle" || !mine) && !items.length && !landed.length && !tap) return anchor;
   const content = <>
     <Rows entry={entry} items={items} landed={landed} theme={theme} compact={layout.compact} wav={wav} />
     {mine ? <SessionBar entry={entry} view={view} where={where} wav={wav} theme={theme} layout={layout} inline={tight && !layout.compact} send={null} stop={() => void entry.session.stop({ intent: "edit", target: NEW_WORKSPACE_BOX })} idle={tap} /> : tap}
   </>;
-  if (layout.compact) return <View ref={here} style={{ width: "100%" }}>{content}</View>;
-  return <View ref={here} onLayout={(event) => { if (!tight && event.nativeEvent.layout.width < FULL_BAR - 1) setTight(true); }}
-    style={tight ? { flexShrink: 0, alignItems: "flex-start" } : { width: FULL_BAR, flexShrink: 1, minWidth: 0 }}>{content}</View>;
+  if (layout.compact) return <>{anchor}<View style={{ width: "100%" }}>{content}</View></>;
+  return <>{anchor}<View onLayout={(event) => { if (!tight && event.nativeEvent.layout.width < FULL_BAR - 1) setTight(true); }}
+    style={tight ? { flexShrink: 0, alignItems: "flex-start" } : { width: FULL_BAR, flexShrink: 1, minWidth: 0 }}>{content}</View></>;
 }
 const FULL_BAR = 340;
 
@@ -352,6 +356,9 @@ export function MicFooter({ theme, host, layout, agentId }: Pick<PluginChatFoote
   const windowWidth = useWindowDimensions().width;
   const [rail, setRail] = useState<number | null>(null);
   useEffect(() => watchRailWidth(here.current, setRail), []);
+  // One tap from here whenever Paseo folded the toolbar mic into a sheet (phones, a narrow panel): never two mics.
+  const [toolbarMic, setToolbarMic] = useState(true);
+  useEffect(() => watchToolbarMic(here.current, setToolbarMic), []);
   const width = rail ?? Math.max(240, windowWidth - 32);
   // Always mounted (it has no size while idle): Send looks for attachments from here.
   return <View ref={here} style={{ width }}>
@@ -360,7 +367,7 @@ export function MicFooter({ theme, host, layout, agentId }: Pick<PluginChatFoote
     {/* Phones: Paseo moves the toolbar mic into the model sheet (three taps). Here it's one tap, under the thumb,
         right above the box; the live bar takes its place while you talk, and it comes back only once that bar is gone. */}
     <SessionBar entry={entry} view={view} where={where} wav={wav} theme={theme} layout={layout} send={composer ? stopAndSend : null} stop={stopAndEdit}
-      idle={layout.compact && view.phase === "idle" && composer ? <OneTap theme={theme} onPress={() => startFrom(entry, composer)} /> : null} />
+      idle={!toolbarMic && view.phase === "idle" && composer ? <OneTap theme={theme} onPress={() => startFrom(entry, composer)} /> : null} />
 
   </View>;
 }
