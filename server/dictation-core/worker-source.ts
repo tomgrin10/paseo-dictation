@@ -10,6 +10,7 @@ const readline = require("node:readline");
 const config = JSON.parse(process.env.DICTATION_WORKER_CONFIG || "{}");
 const send = (message) => process.stdout.write(JSON.stringify(message) + "\n");
 let recognizer;
+let online = false;
 // sherpa-onnx stops Whisper after 6 tokens per second of audio (csrc/offline-whisper-greedy-search-decoder.cc:193 in
 // v1.12.28). Hebrew needs 7 to 10, so dense Hebrew came back cut off mid-word. 10 s of trailing silence raises the cap
 // to 12 tokens a second for a 10 s part (18 for 5 s). Sherpa already adds 1000 zero frames (10 s) after the audio
@@ -73,10 +74,23 @@ try {
   const file = (name) => require("node:path").join(config.dir, name);
   const f = config.files;
   const modelConfig = { tokens: config.family === "whisper" ? byteTokensFile(file(f.tokens)) : file(f.tokens), numThreads: config.threads || 4, provider: "cpu", debug: 0 };
-  if (config.family === "whisper") modelConfig.whisper = { encoder: file(f.encoder), decoder: file(f.decoder), language: config.language || "", task: "transcribe", tailPaddings: WHISPER_TAIL_FRAMES };
-  else if (config.family === "transducer") { modelConfig.transducer = { encoder: file(f.encoder), decoder: file(f.decoder), joiner: file(f.joiner) }; modelConfig.modelType = "nemo_transducer"; }
-  else if (config.family === "sense_voice") modelConfig.senseVoice = { model: file(f.model), language: "", useInverseTextNormalization: 1 };
-  recognizer = new sherpa.OfflineRecognizer({ featConfig: { sampleRate: 16000, featureDim: 80 }, modelConfig, decodingMethod: "greedy_search" });
+  const transducer = () => ({ encoder: file(f.encoder), decoder: file(f.decoder), joiner: file(f.joiner) });
+  const featConfig = { sampleRate: 16000, featureDim: 80 };
+  if (config.family === "online_transducer") {
+    // A streaming zipformer: each part is fed as a whole, then flushed with a short silence.
+    modelConfig.transducer = transducer();
+    recognizer = new sherpa.OnlineRecognizer({ featConfig, modelConfig, decodingMethod: "greedy_search" });
+    online = true;
+  } else {
+    if (config.family === "whisper") modelConfig.whisper = { encoder: file(f.encoder), decoder: file(f.decoder), language: config.language || "", task: "transcribe", tailPaddings: WHISPER_TAIL_FRAMES };
+    else if (config.family === "nemo_transducer") { modelConfig.transducer = transducer(); modelConfig.modelType = "nemo_transducer"; }
+    else if (config.family === "transducer") modelConfig.transducer = transducer();
+    else if (config.family === "sense_voice") modelConfig.senseVoice = { model: file(f.model), language: config.language || "", useInverseTextNormalization: 1 };
+    else if (config.family === "dolphin") modelConfig.dolphin = { model: file(f.model) };
+    else if (config.family === "nemo_ctc") modelConfig.nemoCtc = { model: file(f.model) };
+    else throw new Error("unknown model family " + config.family);
+    recognizer = new sherpa.OfflineRecognizer({ featConfig, modelConfig, decodingMethod: "greedy_search" });
+  }
   send({ ready: true, loadMs: Date.now() - started });
 } catch (error) {
   send({ fatal: String(error && error.message || error) });
@@ -93,7 +107,11 @@ lines.on("line", (line) => {
     for (let i = 0; i < pcm.length; i++) samples[i] = pcm[i] / 32768;
     const stream = recognizer.createStream();
     stream.acceptWaveform({ sampleRate: 16000, samples: config.family === "whisper" ? padForWhisper(samples) : samples });
-    recognizer.decode(stream);
+    if (online) {
+      stream.acceptWaveform({ sampleRate: 16000, samples: new Float32Array(Math.round(16000 * 0.66)) });
+      stream.inputFinished();
+      while (recognizer.isReady(stream)) recognizer.decode(stream);
+    } else recognizer.decode(stream);
     const result = recognizer.getResult(stream);
     const text = typeof result === "string" ? result : (result && result.text) || "";
     send({ id: job.id, text: config.family === "whisper" ? dropTrailingDots(textFromByteTokens(text)) : text });

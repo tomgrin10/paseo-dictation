@@ -27,12 +27,47 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   (`dictation.queueWatch`, 2026-12-15). `tests/plugin.test.ts` loads `shared/contracts.ts` and runs each contract back
   through the SDK; name new ones `dictation.kebab-case`.
 - **Local only.** No cloud speech provider, no network call with audio, ever (Tom's ruling). `tests/plugin.test.ts`
-  fails on `fetch`, `node:http(s)`, `XMLHttpRequest` or `WebSocket` in plugin code.
-- **The engine** is one shared worker process per Paseo home (`server/dictation-core/engine.ts`), never per agent. It
-  runs `sherpa-onnx-node` from Paseo's own install (resolved from the plugin process's entry, `process.argv[1]`) with
-  the model Paseo already downloaded (`<PASEO_HOME>/models/local-speech`, chosen by Paseo's `features.dictation.stt`).
-  This plugin never downloads models and never writes Paseo's config. 4 threads, loaded on first use, unloaded after
-  10 idle minutes. `PASEO_DICTATION_LAUNCH` (a command prefix) can start it in its own cgroup; see README.
+  fails on `fetch`, `node:http(s)`, `XMLHttpRequest` or `WebSocket` in plugin code, except the files in its
+  `NETWORK_EXCEPTIONS` list (each with why, its one allowed import and its own checks; a new one is a row there, never
+  a second test). The model download (`server/dictation-core/download.ts`) is one: https only (plain http only to
+  127.0.0.1, in tests), it imports only `node:` modules and the model list, never sees audio, and only
+  `server/service.ts` imports it.
+- **One engine, memory budget about one Whisper Turbo + 70 MB** (coordinator, 12-15: Turbo plus ivrit.ai's Hebrew
+  model for Hebrew + English). One shared worker process per
+  Paseo home (`server/dictation-core/engine.ts`), never per agent and never a second copy per plugin. It runs
+  `sherpa-onnx-node` from Paseo's own install (resolved from the plugin process's entry, `process.argv[1]`). 4 threads,
+  loaded on first use, unloaded after 10 idle minutes. `PASEO_DICTATION_LAUNCH` (a command prefix) can start it in its
+  own cgroup; see README. A second model loads only as a language choice's `helper` (Hebrew + English), with the main
+  one and in the same worker; never two main models, never one per plugin.
+- **Switching models.** Starts are serialized (`start()` in `engine.ts`). When the model or language in effect differs
+  from the loaded worker's (`targetKey`), the old worker finishes the parts it was already sent, exits, and only then
+  the new one loads; parts not sent yet run on the new model. Nothing is re-run and nothing is lost
+  (`tests/engine.test.ts`, "switching models"). A loaded engine switches as soon as the choice changes; an unloaded one
+  loads the new choice on the next dictation.
+- **The model list is data** (`server/dictation-core/catalog.ts`): id, label, engine family (Whisper, NeMo or zipformer
+  transducers, streaming zipformer, SenseVoice, ...), files, the languages it handles, its language choices, size and
+  where its files come from. A model is one or more files plus its languages. A new model is one entry; Settings, the
+  live bar and the tools list it with no other change. A language choice is `auto` (detect), one code (`he`), or a mix
+  (`he+en`) only where a benchmark backs it. Hebrew + English (12-15 benchmark: Hebrew WER 34.8% → 21.0%, English stays
+  4.3%) is Whisper plus a `helper` choice: ivrit.ai's Hebrew zipformer (72 MB, CC BY 4.0, credited wherever it's offered)
+  re-decodes the parts Whisper's routing sends it (`route`, measured and owned by the routing engine, never the UI).
+  Until the helper is downloaded, Whisper runs alone, detecting (`helperMissing`), so the mic never breaks; picking the
+  choice plans the helper's download (Settings: the size and a Download button; tools: a planId). Whisper can only force one code or detect among all its
+  languages. A model's `defaultChoice` is set only from benchmark data (the mixed Hebrew + English table), never by
+  guess; `tests/models.test.ts` checks there's none until then.
+- **Which model runs**: this plugin's choice (`model`, `language` in `<PASEO_HOME>/dictation/settings.json`, through
+  `server/settings-file.ts`, the same file and module as "Transcribe on") overrides Paseo's `features.dictation.stt`;
+  with no choice it follows Paseo's setting as before: a fresh install uses Paseo's own dictation model, never a mic
+  that doesn't work (`tests/models.test.ts`). The language: the person's choice when the model offers it, else
+  the model's benchmark default, else Paseo's language setting, else detect; a model that can't do the chosen one says
+  so in plain words (`pickChoice` in `model.ts`). The plugin never writes Paseo's config.
+- **Downloads.** Tom, 12-15: "make me be able to switch models and stuff and choose languages, I want the best model for
+  hebrew + english on my machine". So the plugin may download a model it lists; it shows the size first; a person or an
+  agent tool starts the download; files go in the plugin's data dir (`<PASEO_HOME>/dictation/models`); delete removes
+  them; it never writes Paseo's config; speech stays local (downloading weights isn't cloud speech). Models in Paseo's
+  catalog that Paseo already downloaded keep using Paseo's files, and the plugin never deletes those. A download
+  resumes (Range) or restarts safely, checks the catalog's size and sha256, writes to a temp file and unpacks into a
+  temp folder, then renames into place; one at a time; https only. `tests/models.test.ts` covers each of these.
 - **Whisper never gets a part without trailing silence.** sherpa-onnx stops Whisper after 6 tokens per second of audio
   (`csrc/offline-whisper-greedy-search-decoder.cc:193`, v1.12.28), and Hebrew needs 7 to 10, so dense Hebrew was cut off
   mid-word. The worker adds 10 s of silence to every Whisper part (at most 29 s in all) and sets `tailPaddings` to 50, so
@@ -102,7 +137,12 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   dictating pane (`captureEnter` in `client/web.ts`), not with a keybinding. Not on touch screens, where Enter
   in the box is a new line. Paseo's own dictation keeps `Mod+D` (a plugin binding can't take
   it over; the harness checked); users can swap them in Settings → Shortcuts.
-- Every action a person has (Retry, Download, Delete, Send, status) is also an agent tool (`server/tools.ts`).
+- Every action a person has (Retry, Download, Delete, Send, status, the model, language and buttons, model download
+  and delete) is also an agent tool (`server/tools.ts`: `dictation_models`, `dictation_settings`,
+  `dictation_model_delete`). Downloading and deleting a model plan first and act only when called again with the
+  plan's id (10 minutes, once). Every download, delete and settings change, from Settings or a tool, is a line in
+  `<PASEO_HOME>/dictation/audit.jsonl`. The model in use can't be deleted (pick another first), and Paseo's own
+  downloads are never deleted.
 - Offer an action only where it works: Paseo's phone app can't save a file from a plugin, so Download shows only when
   `canSaveFiles()` (client/web.ts) says so; the recording stays in Settings → Dictation and `dictation_wav` serves
   agents. `tests/plugin.test.ts` fails on a `downloadFile(` call site that doesn't ask.

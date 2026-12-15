@@ -104,6 +104,9 @@ export const engineStatus = z.object({
   state: z.enum(["unloaded", "loading", "ready", "failed"]),
   model: z.string().nullable(),
   language: z.string(),
+  /** The language choice in effect ("auto", "he", ...), and plain words when the chosen one isn't the model's. */
+  languageChoice: z.string().nullable().optional(),
+  mismatch: z.string().nullable().optional(),
   pid: z.number().nullable(),
   rssBytes: z.number().nullable(),
   loadMs: z.number().nullable(),
@@ -129,6 +132,71 @@ export const dictationEvent = z.object({
 });
 export type DictationEventInfo = z.infer<typeof dictationEvent>;
 export const watchSubscription = defineSubscription({ name: "dictation.watch", input: byId, event: dictationEvent });
+
+// Models, languages and what the buttons do: this plugin's own settings on this host (settings.json), which override
+// Paseo's dictation setting. See server/dictation-core/catalog.ts and AGENTS.md.
+export const downloadProgress = z.object({
+  state: z.enum(["downloading", "verifying", "unpacking", "done", "failed"]),
+  received: z.number(),
+  total: z.number(),
+  error: z.string().optional(),
+});
+/** A model's language choice; `needs` names a second model it runs with (Hebrew + English), `recommended` is benchmark-backed. */
+export const languageChoiceInfo = z.object({ id: z.string(), label: z.string(), needs: z.string().optional(), recommended: z.boolean().optional() });
+export const modelCredit = z.object({ name: z.string(), license: z.string(), url: z.string() });
+export const modelInfo = z.object({
+  id: z.string(),
+  label: z.string(),
+  description: z.string(),
+  /** Download size in bytes. */
+  bytes: z.number(),
+  /** ISO 639-1 codes it transcribes. */
+  handles: z.array(z.string()),
+  /** The language choices that work for it, in menu order. */
+  choices: z.array(languageChoiceInfo),
+  /** Whether it understands the language choice in effect. */
+  handlesChoice: z.boolean(),
+  /** Where its files are: Paseo's own download, this plugin's, or not downloaded. */
+  files: z.enum(["paseo", "plugin", "none"]),
+  download: downloadProgress.optional(),
+  credit: modelCredit.optional(),
+});
+export type ModelInfo = z.infer<typeof modelInfo>;
+/** Which of Send and the pencil is the main button, and what Enter does while recording. */
+export const barAction = z.enum(["send", "edit"]);
+export type BarAction = z.infer<typeof barAction>;
+export const dictationSettings = z.object({
+  /** This plugin's own choices; null follows Paseo's dictation setting. */
+  model: z.string().nullable(),
+  language: z.string().nullable(),
+  mainAction: barAction,
+  enterKey: barAction,
+  /** What runs: the model and language choice in effect, and where the choice came from. */
+  effective: z.object({
+    model: z.string().nullable(),
+    label: z.string().nullable(),
+    language: z.string().nullable(),
+    languageLabel: z.string().nullable(),
+    from: z.enum(["plugin", "paseo", "fallback"]),
+    mismatch: z.string().optional(),
+    problem: z.string().optional(),
+    /** The language choice's second model, when it isn't downloaded yet: the main model runs alone until it is. */
+    needs: z.object({ id: z.string(), label: z.string(), bytes: z.number() }).optional(),
+    /** The second model in use beside the main one. */
+    helper: z.string().optional(),
+  }),
+  models: z.array(modelInfo),
+});
+export type DictationSettings = z.infer<typeof dictationSettings>;
+export const settingsGetRpc = defineRpc({ name: "dictation.settings.get", input: z.object({}), output: dictationSettings });
+/** Each key given changes; null clears a choice (back to Paseo's setting). */
+export const settingsSetRpc = defineRpc({
+  name: "dictation.settings.set",
+  input: z.object({ model: z.string().max(100).nullable().optional(), language: z.string().max(40).nullable().optional(), mainAction: barAction.optional(), enterKey: barAction.optional() }),
+  output: dictationSettings,
+});
+export const modelDownloadRpc = defineRpc({ name: "dictation.model.download", input: z.object({ id: z.string().max(100) }), output: dictationSettings });
+export const modelDeleteRpc = defineRpc({ name: "dictation.model.delete", input: z.object({ id: z.string().max(100) }), output: dictationSettings });
 
 // Transcribing on this device ("This Mac"): see client/devices.ts and AGENTS.md.
 /** Which device this copy of the plugin runs on, so the app can tell which host is the computer it runs on. */
