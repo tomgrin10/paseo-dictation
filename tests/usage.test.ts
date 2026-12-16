@@ -128,9 +128,10 @@ describe("the page's words", async () => {
 });
 
 describe("the section follows the key", () => {
-  test("saving or removing the key reloads the cost at once (not on the next minute's poll)", async () => {
+  test("saving or removing the key, or setting the cap, reloads the cost at once (not on the next minute's poll)", async () => {
     const source = await readFile(new URL("../client/usage.tsx", import.meta.url), "utf8");
-    assert.match(source, /const keyed = useDictationSettings\(\)\.data\?\.cloud\?\.hasKey/);
+    assert.match(source, /const cloud = useDictationSettings\(\)\.data\?\.cloud/);
+    assert.match(source, /const keyed = `\$\{cloud\?\.hasKey \?\? false\}:\$\{cloud\?\.cap\?\.usd \?\? ""\}`/);
     assert.match(source, /\}, \[keyed\]\);/);
   });
 });

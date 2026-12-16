@@ -18,8 +18,10 @@ export function UsageSection({ theme, compact }: { theme: Theme; compact: boolea
   const set = useRpc(usageSetRpc);
   const [usage, setUsage] = useState<UsageInfo | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  // Saving or removing the key shows or hides this section at once, not on the next poll.
-  const keyed = useDictationSettings().data?.cloud?.hasKey ?? false;
+  // Saving or removing the key shows or hides this section at once, and a cap set or turned off shows at once too,
+  // not on the next poll.
+  const cloud = useDictationSettings().data?.cloud;
+  const keyed = `${cloud?.hasKey ?? false}:${cloud?.cap?.usd ?? ""}`;
   useEffect(() => {
     let live = true;
     const load = () => get({}).then((data) => { if (live) { setUsage(data.usage); setProblem(null); } }).catch((error) => { if (live) setProblem(errorText(error)); });
