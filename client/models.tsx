@@ -1,11 +1,11 @@
 // Picking the model and the language, in Settings (the Engine section) and on the live bar. Same data, same words.
 import { useRpc } from "@getpaseo/plugin/client";
 import { ExternalLink, Icon, SettingsRow, SettingsSelect } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ScrollView, Text, View, type LayoutChangeEvent, type ViewStyle } from "react-native";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Text, View, type ViewStyle } from "react-native";
 import { cloudKeyRpc, modelDeleteRpc, modelDownloadRpc, settingsGetRpc, settingsSetRpc, type BarAction, type DictationSettings, type ModelInfo } from "../shared/contracts.ts";
-import { chipWords, languageHint, splitModels, downloadFraction, downloading, downloadWords, effectiveModel, hasMoreLanguages, languageOptions, languagesWords, megabytes } from "./choices";
-import { Button, errorText, IconButton, text } from "./kit";
+import { ENGINE_WORDS, autoEngine, languageHint, menuEngines, menuLabel, menuLanguages, menuWords, pickEngine, splitModels, downloadFraction, downloading, downloadWords, effectiveModel, languageOptions, languagesWords, megabytes } from "./choices";
+import { Button, errorText, text } from "./kit";
 import { PressScale } from "./motion";
 import { raised, tabular, withAlpha, type Theme } from "./theme";
 
@@ -101,13 +101,15 @@ function ModelList({ theme, api, data, compact }: { theme: Theme; api: SettingsA
   const { front, more } = splitModels(data);
   const open = data.moreModels;
   const row = (model: ModelInfo) => <ModelRow key={model.id} theme={theme} model={model} picked={data.model === model.id} language={chosenLabel(data)} api={api} compact={compact} />;
-  const followLabel = data.model === null && data.effective.label ? `Same as Paseo's dictation (${data.effective.label})` : "Same as Paseo's dictation";
+  // The same word as the bar's menu (ENGINE_WORDS): Auto, and what it runs now.
+  const auto = autoEngine(data);
+  const followLabel = auto ? `${ENGINE_WORDS.auto} · now ${auto.label}` : ENGINE_WORDS.auto;
   return <View style={{ gap: 6 }}>
     <Text style={t.label}>Model</Text>
     <Text style={t.meta}>{data.effective.problem ?? "Switching lets anything still transcribing finish first."}</Text>
     <View style={{ ...raised(c), backgroundColor: c.surface1, borderRadius: 8, overflow: "hidden" } as ViewStyle}>
-      <Choice theme={theme} picked={data.model === null} onPress={() => void api.change({ model: null }).catch(() => undefined)} title={followLabel}
-        detail={paseo ? "Changes when you change it in Paseo's Settings." : "Use the model you picked in Paseo's Settings, under Dictation."} />
+      <Choice theme={theme} picked={data.model === null} onPress={() => void api.change({ model: "auto" }).catch(() => undefined)} title={followLabel}
+        detail={paseo ? "Follows Paseo's dictation setting, so it changes when you change it there." : "Uses Paseo's dictation setting, or the first model you downloaded."} />
       {front.map(row)}
       {more.length
         ? <PressScale accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={open ? "Fewer models" : `More models (${more.length})`}
@@ -226,94 +228,59 @@ function Choice({ theme, picked, disabled = false, onPress, title, detail, facts
   </View>;
 }
 
-/** The live bar's chip: the model and language in use. Opens the choices row. */
-export function ModelChip({ theme, settings, compact, open, onPress }: { theme: Theme; settings: DictationSettings | undefined; compact: boolean; open: boolean; onPress: () => void }) {
+/** The live bar's menu button: "Auto" until something is picked, then the engine's short name and the language. */
+export function MenuButton({ theme, settings, compact, open, onPress }: { theme: Theme; settings: DictationSettings | undefined; compact: boolean; open: boolean; onPress: () => void }) {
   const c = theme.colors;
-  const words = chipWords(settings, compact);
-  if (!words) return null;
-  const warn = Boolean(settings?.effective.mismatch);
-  return <PressScale accessibilityRole="button" accessibilityLabel={`Model and language: ${chipWords(settings)}`} accessibilityState={{ expanded: open }} onPress={onPress} hitSlop={compact ? 0 : 4}
+  if (!settings?.effective.label) return null;
+  return <PressScale accessibilityRole="button" accessibilityLabel={menuLabel(settings)} accessibilityState={{ expanded: open }} onPress={onPress} hitSlop={compact ? 0 : 4}
     outerStyle={{ alignSelf: "center", flexShrink: 1, minWidth: 0 }}
-    style={({ hovered, pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 5, minHeight: compact ? 44 : 24, paddingHorizontal: 8, borderRadius: 6, backgroundColor: open || pressed ? c.surface2 : hovered ? withAlpha(c.foreground, 0.05) : "transparent" })}>
-    {warn ? <Icon name="TriangleAlert" size={11} color={c.statusWarning} /> : null}
-    <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, color: c.foregroundMuted, flexShrink: 1, ...tabular }}>{words}</Text>
+    style={({ hovered, pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 4, minHeight: compact ? 44 : 28, paddingHorizontal: 8, borderRadius: 6, backgroundColor: open || pressed ? c.surface2 : hovered ? withAlpha(c.foreground, 0.05) : "transparent" })}>
+    <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, color: c.foregroundMuted, flexShrink: 1, ...tabular }}>{menuWords(settings)}</Text>
     <Icon name={open ? "ChevronDown" : "ChevronUp"} size={12} color={c.foregroundMuted} />
   </PressScale>;
 }
 
 /**
- * The choices row above the live bar: the language (Detect, Hebrew, English, and the one in use), then the downloaded
- * models. A switch takes effect for what you say next; what's already transcribing finishes on the model it started on.
+ * The menu above the live bar: Engine (Auto, then the engines that can run now) and Language (what the engine in
+ * effect really handles, Auto's resolved one included). Nothing that can't run now is offered, so nothing warns; the
+ * rest, and downloads, are in Settings. A pick applies to what you say next and closes the menu. It sits in the flow
+ * above the bar (never over the chat), side by side on phones so it stays short.
  */
-export function BarChoices({ theme, api, compact, onClose }: { theme: Theme; api: SettingsApi; compact: boolean; onClose: () => void }) {
+export function BarMenu({ theme, api, compact, onClose }: { theme: Theme; api: SettingsApi; compact: boolean; onClose: () => void }) {
   const c = theme.colors;
   const data = api.data;
   if (!data) return null;
-  const model = effectiveModel(data);
-  const languages = languageOptions(model, data.effective.language);
-  const models = data.models.filter((item) => item.files !== "none" || item.id === data.effective.model);
-  const pill = (key: string, label: string, on: boolean, onPress: () => void, warning = false, onPicked?: (x: number, width: number) => void) =>
-    <PressScale key={key} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={label} onPress={onPress}
-      onLayout={on && onPicked ? (event: LayoutChangeEvent) => onPicked(event.nativeEvent.layout.x, event.nativeEvent.layout.width) : undefined}
-      style={({ hovered }) => ({ flexDirection: "row", alignItems: "center", gap: 4, minHeight: compact ? 44 : 26, paddingHorizontal: 10, borderRadius: 13, borderWidth: 1,
-        borderColor: on ? c.foreground : withAlpha(c.foreground, 0.12), backgroundColor: on ? c.surface2 : hovered ? withAlpha(c.foreground, 0.05) : "transparent" })}>
-      {warning ? <Icon name="TriangleAlert" size={11} color={c.statusWarning} /> : null}
-      <Text style={{ fontSize: 12, lineHeight: 16, color: on ? c.foreground : c.foregroundMuted, fontWeight: on ? "600" : "400" }}>{label}</Text>
+  const auto = autoEngine(data);
+  const engines = menuEngines(data);
+  const languages = menuLanguages(data);
+  const language = data.effective.language;
+  const rowH = compact ? 44 : 30;
+  const pick = (patch: Parameters<SettingsApi["change"]>[0]) => { void api.change(patch).catch(() => undefined); onClose(); };
+  const header = (words: string) => <Text accessibilityRole="header" style={{ fontSize: 11, lineHeight: 15, color: c.foregroundMuted, paddingHorizontal: 10, paddingTop: 6, paddingBottom: 2 }}>{words}</Text>;
+  const row = (key: string, label: string, on: boolean, onPress: () => void, detail?: string) =>
+    <PressScale key={key} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={detail ? `${label}, ${detail}` : label} onPress={onPress}
+      style={({ hovered }) => ({ flexDirection: "row", alignItems: "center", gap: 8, minHeight: rowH, paddingHorizontal: 10, borderRadius: 6, backgroundColor: hovered ? withAlpha(c.foreground, 0.05) : "transparent" })}>
+      <View style={{ width: 14, alignItems: "center" }}>{on ? <Icon name="Check" size={13} color={c.foreground} /> : null}</View>
+      {/* Phones: the detail goes under the name, so a row stays 44 pt in a half-width column. */}
+      <View style={{ flex: 1, minWidth: 0, flexDirection: compact ? "column" : "row", alignItems: compact ? "flex-start" : "center", gap: compact ? 0 : 8 }}>
+        <Text numberOfLines={1} style={{ fontSize: 13, lineHeight: 18, color: c.foreground, flexShrink: 1 }}>{label}</Text>
+        {detail ? <Text numberOfLines={1} style={{ fontSize: compact ? 11 : 12, lineHeight: compact ? 14 : 16, color: c.foregroundMuted, marginLeft: compact ? 0 : "auto", flexShrink: 1 }}>{detail}</Text> : null}
+      </View>
     </PressScale>;
-  const label = { fontSize: 11, lineHeight: 15, color: c.foregroundMuted, ...tabular };
-  // Phones: one line per group that scrolls sideways, so the panel stays two rows high and never climbs under the
-  // header when the keyboard is open. The edge fades so a cut pill reads as "more this way", and the picked pill
-  // scrolls into view. Wider screens wrap.
-  const row = (name: string, children: (onPicked: (x: number, width: number) => void) => ReactNode) => compact
-    ? <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-      <Text style={label}>{name}</Text>
-      <View style={{ flex: 1, minWidth: 0 }}><SideScroll fade={c.surface1}>{children}</SideScroll></View>
-    </View>
-    : <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}><Text style={label}>{name}</Text>{children(() => undefined)}</View>;
-  return <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, padding: 8, paddingLeft: 12, marginBottom: 6, borderRadius: 10, backgroundColor: c.surface1, boxShadow: `0px 0px 0px 1px ${withAlpha(c.foreground, 0.08)}` } as ViewStyle}>
-    <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
-      {languages.length > 1 ? row("Language", (onPicked) => <>
-        {languages.map((choice) => pill(choice.id, choice.label, choice.id === data.effective.language, () => void api.change({ language: choice.id }).catch(() => undefined), false, onPicked))}
-        {hasMoreLanguages(model, data.effective.language) ? <Text style={label}>More in Settings</Text> : null}
-      </>) : null}
-      {row("Model", (onPicked) => <>
-        {models.map((item) => pill(item.id, item.label, item.id === data.effective.model, () => void api.change({ model: item.id }).catch(() => undefined), !item.handlesChoice, onPicked))}
-      </>)}
-      {data.effective.mismatch ? <Text style={{ fontSize: 11, lineHeight: 15, color: c.statusWarning }}>{data.effective.mismatch}</Text> : null}
-      <PairRow theme={theme} api={api} data={data} compact={compact} />
-    </View>
-    <IconButton icon="X" label="Close" onPress={onClose} theme={theme} compact={compact} size={compact ? 44 : 24} />
+  const engine = <View style={{ flex: compact ? 1 : undefined, minWidth: 0 }}>
+    {header("Engine")}
+    {row("auto", ENGINE_WORDS.auto, data.model === null, () => pick(pickEngine(data, "auto")), auto ? `now ${auto.label}` : undefined)}
+    {engines.map((item) => row(item.id, item.label, data.model === item.id, () => pick(pickEngine(data, item.id))))}
+  </View>;
+  const languageColumn = languages.length ? <View style={{ flex: compact ? 1 : undefined, minWidth: 0 }}>
+    {header("Language")}
+    {languages.map((choice) => choice.id === "auto"
+      ? row(choice.id, ENGINE_WORDS.auto, language === "auto", () => pick({ language: "auto" }), ENGINE_WORDS.detects)
+      : row(choice.id, choice.label, choice.id === language, () => pick({ language: choice.id })))}
+  </View> : null;
+  return <View style={{ alignSelf: compact ? "stretch" : "flex-end", width: compact ? undefined : 280, padding: 4, marginBottom: 6, borderRadius: 10, backgroundColor: c.surface1, boxShadow: `0px 0px 0px 1px ${withAlpha(c.foreground, 0.08)}, 0px 8px 24px ${withAlpha("#000000", 0.12)}` } as ViewStyle}>
+    <View style={{ flexDirection: compact ? "row" : "column", gap: compact ? 4 : 0 }}>{engine}{languageColumn}</View>
+    <View style={{ height: 1, backgroundColor: withAlpha(c.foreground, 0.06), marginVertical: 4, marginHorizontal: 6 }} />
+    <Text style={{ fontSize: 12, lineHeight: 16, color: c.foregroundMuted, paddingHorizontal: 10, paddingVertical: compact ? 8 : 6 }}>More engines and downloads in Settings</Text>
   </View>;
 }
-
-/** A row of pills that scrolls sideways (phones): the right edge fades, and the picked pill is scrolled into view. */
-function SideScroll({ fade, children }: { fade: string; children: (onPicked: (x: number, width: number) => void) => ReactNode }) {
-  const ref = useRef<ScrollView>(null);
-  const [width, setWidth] = useState(0);
-  const [picked, setPicked] = useState<{ x: number; width: number } | null>(null);
-  const [atEnd, setAtEnd] = useState(false);
-  const [atStart, setAtStart] = useState(true);
-  useEffect(() => {
-    if (!picked || !width || picked.x + picked.width + FADE <= width) return;
-    // Start the row at the picked pill (just past the left fade), so no pill is cut where the eye lands.
-    const x = Math.max(0, picked.x - FADE / 2);
-    ref.current?.scrollTo({ x, animated: false });
-    setAtStart(x <= 2);
-  }, [picked?.x, picked?.width, width]);
-  return <View style={{ position: "relative" }} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
-    <ScrollView ref={ref} horizontal showsHorizontalScrollIndicator={false} scrollEventThrottle={32}
-      onScroll={(event) => { const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent; setAtEnd(contentOffset.x + layoutMeasurement.width >= contentSize.width - 2); setAtStart(contentOffset.x <= 2); }}
-      onContentSizeChange={(contentWidth) => setAtEnd(contentWidth <= width + 2)}
-      contentContainerStyle={{ flexDirection: "row", alignItems: "center", gap: 6, paddingRight: FADE }}>
-      {children((x, w) => setPicked((now) => (now && now.x === x && now.width === w ? now : { x, width: w })))}
-    </ScrollView>
-    {atStart ? null : <View pointerEvents="none" style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: FADE / 2, flexDirection: "row-reverse" }}>
-      {FADE_STEPS.map((alpha) => <View key={alpha} style={{ flex: 1, backgroundColor: withAlpha(fade, alpha) }} />)}
-    </View>}
-    {atEnd ? null : <View pointerEvents="none" style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: FADE, flexDirection: "row" }}>
-      {FADE_STEPS.map((alpha) => <View key={alpha} style={{ flex: 1, backgroundColor: withAlpha(fade, alpha) }} />)}
-    </View>}
-  </View>;
-}
-const FADE = 32;
-const FADE_STEPS = [0.15, 0.35, 0.55, 0.75, 0.9, 1];

@@ -18,11 +18,6 @@ export function languageOptions(model: ModelInfo | undefined, current: string | 
   return extra ? [...pinned, extra] : pinned.length ? pinned : model.choices.slice(0, 3);
 }
 
-/** More choices than the short list shows. */
-export function hasMoreLanguages(model: ModelInfo | undefined, current: string | null): boolean {
-  return Boolean(model && model.choices.length > languageOptions(model, current).length);
-}
-
 export const megabytes = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
 
 /** The languages a model handles, in a few words. */
@@ -45,14 +40,6 @@ export function downloadWords(download: NonNullable<ModelInfo["download"]>): str
 
 export const downloadFraction = (download: NonNullable<ModelInfo["download"]>) =>
   download.state === "downloading" ? Math.min(1, download.received / Math.max(1, download.total)) : download.state === "failed" ? 0 : 1;
-
-/** The live bar's chip: the model in use and its language; on a phone, the language alone. */
-export function chipWords(settings: DictationSettings | undefined, short = false): string | null {
-  const e = settings?.effective;
-  if (!e?.label) return null;
-  if (short) return e.languageLabel ?? e.label;
-  return e.languageLabel ? `${e.label} · ${e.languageLabel}` : e.label;
-}
 
 /** The model in effect's entry. */
 export function effectiveModel(settings: DictationSettings | undefined): ModelInfo | undefined {
@@ -119,16 +106,6 @@ export function transcribeOnRow(input: { desktopPlatform: string | null; hostIsT
 }
 
 /**
- * The provider the cloud key row is for, or null for no row at all. Built from the registered providers: with none,
- * settings carry no `cloud` and nothing about a cloud shows (AGENTS.md "The cloud engine").
- */
-export function cloudKeyProvider(settings: DictationSettings | undefined): { id: string; label: string } | null {
-  const cloud = settings?.cloud;
-  if (!cloud?.providers.length) return null;
-  return cloud.providers.find((item) => item.id === cloud.provider) ?? cloud.providers[0]!;
-}
-
-/**
  * The engine words Settings and the live bar's menu both use, so they always match. A cloud provider shows by its own
  * label (from settings.cloud), never a generic word.
  */
@@ -137,13 +114,78 @@ export const ENGINE_WORDS = { auto: "Auto", local: "Local engine", detects: "det
 /** A model's name without its parenthesis, for the bar's button: "Whisper Tiny (English)" → "Whisper Tiny". */
 const shortName = (label: string) => label.replace(/\s*\(.*\)\s*$/, "");
 
+/**
+ * What Auto runs right now: the engine in effect while nothing is picked, and the languages it offers. The one place
+ * the menu asks; the cloud engine (when keyed and the default) answers here too.
+ */
+export function autoEngine(settings: DictationSettings | undefined): { label: string; choices: ModelInfo["choices"] } | null {
+  if (!settings || settings.model !== null) return null;
+  const model = effectiveModel(settings);
+  // A keyed cloud provider routes Auto only once it's the default (staged until then; AGENTS.md "The cloud engine").
+  const cloud = settings.cloud;
+  const provider = cloud?.hasKey && cloud.isDefault ? cloud.providers.find((item) => item.id === cloud.provider) : undefined;
+  if (provider) return { label: provider.label, choices: providerChoices(provider.languages, model?.choices ?? []) };
+  return model ? { label: model.label, choices: model.choices } : null;
+}
+
+/** A cloud provider's languages as menu choices: Detect, then each code, named like the local model names it. */
+function providerChoices(languages: string[], local: ModelInfo["choices"]): ModelInfo["choices"] {
+  const name = (id: string) => local.find((choice) => choice.id === id)?.label ?? id;
+  return [{ id: "auto", label: name("auto") === "auto" ? "Detect" : name("auto") }, ...languages.map((id) => ({ id, label: name(id) }))];
+}
+
+/** The engines the menu offers: the ones that can run now (on disk, not mid-download). The rest live in Settings. */
+export function menuEngines(settings: DictationSettings): ModelInfo[] {
+  return settings.models.filter((model) => model.files !== "none" && !(model.download && model.download.state !== "done"));
+}
+
+/** Whether a language choice can run now: one that needs a second model only once that model is on disk. */
+const runnable = (settings: DictationSettings, choice: ModelInfo["choices"][number]) =>
+  !choice.needs || settings.models.some((model) => model.id === choice.needs && model.files !== "none");
+
+/** The languages the menu offers: the engine in effect's verified choices (Auto's resolved one), that can run now. */
+export function menuLanguages(settings: DictationSettings): ModelInfo["choices"] {
+  const choices = autoEngine(settings)?.choices;
+  const model = choices ? { ...effectiveModel(settings)!, choices } : effectiveModel(settings);
+  return languageOptions(model, settings.effective.language).filter((choice) => runnable(settings, choice));
+}
+
+/** The menu button's words: Auto until something is picked, then the engine's short name and/or the language. */
+export function menuWords(settings: DictationSettings | undefined): string {
+  if (!settings) return ENGINE_WORDS.auto;
+  const engine = settings.model !== null && settings.effective.label ? shortName(settings.effective.label) : null;
+  const language = settings.language && settings.language !== "auto" ? settings.effective.languageLabel : null;
+  return [engine, language].filter(Boolean).join(" · ") || ENGINE_WORDS.auto;
+}
+
+/** The button's accessible label: the real engine and language, even while it shows Auto. */
+export function menuLabel(settings: DictationSettings | undefined): string {
+  const e = settings?.effective;
+  if (!e?.label) return `Engine and language: ${ENGINE_WORDS.auto}`;
+  const engine = settings!.model === null ? `${ENGINE_WORDS.auto}, now ${autoEngine(settings)?.label ?? e.label}` : e.label;
+  const language = !e.language || e.language === "auto" ? ENGINE_WORDS.detects : e.languageLabel ?? e.language;
+  return `Engine and language: ${engine}; language: ${language}`;
+}
+
+/**
+ * The change one engine pick makes: the engine, and the language too when the new engine doesn't handle the one in
+ * use (its own first choice, so there's never a mismatch to warn about). "auto" lets the plugin choose.
+ */
+export function pickEngine(settings: DictationSettings, id: string): { model: string; language?: string } {
+  if (id === "auto") return { model: "auto" };
+  const model = settings.models.find((item) => item.id === id);
+  const current = settings.effective.language;
+  if (!model || model.choices.some((choice) => choice.id === current)) return { model: id };
+  const first = model.choices.find((choice) => choice.id === "auto") ?? model.choices[0];
+  return first ? { model: id, language: first.id } : { model: id };
+}
+
 /** Why a recording left its preferred engine for the local one (data from the server; the words are built here). */
 export type EngineFallback = CloudFallbackInfo;
 
 /**
  * The bar's one line while the local engine stands in: plain words, never wrapping. `host` is null when it runs on
- * this device; `short` for phones and two-line bars; `done` once the text is in. Same code as the bar's Engine menu
- * (#41), so Settings and the bar say the same thing.
+ * this device; `short` for phones and two-line bars; `done` once the text is in.
  */
 export function fallbackWords(fallback: EngineFallback, where: { local: string; host: string | null; short?: boolean; done?: boolean }): string {
   const at = fallback.localFromMs !== undefined ? clockWords(fallback.localFromMs) : null;
@@ -160,3 +202,13 @@ export function fallbackWords(fallback: EngineFallback, where: { local: string; 
 }
 
 const clockWords = (ms: number) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+
+/**
+ * The provider the cloud key row is for, or null for no row at all. Built from the registered providers: with none,
+ * settings carry no `cloud` and nothing about a cloud shows (AGENTS.md "The cloud engine").
+ */
+export function cloudKeyProvider(settings: DictationSettings | undefined): { id: string; label: string } | null {
+  const cloud = settings?.cloud;
+  if (!cloud?.providers.length) return null;
+  return cloud.providers.find((item) => item.id === cloud.provider) ?? cloud.providers[0]!;
+}

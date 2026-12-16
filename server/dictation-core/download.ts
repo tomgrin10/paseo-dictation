@@ -156,6 +156,9 @@ async function fetchResumable(get: Get, url: string, part: string, total: number
   let bytes = have;
   let last = 0;
   onBytes(bytes);
+  // Settles only when `out` is closed, so every byte counted is on disk and no write lands after: a dropped
+  // connection ends the file (flushing what's queued) instead of rejecting while the open and writes still wait in
+  // libuv's queue (the busy-machine flake), and the size check below says it stopped early.
   await new Promise<void>((resolve, reject) => {
     const out = createWriteStream(part, { flags: resumed ? "a" : "w", mode: 0o600 });
     response.on("data", (data: Buffer) => {
@@ -164,7 +167,7 @@ async function fetchResumable(get: Get, url: string, part: string, total: number
       const now = Date.now();
       if (now - last >= every) { last = now; tick(); }
     });
-    response.on("error", reject);
+    response.on("error", () => { response.unpipe(out); out.end(); });
     out.on("error", reject);
     out.on("close", resolve);
     response.pipe(out);

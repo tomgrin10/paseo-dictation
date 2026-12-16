@@ -429,7 +429,7 @@ export class DictationService {
    * engine now when it's loaded: parts it already has finish on the old model, which unloads before the new one loads.
    */
   async setDictationSettings(patch: { model?: string | null; language?: string | null; mainAction?: BarAction; enterKey?: BarAction; moreModels?: boolean; cloudTerms?: string[] | null; cloudCapUsd?: number | null; engine?: "cloud" | "local" | null; cloudDefault?: boolean }, by = "settings"): Promise<DictationSettings> {
-    // "auto" (and null) hand the choice back to the plugin: the model pick and the engine pick both go.
+    // "auto" (the bar menu's Auto, and agents') and null: no pick, the plugin chooses; the engine pick goes too.
     if (patch.model === "auto") patch = { ...patch, model: null };
     if (patch.model === null && patch.engine === undefined && this.choices.engine) patch = { ...patch, engine: null };
     if ((patch.cloudTerms !== undefined || patch.cloudCapUsd !== undefined || patch.engine !== undefined || patch.cloudDefault !== undefined) && !this.providers.length) throw new Error("No cloud speech provider is available yet; dictation runs on the local model.");

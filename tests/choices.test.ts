@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, test } from "node:test";
-import { chipWords, languageHint, recommendWords, splitModels, transcribeOnRow, downloadFraction, downloading, downloadWords, hasMoreLanguages, languageOptions, languagesWords } from "../client/choices.ts";
+import { ENGINE_WORDS, autoEngine, fallbackWords, menuEngines, menuLabel, menuLanguages, menuWords, pickEngine, languageHint, recommendWords, splitModels, transcribeOnRow, downloadFraction, downloading, downloadWords, languageOptions, languagesWords } from "../client/choices.ts";
 import type { DictationSettings, ModelInfo } from "../shared/contracts.ts";
 
 // A made-up verified mix ("he+en" with a helper, recommended): the client shows whatever the server offers.
@@ -22,9 +22,7 @@ describe("model and language words", () => {
     assert.equal(languageOptions(whisper, null)[0].id, "he+en");
     assert.equal(recommendWords(whisper, null, 72_316_960), "Hebrew + English is recommended (72 MB more).");
     assert.equal(recommendWords(whisper, "he+en", 72_316_960), null);
-    assert.equal(hasMoreLanguages(whisper, "auto"), true);
     assert.deepEqual(languageOptions(parakeet, "en").map((choice) => choice.id), ["en"]);
-    assert.equal(hasMoreLanguages(parakeet, "en"), false);
   });
 
   test("languages a model handles, in a few words", () => {
@@ -39,12 +37,6 @@ describe("model and language words", () => {
     assert.equal(downloadWords({ state: "failed", received: 0, total: 1, error: "The download stopped early. Start it again to resume." }), "The download stopped early. Start it again to resume.");
     assert.equal(downloadFraction({ state: "downloading", received: 50, total: 200 }), 0.25);
     assert.equal(downloadFraction({ state: "unpacking", received: 200, total: 200 }), 1);
-  });
-
-  test("the bar's chip: model and language on a desktop, the language on a phone", () => {
-    assert.equal(chipWords(settings("he")), "Whisper Turbo · Hebrew");
-    assert.equal(chipWords(settings("he"), true), "Hebrew");
-    assert.equal(chipWords(undefined), null);
   });
 
   test("the screen refreshes often only while a download runs", () => {
@@ -101,24 +93,71 @@ describe("Transcribe on row", () => {
   });
 });
 
-describe("the cloud fallback's words (one helper, the bar and Settings)", () => {
-  const local = "Whisper Turbo";
-  test("no answer, a drop and the cap, full and short, with the host's name or none on this device", async () => {
-    const { fallbackWords } = await import("../client/choices.ts");
-    const host = "dev-box";
-    assert.equal(fallbackWords({ provider: "Soniox", reason: "no-answer" }, { local, host }), "Soniox didn't answer, so Whisper Turbo on dev-box is finishing this");
-    assert.equal(fallbackWords({ provider: "Soniox", reason: "no-answer" }, { local, host, short: true }), "Soniox didn't answer; Whisper Turbo now");
-    assert.equal(fallbackWords({ provider: "Soniox", reason: "dropped", localFromMs: 42_500 }, { local, host }), "Soniox dropped at 0:42, so Whisper Turbo on dev-box is finishing this");
-    assert.equal(fallbackWords({ provider: "Soniox", reason: "dropped", localFromMs: 42_500 }, { local, host, short: true }), "Soniox dropped; Whisper Turbo now");
-    assert.equal(fallbackWords({ provider: "Soniox", reason: "cap" }, { local, host }), "Monthly cap reached, so Whisper Turbo on dev-box is transcribing");
-    assert.equal(fallbackWords({ provider: "Soniox", reason: "cap" }, { local, host, short: true }), "Cap reached; Whisper Turbo now");
-    assert.equal(fallbackWords({ provider: "Soniox", reason: "no-answer" }, { local, host: null }), "Soniox didn't answer, so Whisper Turbo is finishing this");
+describe("the bar's menu: engine and language", () => {
+  const tiny: ModelInfo = { id: "whisper-tiny-en", label: "Whisper Tiny (English)", description: "", bytes: 118_071_777, handles: ["en"], handlesChoice: true, files: "plugin", choices: [{ id: "en", label: "English" }] };
+  const ivrit: ModelInfo = { id: "ivrit-zipformer-he", label: "Hebrew (ivrit.ai)", description: "", bytes: 72_316_960, handles: ["he"], handlesChoice: false, files: "none", choices: [{ id: "he", label: "Hebrew" }] };
+  const pulling: ModelInfo = { ...parakeet, id: "parakeet-tdt-0.6b-v3-int8", label: "Parakeet v3", files: "none", download: { state: "downloading", received: 1, total: 2 } };
+  const on = (patch: Partial<DictationSettings>, effective: Partial<DictationSettings["effective"]> = {}): DictationSettings => {
+    const base = settings(null);
+    return { ...base, models: [whisper, { ...parakeet, files: "plugin" }, tiny, ivrit, pulling], ...patch, effective: { ...base.effective, ...effective } };
+  };
+
+  test("the button says Auto until something is picked, then the engine's short name and the language", () => {
+    assert.equal(menuWords(on({})), ENGINE_WORDS.auto);
+    assert.equal(menuWords(on({ language: "auto" })), "Auto", "Auto language is still Auto");
+    assert.equal(menuWords(on({ model: "whisper-tiny-en" }, { model: "whisper-tiny-en", label: "Whisper Tiny (English)", language: "en", languageLabel: "English" })), "Whisper Tiny", "short name, no parenthesis");
+    assert.equal(menuWords(on({ language: "he" }, { language: "he", languageLabel: "Hebrew" })), "Hebrew");
+    assert.equal(menuWords(on({ model: "parakeet-tdt-0.6b-v2-int8", language: "en" }, { model: "parakeet-tdt-0.6b-v2-int8", label: "Parakeet v2", language: "en", languageLabel: "English" })), "Parakeet v2 · English");
   });
 
-  test("once it's done, it says which part the local model transcribed", async () => {
-    const { fallbackWords } = await import("../client/choices.ts");
-    assert.equal(fallbackWords({ provider: "Soniox", reason: "dropped", localFromMs: 42_000 }, { local, host: "dev-box", done: true }), "From 0:42 on, Whisper Turbo on dev-box transcribed this");
-    assert.equal(fallbackWords({ provider: "Soniox", reason: "no-answer" }, { local, host: "dev-box", done: true }), "Whisper Turbo on dev-box transcribed this (Soniox didn't answer)", "done without a start time says why, never 'is finishing'");
-    assert.equal(fallbackWords({ provider: "Soniox", reason: "cap" }, { local, host: "dev-box", done: true }), "Whisper Turbo on dev-box transcribed this (monthly cap reached)");
+  test("its accessible label names the real engine and language, even when it shows Auto", () => {
+    assert.equal(menuLabel(on({})), "Engine and language: Auto, now Whisper Turbo; language: detects it");
+    assert.equal(menuLabel(on({ language: "he" }, { language: "he", languageLabel: "Hebrew" })), "Engine and language: Auto, now Whisper Turbo; language: Hebrew");
+    assert.equal(menuLabel(on({ model: "parakeet-tdt-0.6b-v2-int8" }, { model: "parakeet-tdt-0.6b-v2-int8", label: "Parakeet v2", language: "en", languageLabel: "English" })), "Engine and language: Parakeet v2; language: English");
+  });
+
+  test("Auto resolves to the keyed cloud provider, else the local engine in effect", () => {
+    assert.equal(autoEngine(on({}))?.label, "Whisper Turbo");
+    const cloud = (hasKey: boolean, isDefault = true) => on({ cloud: { providers: [{ id: "acme", label: "Acme Speech", languages: ["he", "en"] }], provider: "acme", hasKey, terms: [], cap: null, engine: null, isDefault, active: hasKey && isDefault } });
+    assert.equal(autoEngine(cloud(false))?.label, "Whisper Turbo", "no key: local");
+    assert.equal(autoEngine(cloud(true, false))?.label, "Whisper Turbo", "keyed but staged (not the default yet): local");
+    assert.equal(autoEngine(cloud(true))?.label, "Acme Speech");
+    assert.deepEqual(autoEngine(cloud(true))?.choices.map((choice) => choice.id), ["auto", "he", "en"], "the provider's own languages");
+    assert.match(menuLabel(cloud(true)), /Auto, now Acme Speech/);
+    assert.equal(autoEngine(on({ model: "whisper-base" })), null, "a pick isn't Auto");
+  });
+
+  test("engines: only the ones that can run now (downloaded, not mid-download); the rest live in Settings", () => {
+    assert.deepEqual(menuEngines(on({})).map((model) => model.id), ["whisper-turbo", "parakeet-tdt-0.6b-v2-int8", "whisper-tiny-en"]);
+  });
+
+  test("languages follow the engine in effect, Auto's resolved one included; a choice needing a missing model isn't offered", () => {
+    assert.deepEqual(menuLanguages(on({})).map((choice) => choice.id), ["auto", "he", "en"], "Whisper: no Hebrew + English until ivrit.ai is downloaded");
+    const withIvrit = on({ models: [whisper, { ...ivrit, files: "plugin" }] });
+    assert.deepEqual(menuLanguages(withIvrit).map((choice) => choice.id), ["he+en", "auto", "he", "en"]);
+    const parakeetOn = on({ model: "parakeet-tdt-0.6b-v2-int8" }, { model: "parakeet-tdt-0.6b-v2-int8", label: "Parakeet v2", language: "en", languageLabel: "English" });
+    assert.deepEqual(menuLanguages(parakeetOn).map((choice) => choice.id), ["en"], "Parakeet: English only");
+  });
+
+  test("picking an engine keeps the language when it handles it, otherwise its own first choice (no mismatch warning)", () => {
+    const hebrew = on({ language: "he" }, { language: "he", languageLabel: "Hebrew" });
+    assert.deepEqual(pickEngine(hebrew, "parakeet-tdt-0.6b-v2-int8"), { model: "parakeet-tdt-0.6b-v2-int8", language: "en" });
+    assert.deepEqual(pickEngine(on({ language: "en" }, { language: "en" }), "parakeet-tdt-0.6b-v2-int8"), { model: "parakeet-tdt-0.6b-v2-int8" });
+    assert.deepEqual(pickEngine(hebrew, "auto"), { model: "auto" });
+  });
+
+  test("the fallback line is plain words, one line: the full sentence on wide bars, a short one on phones", () => {
+    const where = { local: "Whisper Turbo", host: "dev-box" };
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "no-answer" }, where), "Soniox didn't answer, so Whisper Turbo on dev-box is finishing this");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "dropped", localFromMs: 42_000 }, where), "Soniox dropped at 0:42, so Whisper Turbo on dev-box is finishing this");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "cap" }, where), "Monthly cap reached, so Whisper Turbo on dev-box is transcribing");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "dropped", localFromMs: 42_000 }, { ...where, done: true }), "From 0:42 on, Whisper Turbo on dev-box transcribed this");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "no-answer" }, { ...where, done: true }), "Whisper Turbo on dev-box transcribed this (Soniox didn't answer)", "done without a start time says why, never 'is finishing'");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "cap" }, { ...where, done: true }), "Whisper Turbo on dev-box transcribed this (monthly cap reached)");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "no-answer" }, { local: "Whisper Turbo", host: null }), "Soniox didn't answer, so Whisper Turbo is finishing this", "no host when it runs here");
+    for (const reason of ["no-answer", "dropped", "cap"] as const) {
+      const short = fallbackWords({ provider: "Soniox", reason, localFromMs: 42_000 }, { ...where, short: true });
+      assert.ok(short.length <= 40 && !short.includes("\n"), `fits one phone line: ${short}`);
+    }
   });
 });
