@@ -3,7 +3,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Animated, Text, useWindowDimensions, View } from "react-native";
 import { base64ToBytes } from "../shared/audio.ts";
-import { cancelRpc, chunkRpc, claimRpc, fallbackRpc, finishRpc, insertedRpc, parkRpc, queueRpc, queueSubscription, retryRpc, startRpc, targetKey, transcribeOnGetRpc, warmRpc, watchSubscription, wavRpc, type DictationEventInfo, type QueueItem, type TranscribeOn } from "../shared/contracts.ts";
+import { cancelRpc, chunkRpc, claimRpc, fallbackRpc, finishRpc, insertedRpc, parkRpc, queueRpc, queueSubscription, retryRpc, startRpc, statusRpc, streamRpc, targetKey, transcribeOnGetRpc, warmRpc, watchSubscription, wavRpc, type DictationEventInfo, type QueueItem, type TranscribeOn } from "../shared/contracts.ts";
 import { chooseWhere, deviceName, findThisDevice, isRegistered, onCopiesChange, savedSetting } from "./devices";
 import { watchDeviceLine, type LineItem, type QueueApi } from "./across.ts";
 import { MergedLine } from "./merged.ts";
@@ -153,7 +153,9 @@ function sharedFor(hostId: string): Shared {
       const desktop = await desktopHost();
       const saved = await savedSetting(setting.current);
       const hostIsThisDevice = Boolean(desktop?.serverId && desktop.serverId === hostId);
-      return chooseWhere({ setting: saved, copy: findThisDevice(desktop), hostIsThisDevice, hostLabel: label.current, desktop });
+      // The host's cloud engine is on (its status names it): Auto goes to the host, the only one holding the key.
+      const hostCloud = saved === "auto" && !hostIsThisDevice && desktop ? Boolean((await api.current?.status?.({}).catch(() => null))?.cloud) : false;
+      return chooseWhere({ setting: saved, copy: findThisDevice(desktop), hostIsThisDevice, hostLabel: label.current, desktop, hostCloud });
     },
     isRegistered: (copy) => isRegistered(copy),
     onCopiesChange: (listener) => onCopiesChange(listener),
@@ -184,6 +186,7 @@ function useShared(host: { id: string; label: string }): { entry: Shared; view: 
   entry.api.current = {
     start: useRpc(startRpc), chunk: useRpc(chunkRpc), finish: useRpc(finishRpc), cancel: useRpc(cancelRpc),
     retry: useRpc(retryRpc), inserted: useRpc(insertedRpc), warm: useRpc(warmRpc), wav: useRpc(wavRpc),
+    stream: useRpc(streamRpc), status: useRpc(statusRpc),
   };
   entry.setting.current = useRpc(transcribeOnGetRpc);
   entry.label.current = useHostLabel(host);

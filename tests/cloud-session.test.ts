@@ -85,3 +85,15 @@ describe("live audio for the cloud engine", () => {
     assert.equal(h.session.view.fallback, null, "gone with the recording");
   });
 });
+
+describe("every cloud call comes from the host", () => {
+  test("Auto sends the recording to the host when the host's cloud engine is on, even with a ready Mac copy", async () => {
+    const { chooseWhere } = await import("../client/devices.ts");
+    const copy = { version: 3, device: { platform: "darwin" }, engine: { status: async () => ({ state: "ready", model: "Whisper Turbo", problem: null }) } } as never;
+    const desktop = { serverId: "mac", platform: "darwin" } as never;
+    assert.equal((await chooseWhere({ setting: "auto", copy, hostIsThisDevice: false, hostLabel: "dev-box", desktop, hostCloud: true })).where, "host");
+    assert.equal((await chooseWhere({ setting: "auto", copy, hostIsThisDevice: false, hostLabel: "dev-box", desktop, hostCloud: false })).where, "device");
+    // Chosen explicitly: this Mac, local (the Mac never calls the cloud: it has no key).
+    assert.equal((await chooseWhere({ setting: "this-device", copy, hostIsThisDevice: false, hostLabel: "dev-box", desktop, hostCloud: true })).where, "device");
+  });
+});
