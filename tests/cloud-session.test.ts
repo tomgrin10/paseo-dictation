@@ -97,3 +97,40 @@ describe("every cloud call comes from the host", () => {
     assert.equal((await chooseWhere({ setting: "this-device", copy, hostIsThisDevice: false, hostLabel: "dev-box", desktop, hostCloud: true })).where, "device");
   });
 });
+
+describe("live audio through the app's router", () => {
+  test("a host recording's live frames reach the host; the router never sends them to this Mac's copy", async () => {
+    const { Router } = await import("../client/route.ts");
+    const frames: number[] = [];
+    const host = {
+      async start({ id }: { id: string }) { return summary(id, { via: "cloud" }); },
+      async chunk({ seq }: { seq: number }) { return { seq }; },
+      async finish({ id }: { id: string }) { return summary(id, { state: "transcribing" }); },
+      async cancel({ id }: { id: string }) { return summary(id, { state: "cancelled" }); },
+      async retry({ id }: { id: string }) { return summary(id); },
+      async inserted({ id }: { id: string }) { return summary(id, { state: "done" }); },
+      async warm() { return { ok: true, problem: null }; },
+      async wav() { return { wav: "", name: "x.wav" }; },
+      async stream({ at }: { at: number }) { frames.push(at); return { ok: true }; },
+    };
+    const router = new Router({
+      host: () => host, hostLabel: () => "dev-box",
+      choose: async () => ({ where: "host" as const, copy: null, note: null }),
+      isRegistered: () => false, onCopiesChange: () => () => undefined, emit: () => undefined,
+    });
+    let feed: ((samples: Float32Array, rate: number) => void) | null = null;
+    const session = new DictationSession({
+      api: router, host: "dev-box", newId: () => "rec123456", uploadBackoffMs: () => 1,
+      async openMic(onAudio) { feed = onAudio; return { stop() {} }; },
+      mirror: { async put() {}, async drop() {}, async pending() { return []; } },
+      insert() { return true; },
+    });
+    await session.start();
+    await until(() => session.view.phase === "recording");
+    const samples = new Float32Array(16_000).fill(0.2);
+    for (let i = 0; i < samples.length; i += 4000) feed!(samples.subarray(i, i + 4000), 16_000);
+    await until(() => frames.length >= 4);
+    assert.deepEqual(frames.slice(0, 4), [0, 4000, 8000, 12000]);
+    await session.cancel();
+  });
+});
