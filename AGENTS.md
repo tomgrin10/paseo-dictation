@@ -102,6 +102,11 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   then cuts at the quietest window of the next 0.5 s, so a word's fading end stays with the word. Cut at the first quiet
   window, the next part held a scrap of the fade: not silent enough for `isSilent`, and Whisper made up text for it
   ("Thank you.", "… … …"). Tests: "a word's fading end stays with the word" in `tests/audio.test.ts`.
+- **Whisper repeat loops are cut to one copy.** Whisper sometimes repeats a phrase until its token cap ("תודה רבה.
+  תודה רבה. …"), most often when the language is forced and the speech is in another one (19 of 100 FLEURS parts
+  forced to Hebrew, 1 of 260 on auto). The worker keeps one copy of a phrase of up to 8 words repeated 4+ times in a row
+  and drops a cut-off copy at the end (`dropRepeatLoops`); 3 repeats ("no, no, no") are speech and stay. Tests:
+  "whisper repeat loops" in `tests/engine.test.ts`.
 - **Whisper text never ends in dots on their own.** Whisper fills silence with standalone dots ("The end. … … …"),
   and every Whisper part ends in silence (`padForWhisper`). The worker drops dots standing alone at the very end
   (`dropTrailingDots`); dots attached to a word or inside the text are the speaker's and stay. Any new Whisper decode
