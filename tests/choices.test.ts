@@ -121,7 +121,6 @@ describe("the bar's menu: engine and language", () => {
     assert.equal(autoEngine(on({}))?.label, "Whisper Turbo");
     const cloud = (hasKey: boolean, isDefault = true) => on({ cloud: { providers: [{ id: "acme", label: "Acme Speech", languages: ["he", "en"] }], provider: "acme", hasKey, terms: [], cap: null, engine: null, isDefault, active: hasKey && isDefault } });
     assert.equal(autoEngine(cloud(false))?.label, "Whisper Turbo", "no key: local");
-    assert.equal(autoEngine(cloud(true, false))?.label, "Whisper Turbo", "keyed but staged (not the default yet): local");
     assert.equal(autoEngine(cloud(true))?.label, "Acme Speech");
     assert.deepEqual(autoEngine(cloud(true))?.choices.map((choice) => choice.id), ["auto", "he", "en"], "the provider's own languages");
     assert.match(menuLabel(cloud(true)), /Auto, now Acme Speech/);

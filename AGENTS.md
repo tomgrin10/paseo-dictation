@@ -67,11 +67,13 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
 - **The cloud engine** (`server/dictation-core/cloud.ts`, provider-neutral). A provider is an adapter
   (`CloudProvider`: `open()` → `write`/`end`/`close`, `onText` with final + partial text, `onError`) listed in
   `server/cloud-providers.ts`; each one gets its own `NETWORK_EXCEPTIONS` row. Soniox (Q300, `server/soniox.ts`) is
-  **staged** (`CloudProvider.staged`), all in stored settings that change live, never an env var (that needs a Paseo
-  restart): no key, nothing about it shows to a person (`dictation_settings` still takes `cloudKeyFile`); key saved,
-  it runs only when picked (`engine: "cloud"`, Settings' "Engine" row: Auto / the local engine / the provider), never by default and never routes Auto;
-  `cloudDefault` (set only after Tom OKs the mixed Hebrew + English numbers) makes it the default. Tests: "staged, stage
-  1/2/3" in `tests/cloud-service.test.ts`. **No provider, no cloud anywhere**: everything a person or agent sees is built from the providers a person may see.
+  **hidden until a key is saved** (`CloudProvider.hiddenWithoutKey`), all in stored settings that change live, never an
+  env var (that needs a Paseo restart): no key, nothing about it shows to a person and nothing changes
+  (`dictation_settings` still takes `cloudKeyFile`). **Saving the key is the opt-in** (orchestrator 12-16, replacing
+  the pick-only stage and `cloudDefault`): from then on it's the default and Auto runs it ("Auto, now Soniox").
+  Going back to local is one pick and it sticks: a model picked by name (the bar menu, Settings, an agent) stores
+  `engine: "local"`; Auto (`model: "auto"`) hands it back. Its mixed Hebrew + English numbers (`SONIOX.checks`) are
+  data only and gate nothing. Tests: "a saved key makes it the default" in `tests/cloud-service.test.ts`. **No provider, no cloud anywhere**: everything a person or agent sees is built from the providers a person may see.
   With none, settings and status carry no `cloud`, Settings has no key row (`cloudKeyProvider`), `dictation_settings`
   offers no cloud fields or words (a stray one hears "No cloud speech provider is available yet"), and the bar never
   gets a note. "no adapter, no cloud anywhere" in `tests/cloud-service.test.ts` holds this. With a provider chosen and its key saved it's the default engine: the core opens a stream at `start()`, feeds it

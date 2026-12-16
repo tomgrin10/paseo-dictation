@@ -34,7 +34,7 @@ export function CloudKeyRow({ theme, compact, hostLabel }: { theme: Theme; compa
       ? `Monthly cap reached: ${local} transcribes until next month.`
       : runsCloud
       ? `Live text from ${provider.label}; ${local} takes over when it doesn't answer.`
-      : `${local} transcribes on ${hostLabel}.${cloud.isDefault ? "" : ` Auto runs it until you make ${provider.label} the default.`}`;
+      : `${local} transcribes on ${hostLabel}. Auto goes back to ${provider.label}.`;
     // The Engine row below says what runs; this row is only about the key.
     const hint = `Your key is saved on ${hostLabel}.`;
     return <View style={{ gap: 8 }}>
@@ -43,14 +43,11 @@ export function CloudKeyRow({ theme, compact, hostLabel }: { theme: Theme; compa
       </SettingsRow>
       <SettingsSelect label="Engine" hint={engineHint} value={cloud.engine ?? "auto"}
         options={[
-          { label: `${ENGINE_WORDS.auto} (now ${cloud.isDefault && !capped ? provider.label : local})`, value: "auto" as const },
+          { label: `${ENGINE_WORDS.auto} (now ${capped ? local : provider.label})`, value: "auto" as const },
           { label: local, value: "local" as const },
           { label: provider.label, value: "cloud" as const },
         ]}
         onValueChange={(value) => act(() => api.change({ engine: value === "auto" ? null : value }))} />
-      {!cloud.isDefault
-        ? <Text testID="dictation-cloud-default" accessibilityRole="button" onPress={() => act(() => api.change({ cloudDefault: true, engine: null }))} style={{ ...t.meta, alignSelf: "flex-start", marginHorizontal: 16, color: c.foreground, textDecorationLine: "underline" }}>Make {provider.label} the default</Text>
-        : null}
       {check ? <Text testID="dictation-cloud-check" style={{ ...t.meta, marginHorizontal: 16, color: check.ok ? c.statusSuccess : c.statusDanger }}>{check.message}</Text> : null}
       {problem ? <Text style={{ ...t.meta, color: c.statusDanger }}>{problem}</Text> : null}
       <CloudTerms theme={theme} compact={compact} label={provider.label} />

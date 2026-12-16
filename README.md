@@ -174,8 +174,8 @@ is ready as soon as you stop. Every recording is still saved on your host first,
 - **Paseo's own dictation** ("Use for Paseo's dictation", the phone apps too) uses the cloud engine as well.
 - **Soniox** (real-time `stt-rt-v6`, about $0.12 per hour of audio; Hebrew and English hinted, the language of each
   word tagged so mixed text reads the right way). It shows once its key is saved (`dictation_settings` from a key
-  file). Until it passes the mixed Hebrew + English check it runs only when you pick it under **Engine**;
-  **Make default** (or `cloudDefault`) makes it the default. Soniox's terms (read 2026-12-16): no audio or
+  file); saving the key makes it the default, and the bar's menu reads "Auto, now Soniox". Picking the local engine
+  by name in that menu (or under **Engine** in Settings) switches back, and it stays that way until you pick Auto. Soniox's terms (read 2026-12-16): no audio or
   transcripts kept for real-time, never used for training; only usage metadata (model, duration) is logged. The socket
   opens when you press the mic and closes right after the final words, so idle time isn't billed.
 

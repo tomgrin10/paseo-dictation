@@ -121,7 +121,7 @@ const shortName = (label: string) => label.replace(/\s*\(.*\)\s*$/, "");
 export function autoEngine(settings: DictationSettings | undefined): { label: string; choices: ModelInfo["choices"] } | null {
   if (!settings || settings.model !== null) return null;
   const model = effectiveModel(settings);
-  // A keyed cloud provider routes Auto only once it's the default (staged until then; AGENTS.md "The cloud engine").
+  // A keyed cloud provider is the default (a saved key is the opt-in), except at the monthly cap (AGENTS.md "The cloud engine").
   const cloud = settings.cloud;
   const provider = cloud?.hasKey && cloud.isDefault && !capReached(settings) ? cloud.providers.find((item) => item.id === cloud.provider) : undefined;
   if (provider) return { label: provider.label, choices: providerChoices(provider.languages, model?.choices ?? []) };
