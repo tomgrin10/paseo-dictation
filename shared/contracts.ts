@@ -182,6 +182,8 @@ export const dictationSettings = z.object({
   language: z.string().nullable(),
   mainAction: barAction,
   enterKey: barAction,
+  /** Settings shows the models under "More models" (a view choice, saved like the others). */
+  moreModels: z.boolean(),
   /** What runs: the model and language choice in effect, and where the choice came from. */
   effective: z.object({
     model: z.string().nullable(),
@@ -203,7 +205,7 @@ export const settingsGetRpc = defineRpc({ name: "dictation.settings.get", input:
 /** Each key given changes; null clears a choice (back to Paseo's setting). */
 export const settingsSetRpc = defineRpc({
   name: "dictation.settings.set",
-  input: z.object({ model: z.string().max(100).nullable().optional(), language: z.string().max(40).nullable().optional(), mainAction: barAction.optional(), enterKey: barAction.optional() }),
+  input: z.object({ model: z.string().max(100).nullable().optional(), language: z.string().max(40).nullable().optional(), mainAction: barAction.optional(), enterKey: barAction.optional(), moreModels: z.boolean().optional() }),
   output: dictationSettings,
 });
 export const modelDownloadRpc = defineRpc({ name: "dictation.model.download", input: z.object({ id: z.string().max(100) }), output: dictationSettings });

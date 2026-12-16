@@ -10,7 +10,7 @@ Press the mic, or Cmd+Alt+D (Ctrl+Alt+D), and talk. The words appear as you go; 
 
 ## Local only
 
-One shared engine runs the speech model Paseo already downloaded (Paseo's Settings → Dictation), on 4 threads. It loads on first use and unloads after 10 idle minutes. Audio never leaves your machines.
+One shared engine runs Paseo's speech model (Paseo's Settings → Dictation) or one you pick in the plugin's Settings, on 4 threads. It loads on first use and unloads after 10 idle minutes. Audio never leaves your machines.
 
 ## Agent tools
 

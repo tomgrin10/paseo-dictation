@@ -9,7 +9,7 @@ import { watchDeviceLine, type LineItem, type QueueApi } from "./across.ts";
 import { MergedLine } from "./merged.ts";
 import { Router, type HostApi, type Where } from "./route";
 import { canRecord, openMic } from "./capture";
-import { micButton } from "./placement";
+import { micButton, stackBar } from "./placement";
 import { Button, IconButton, text } from "./kit";
 import { Spinner } from "./motion";
 import { Clock, Landing, LevelDot, LiveWords, Meter, Notes, QueuedRows, Shell, useLanding, type Note } from "./bar";
@@ -18,6 +18,7 @@ import { doneFraction } from "./wave.ts";
 import { DictationSession, randomId, type SendResult, type SessionView } from "./session";
 import { clock, joinPrompt } from "./text";
 import { withAlpha, type Theme } from "./theme";
+import { BarChoices, ModelChip, useDictationSettings } from "./models";
 import { WatchLeases, type Lease } from "./watch";
 import { canSaveFiles, captureEnter, desktopHost, downloadFile, insertNearBox, mirror, paneHasAttachments, TOOLBAR_MIC, ownSetupLine, watchRailWidth, watchToolbarMic, whenOnline, whenPageHides } from "./web";
 
@@ -424,10 +425,13 @@ export function MicFooter({ theme, host, layout, agentId }: Pick<PluginChatFoote
   entry.chatStop.current = stopAndEdit;
   entry.chatTarget.current = target;
   useEffect(() => () => { if (entry.chatStop.current === stopAndEdit) entry.chatStop.current = null; });
-  useActionHandler(SEND_ACTION, stopAndSend, { scope, enabled: live && Boolean(composer) });
-  // Enter while recording sends, even with the cursor in the box (#5: caught before Paseo's box, in this pane only).
-  const latestSend = useRef(stopAndSend);
-  latestSend.current = stopAndSend;
+  // Enter does what Settings says (Send by default, like Paseo's own dictation), even with the cursor in the box
+  // (#5: caught before Paseo's box, in this pane only).
+  const choices = useDictationSettings().data;
+  const enterAction = choices?.enterKey === "edit" ? stopAndEdit : stopAndSend;
+  useActionHandler(SEND_ACTION, enterAction, { scope, enabled: live && Boolean(composer) });
+  const latestSend = useRef(enterAction);
+  latestSend.current = enterAction;
   const canSend = live && Boolean(composer);
   useEffect(() => (canSend ? captureEnter(here.current, () => latestSend.current()) : undefined), [canSend]);
   useActionHandler(TOGGLE_ACTION, () => {
@@ -450,7 +454,7 @@ export function MicFooter({ theme, host, layout, agentId }: Pick<PluginChatFoote
     <Rows entry={entry} items={items} landed={landed} theme={theme} compact={layout.compact} wav={wav} />
     {/* Phones: Paseo moves the toolbar mic into the model sheet (three taps). Here it's one tap, under the thumb,
         right above the box; the live bar takes its place while you talk, and it comes back only once that bar is gone. */}
-    <SessionBar entry={entry} view={view} where={where} wav={wav} theme={theme} layout={layout} send={composer ? stopAndSend : null} stop={stopAndEdit}
+    <SessionBar entry={entry} view={view} where={where} wav={wav} theme={theme} layout={layout} width={width} send={composer ? stopAndSend : null} stop={stopAndEdit}
       idle={!toolbarMic && view.phase === "idle" && composer ? <OneTap theme={theme} onPress={() => startFrom(entry, composer, target)} /> : null} />
 
   </View>;
@@ -461,7 +465,7 @@ export function MicFooter({ theme, host, layout, agentId }: Pick<PluginChatFoote
  * actions on the right. Each state keeps that shape, so nothing jumps: listening is live, transcribing freezes the meter
  * and inks it as parts finish, a failure tints it, and when the text lands in the box the bar fills, drops and fades.
  */
-type BarProps = { entry: Shared; view: SessionView; /** Where it runs: this Mac or the host (client/route.ts). */ where: Where; wav: (input: { id: string }) => Promise<{ wav: string; name: string }>; theme: Theme; layout: PluginComposerItemProps["layout"]; /** In the toolbar of a box with no chat footer (a new agent's). */ inline?: boolean; /** Null where there's no agent to send to yet (a new agent's box). */ send: (() => void) | null; /** Stop into the box to edit (the pencil). */ stop: () => void; /** Shown once no bar is on screen (after its landing). */ idle?: ReactNode };
+type BarProps = { entry: Shared; view: SessionView; /** Where it runs: this Mac or the host (client/route.ts). */ where: Where; wav: (input: { id: string }) => Promise<{ wav: string; name: string }>; theme: Theme; layout: PluginComposerItemProps["layout"]; /** In the toolbar of a box with no chat footer (a new agent's). */ inline?: boolean; /** Null where there's no agent to send to yet (a new agent's box). */ send: (() => void) | null; /** Stop into the box to edit (the pencil). */ stop: () => void; /** Shown once no bar is on screen (after its landing). */ idle?: ReactNode; /** The bar's width in px (the pill rail's), so a narrow pane stacks like a phone. */ width?: number };
 function SessionBar(props: BarProps) {
   const { shown, landing, motion } = useLanding(props.view);
   if (!shown) return <>{props.idle ?? null}</>;
@@ -471,21 +475,27 @@ function SessionBar(props: BarProps) {
   return <View style={{ paddingBottom: 8, width: "100%" }}>{body}</View>;
 }
 
-function BarBody({ entry, view, where, wav, theme, layout, inline = false, send, stop, landing, motion }: BarProps & { landing: "inserted" | "cancelled" | null; motion: Animated.Value }) {
+function BarBody({ entry, view, where, wav, theme, layout, inline = false, width = Infinity, send, stop, landing, motion }: BarProps & { landing: "inserted" | "cancelled" | null; motion: Animated.Value }) {
   const session = entry.session;
   const c = theme.colors;
   const t = text(c);
   const compact = layout.compact;
   const bars = inline ? (compact ? 12 : 20) : compact ? 18 : 36;
   const watch = !landing && view.id && !where.onDevice && view.phase !== "idle" && view.phase !== "error" ? <SharedWatch entry={entry} id={view.id} /> : null;
-  // PR B's model and language control sits here, between the words and the actions.
-  const slot = null;
+  // The model and language in use, between the words and the actions; it opens the choices row above the bar.
+  const settings = useDictationSettings();
+  const [choosing, setChoosing] = useState(false);
+  const slot = landing || inline ? null : <ModelChip theme={theme} settings={settings.data} compact={compact} open={choosing} onPress={() => setChoosing(!choosing)} />;
+  const panel = choosing && !landing && (view.phase === "recording" || view.phase === "starting" || view.phase === "transcribing")
+    ? <BarChoices theme={theme} api={settings} compact={compact} onClose={() => setChoosing(false)} /> : null;
+  const main = settings.data?.mainAction ?? "send";
+  const enter = settings.data?.enterKey ?? "send";
 
   if (view.phase === "starting" || view.phase === "recording") {
     const live = view.phase === "recording" && !landing;
     const offline = (view as SessionView & Mobile).offline;
     // Phones get two lines: what you're saying on top, the actions under your thumb (44pt each).
-    const stacked = compact && !inline;
+    const stacked = stackBar({ compact, inline, width });
     // Where it runs, unless a note already says so (the note names the host).
     const place = where.note ? null : <Text numberOfLines={1} style={{ ...t.meta, color: c.foregroundMuted, flexShrink: 0.05, minWidth: 0 }}>{`on ${where.label}`}</Text>;
     const line = <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 8 : 10, minHeight: stacked ? 36 : undefined, flex: stacked ? undefined : 1, minWidth: 0 }}>
@@ -498,18 +508,24 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, send,
         <LiveWords theme={theme} value={offline ? OFFLINE : view.message ?? view.text} max={inline || compact ? 40 : 96} placeholder={where.note ?? (view.phase === "starting" ? "Starting the mic…" : "Listening…")} />
       </View>
     </View>;
+    // Which one is the big button, and which one Enter presses, are in Settings; Send by default, like Paseo's own.
     const actions = send
-      ? <>
-        <IconButton icon="Pencil" label="Stop and insert the text to edit" onPress={stop} theme={theme} compact={compact} />
-        <Button title="Send" icon="ArrowUp" kind="primary" small inRow compact={compact} trailing="↵" onPress={send} theme={theme} accessibilityLabel="Stop and send" />
-      </>
+      ? main === "send"
+        ? <>
+          <IconButton icon="Pencil" label="Stop and insert the text to edit" onPress={stop} theme={theme} compact={compact} />
+          <Button title="Send" icon="ArrowUp" kind="primary" small inRow compact={compact} trailing={enter === "send" ? "↵" : undefined} onPress={send} theme={theme} accessibilityLabel="Stop and send" />
+        </>
+        : <>
+          <IconButton icon="ArrowUp" label="Stop and send" onPress={send} theme={theme} compact={compact} />
+          <Button title="Edit" icon="Pencil" kind="primary" small inRow compact={compact} trailing={enter === "edit" ? "↵" : undefined} onPress={stop} theme={theme} accessibilityLabel="Stop and insert the text to edit" />
+        </>
       : <Button title="Insert" icon="Pencil" kind="primary" small inRow compact={compact} onPress={stop} theme={theme} accessibilityLabel="Stop and insert the text to edit" />;
     const cancel = <IconButton icon="X" label="Cancel dictation" onPress={() => void session.cancel()} theme={theme} compact={compact} />;
-    return <>{watch}<Landing motion={motion} landing={landing}><Shell theme={theme} tone="live" level={live ? view.level : 0} compact={compact} stacked={stacked}>
+    return <>{watch}{panel}<Landing motion={motion} landing={landing}><Shell theme={theme} tone="live" level={live ? view.level : 0} compact={compact} stacked={stacked}>
       {line}
-      {slot}
+      {stacked ? null : slot}
       {stacked
-        ? <View style={{ flexDirection: "row", alignItems: "center", marginLeft: -12 }}>{cancel}<View style={{ flex: 1, minWidth: 0, paddingHorizontal: 4 }}>{place}</View>{actions}</View>
+        ? <View style={{ flexDirection: "row", alignItems: "center", marginLeft: -12 }}>{cancel}<View style={{ flex: 1, minWidth: 0, paddingHorizontal: 4 }}>{place}</View>{slot ?? null}{actions}</View>
         : <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>{cancel}{actions}</View>}
     </Shell></Landing></>;
   }
@@ -519,7 +535,7 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, send,
     const fill = landed ? 1 : doneFraction(view.parts, view.pending);
     const left = view.pending > 1 ? ` · ${view.pending} parts left` : "";
     const words = landed ? (view.sending ? "Sent" : "In the message box") : view.ended ?? (view.offline ? OFFLINE : !view.saved ? "Saving your recording…" : where.note ?? (view.sending ? `Transcribing on ${where.label}, then it sends${left}` : `Transcribing on ${where.label}${left}`));
-    return <>{watch}<Landing motion={motion} landing={landing}><Shell theme={theme} tone="working" compact={compact}>
+    return <>{watch}{panel}<Landing motion={motion} landing={landing}><Shell theme={theme} tone="working" compact={compact}>
       <View style={{ width: 16, alignItems: "center" }}>{landed ? <Icon name={view.sending ? "ArrowUp" : "Check"} size={14} color={c.foreground} /> : <Spinner color={c.foregroundMuted} size={12} label="Transcribing" />}</View>
       <View accessibilityRole="progressbar" accessibilityLabel="Transcribed" accessibilityValue={{ min: 0, max: 100, now: Math.round(fill * 100) }}>
         <Meter theme={theme} levels={view.levels} count={bars} tone="working" fill={fill} />

@@ -1,16 +1,19 @@
 import { useRpc, type PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { copyText, Icon, SettingsRow, SettingsSection } from "@getpaseo/plugin/client/ui";
+import { copyText, Icon, SettingsRow, SettingsSection, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { base64ToBytes } from "../shared/audio.ts";
-import { listRpc, removeRpc, retryRpc, statusRpc, wavRpc, type EngineStatusInfo, type RecordingSummary } from "../shared/contracts.ts";
+import { listRpc, removeRpc, retryRpc, statusRpc, transcribeOnGetRpc, transcribeOnSetRpc, wavRpc, type EngineStatusInfo, type RecordingSummary, type TranscribeOn } from "../shared/contracts.ts";
 import { canRecord } from "./capture";
 import { deviceName, findThisDevice, movedLeftovers, onCopiesChange, type DeviceEngine, type RegisteredCopy } from "./devices";
 import { Button, errorText, text } from "./kit";
 import { raised, tabular, type Theme } from "./theme";
+import { canSaveFiles, desktopHost, downloadFile, isWeb } from "./web";
+import { ModelSettings } from "./models";
+import { transcribeOnRow } from "./choices";
+import type { DesktopHost } from "./devices";
 import { PaseoDictationRow } from "./paseo-dictation-row";
-import { canSaveFiles, desktopHost, downloadFile } from "./web";
 
 const STATE: Record<RecordingSummary["state"], { label: string; icon: string; tone: "muted" | "warning" | "danger" | "fg" }> = {
   recording: { label: "Interrupted", icon: "CirclePause", tone: "warning" },
@@ -32,11 +35,10 @@ const mb = (bytes: number | null) => (bytes ? `${Math.round(bytes / 1_048_576)} 
 export function engineLine(status: EngineStatusInfo | undefined): string {
   if (!status) return "Loading…";
   if (status.problem) return status.problem;
-  const model = status.model ?? "The model";
   switch (status.state) {
-    case "ready": return `${model} is loaded (${mb(status.rssBytes)}). It's unloaded after 10 minutes without dictation.`;
-    case "loading": return `Loading ${model}…`;
-    default: return `${model}, from Paseo's dictation setting. It loads when you press the mic.`;
+    case "ready": return `Loaded (${mb(status.rssBytes)}). It's unloaded after 10 minutes without dictation.`;
+    case "loading": return "Loading…";
+    default: return "Loads when you press the mic.";
   }
 }
 
@@ -96,6 +98,27 @@ function useThisDeviceCopy(hostId: string): RegisteredCopy | null {
   return copy;
 }
 
+/** The desktop app's own host, or null on a phone or in a browser. */
+function useDesktop(): DesktopHost | null | undefined {
+  const [desktop, setDesktop] = useState<DesktopHost | null | undefined>(undefined);
+  useEffect(() => { let live = true; void desktopHost().then((found) => { if (live) setDesktop(found); }); return () => { live = false; }; }, []);
+  return desktop;
+}
+
+/** #7's "Transcribe on" for this host's message boxes: Auto, this computer, or the host by its label. */
+function TranscribeOnRow({ hostId, hostLabel, installed }: { hostId: string; hostLabel: string; installed: boolean }) {
+  const desktop = useDesktop();
+  const get = useRpc(transcribeOnGetRpc);
+  const set = useRpc(transcribeOnSetRpc);
+  const saved = useQuery({ queryKey: ["dictation", "transcribe-on", hostId], queryFn: () => get({}) });
+  const [value, setValue] = useState<TranscribeOn | null>(null);
+  const row = transcribeOnRow({ desktopPlatform: desktop?.platform ?? null, hostIsThisDevice: desktop?.serverId === hostId, hostLabel, installed });
+  if (!row || !saved.data) return null;
+  const current = value ?? saved.data.transcribeOn;
+  return <SettingsSelect label="Transcribe on" hint={row.hint(current)} value={current} options={row.options}
+    onValueChange={(next) => { setValue(next as TranscribeOn); void set({ transcribeOn: next as TranscribeOn }).then(() => saved.refetch(), () => setValue(null)); }} />;
+}
+
 export function SettingsScreen({ theme, host, layout }: PluginSurfaceProps) {
   const t = text(theme.colors);
   const list = useRpc(listRpc);
@@ -125,6 +148,8 @@ export function SettingsScreen({ theme, host, layout }: PluginSurfaceProps) {
   return <View style={{ gap: 20 }}>
     <SettingsSection title="Engine">
       <SettingsRow label={engine.data?.model ?? "Local speech model"} hint={engine.error ? errorText(engine.error) : engineLine(engine.data)} />
+      <ModelSettings theme={theme} compact={layout.compact} />
+      <TranscribeOnRow hostId={host.id} hostLabel={host.label} installed={Boolean(device)} />
       <SettingsRow label="On this device" hint={canRecord() ? "The mic is in the message box. Press it, or Cmd+Alt+D (Ctrl+Alt+D), to dictate; Esc cancels. You can change the keys in Settings → Shortcuts." : "This app doesn't give plugins the microphone yet. Turn on \"Use for Paseo's dictation\" below and Paseo's own mic uses this engine."} />
       <PaseoDictationRow />
     </SettingsSection>

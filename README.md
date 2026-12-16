@@ -15,6 +15,9 @@ When you're done, like Paseo's own dictation:
 - **Send** (or Enter) sends the message as soon as the last words are transcribed, after anything you'd already typed.
 - **The pencil** (or Cmd+Alt+D again) puts the text in the message box instead, so you can edit it before you send.
 
+Prefer to edit first? In Settings → Plugins → Dictation, make the pencil the main button, and choose what Enter does
+while you dictate.
+
 Every few seconds of audio is saved on your host before it's transcribed, so a busy machine or a crash means "still
 transcribing", not "lost". If a send fails, the text goes in the message box instead. If the box has attachments,
 Send adds the text to the box with them and you press Enter: a plugin can't send attachments yet.
@@ -25,8 +28,8 @@ Send adds the text to the box with them and you press Enter: a plugin can't send
 paseo plugin install npm:paseo-dictation
 ```
 
-You need Paseo 0.21 or later. The plugin uses a local speech model you already downloaded in Paseo's Settings, under
-Dictation, so there's no second copy. To use a different one, pick it in Settings → Plugins → Dictation (see
+You need Paseo 0.21 or later. The plugin starts with the local speech model you downloaded in Paseo's Settings,
+under Dictation, so there's no second copy. Or pick another in Settings → Plugins → Dictation (see
 [Models and languages](#models-and-languages)).
 
 ### Transcribe on your Mac
@@ -41,10 +44,11 @@ Paseo; it never goes over the network to the other host.
 
 - **Auto** (the default): on your Mac when its Paseo has Dictation and a speech model ready, otherwise on dev-box.
 - **This Mac**: on your Mac. When it can't, the bar says why in plain words and dev-box does it.
-
-On a phone or in a browser there's no Mac to use, so dictation runs on dev-box whatever you chose, and nothing
-mentions your Mac.
 - **dev-box**: always on the workspace's host.
+
+Change it in Settings → Dictation, in the desktop app, or ask an agent (`dictation_transcribe_on`). On a phone or in a
+browser there's no Mac to use, so dictation runs on dev-box whatever you chose, the row isn't shown, and nothing
+mentions your Mac.
 
 If your Mac's copy goes away mid-recording (a reload, sleep, an uninstall), the rest of the recording finishes on the
 host with every part, so nothing is lost. Settings → Dictation lists the recordings from both places, and Retry,
@@ -83,7 +87,8 @@ cancels.
 ## Models and languages
 
 Settings → Plugins → Dictation lists the models the plugin can run, with their size, the languages each one handles,
-and whether it's downloaded.
+and whether it's downloaded. The ones you can use now (and Hebrew (ivrit.ai), for Hebrew + English) come first; the
+rest are under More models, which stays open or closed the way you left it.
 
 - **Pick a model.** Your pick overrides Paseo's dictation setting for this plugin; until you pick one, it uses Paseo's.
   A model Paseo already downloaded is used where it is. Any other model downloads into the plugin's own folder. You see
@@ -93,6 +98,8 @@ and whether it's downloaded.
   English, ...) or detects the language by itself. It can't be told "Hebrew or English": with two languages, it
   detects. Naming the language matters: when Whisper detects on its own, it can drop or translate one language when
   you mix two. A model that doesn't understand your language says so (Parakeet v2 is English only).
+- **From the live bar.** While you dictate, the bar shows the model and language in use (on a phone, the language).
+  Tap it to switch either one for what you say next.
 - **One model in memory.** When you switch, whatever's already being transcribed finishes on the old model, the old one
   unloads, then the new one loads. Nothing you recorded is lost.
 

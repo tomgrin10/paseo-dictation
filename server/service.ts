@@ -63,6 +63,7 @@ export interface DictationServiceOptions {
 interface Choices extends PluginChoice {
   mainAction: BarAction;
   enterKey: BarAction;
+  moreModels: boolean;
 }
 
 export class DictationService {
@@ -79,7 +80,7 @@ export class DictationService {
   readonly downloads: Downloader;
   readonly catalog: CatalogEntry[];
   /** Read from settings.json at start and kept current by every change, so the engine reads it without a disk hit. */
-  private choices: Choices = { mainAction: "send", enterKey: "send" };
+  private choices: Choices = { mainAction: "send", enterKey: "send", moreModels: false };
 
   private readonly options: DictationServiceOptions;
   readonly link: PaseoLink;
@@ -262,6 +263,7 @@ export class DictationService {
       language: this.choices.language ?? null,
       mainAction: this.choices.mainAction,
       enterKey: this.choices.enterKey,
+      moreModels: this.choices.moreModels,
       effective: {
         model: resolved.spec?.id ?? null,
         label: resolved.spec?.label ?? null,
@@ -281,7 +283,7 @@ export class DictationService {
    * Changes this plugin's choices (null clears one, back to Paseo's setting). A model or language change switches the
    * engine now when it's loaded: parts it already has finish on the old model, which unloads before the new one loads.
    */
-  async setDictationSettings(patch: { model?: string | null; language?: string | null; mainAction?: BarAction; enterKey?: BarAction }, by = "settings"): Promise<DictationSettings> {
+  async setDictationSettings(patch: { model?: string | null; language?: string | null; mainAction?: BarAction; enterKey?: BarAction; moreModels?: boolean }, by = "settings"): Promise<DictationSettings> {
     if (patch.model && !catalogEntry(patch.model, this.catalog)) throw new Error(`"${patch.model}" isn't a model this plugin lists. dictation_models lists them.`);
     if (patch.language && !this.catalog.some((entry) => entry.choices.some((item) => item.id === patch.language))) throw new Error(`"${patch.language}" isn't a language choice any model offers.`);
     const saved = await this.settings.update({
@@ -289,6 +291,7 @@ export class DictationService {
       ...(patch.language !== undefined ? { language: patch.language ?? undefined } : {}),
       ...(patch.mainAction ? { mainAction: barAction.parse(patch.mainAction) } : {}),
       ...(patch.enterKey ? { enterKey: barAction.parse(patch.enterKey) } : {}),
+      ...(typeof patch.moreModels === "boolean" ? { moreModels: patch.moreModels } : {}),
     });
     const before = JSON.stringify([this.choices.model, this.choices.language]);
     this.choices = parseChoices(saved);
@@ -389,7 +392,7 @@ export function parseChoices(values: Record<string, unknown>): Choices {
   const action = (value: unknown): BarAction => (value === "edit" ? "edit" : "send");
   const model = text(values.model);
   const language = text(values.language);
-  return { ...(model ? { model } : {}), ...(language ? { language } : {}), mainAction: action(values.mainAction), enterKey: action(values.enterKey) };
+  return { ...(model ? { model } : {}), ...(language ? { language } : {}), mainAction: action(values.mainAction), enterKey: action(values.enterKey), moreModels: values.moreModels === true };
 }
 
 export { megabytes };
