@@ -310,6 +310,34 @@ describe("whisper dots over silence", () => {
   });
 });
 
+// Whisper sometimes gets stuck repeating a phrase until its token cap: 19 of 100 FLEURS parts with the language forced
+// to Hebrew (mostly English speech), 1 of 260 on auto. Seen in a render as "תודה רבה" over and over. A loop runs 7+
+// times; no reference text repeated a phrase even twice.
+describe("whisper repeat loops", () => {
+  async function whisperSays(text: string) {
+    const modelDir = join(dir, "loop-model");
+    await mkdir(modelDir, { recursive: true });
+    await writeFile(join(modelDir, "tokens.txt"), `${Buffer.from(text).toString("base64")} 0\n`);
+    const fake = join(dir, "fake-sherpa-tokens.cjs");
+    await writeFile(fake, FAKE_SHERPA_TOKENS);
+    const whisperSpec = { id: "whisper-turbo", label: "Whisper Turbo", family: "whisper" as const, dir: modelDir, files: { encoder: "e", decoder: "d", tokens: "tokens.txt" } };
+    const engine = createWorkerEngine({ dir: join(dir, "loop-data"), target: () => ({ spec: whisperSpec, language: "he", sherpa: fake }) });
+    try { return await engine.transcribe(new Uint8Array(3200)); } finally { engine.unload(); }
+  }
+
+  test("a phrase repeated 4 or more times in a row is kept once", async () => {
+    assert.equal(await whisperSays(" שלום. תודה רבה. תודה רבה. תודה רבה. תודה רבה. תודה רבה. תודה רבה."), " שלום. תודה רבה.");
+    assert.equal(await whisperSays(" the day, the day, the day, the day, the day, and then"), " the day, and then");
+    assert.equal(await whisperSays(" go go go go go go go go"), " go");
+    assert.equal(await whisperSays(" הפהבי שבווי. הפהבי שבווי. הפהבי שבווי. הפהבי שבווי. הפהבי שב"), " הפהבי שבווי.", "a copy cut off by the token cap goes too");
+  });
+
+  test("speech that repeats a few times stays", async () => {
+    assert.equal(await whisperSays(" no, no, no, I said no"), " no, no, no, I said no");
+    assert.equal(await whisperSays(" very very very good"), " very very very good");
+  });
+});
+
 describe("model choice", () => {
   const home = "/home/user/.paseo";
   const all = () => true;
