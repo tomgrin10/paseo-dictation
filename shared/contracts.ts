@@ -14,7 +14,7 @@ export const recordingState = z.enum(["recording", "transcribing", "done", "fail
 export type RecordingStateName = z.infer<typeof recordingState>;
 
 /** Why a recording (or its rest) went to the local model: the provider, the reason, and where it took over. */
-export const cloudFallback = z.object({ provider: z.string(), reason: z.enum(["no-answer", "dropped", "cap"]), localFromMs: z.number().optional() });
+export const cloudFallback = z.object({ provider: z.string(), reason: z.enum(["no-answer", "dropped", "cap", "empty"]), localFromMs: z.number().optional() });
 export type CloudFallbackInfo = z.infer<typeof cloudFallback>;
 
 export const recordingSummary = z.object({

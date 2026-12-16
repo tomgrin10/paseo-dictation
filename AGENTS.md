@@ -94,6 +94,9 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   its languages read only `barEngine` (`client/choices.ts`), which is `now`, or the local model while `cloudFallback`
   says it stands in. Never the stored pick: `now.via` and every recording's `via` agree (tests/cloud-service.test.ts
   runs every state, including the pre-#43 one).
+  **Never an empty done for audio**: a cloud answer with no words for a recording that has audio is a fallback
+  (`reason: "empty"`), and the local model listens to every part; only its silence ends a recording done and empty
+  (12-16: 9 s of quiet speech came back from Soniox as nothing).
   same core, so they use it too. **The key** lives in `<PASEO_HOME>/dictation/cloud/<provider>.key` (0600, folder
   0700, `server/cloud-keys.ts`), is read only to open a stream, and is never in settings, status, RPC output, the audit
   line, a log or an error; agents set it from a key file (`dictation_settings` `cloudKeyFile`), never as text. Saving runs the provider's

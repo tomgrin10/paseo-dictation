@@ -309,6 +309,38 @@ describe("Soniox in the service", () => {
     await check("keyed, at the monthly cap");
   });
 
+  test("never an empty done for audio: an empty cloud answer goes to the local model, and only its silence is empty", async () => {
+    // 12-16, Tom on beta.9: 9 s of quiet speech, Soniox answered "", and the recording ended done with no text.
+    await service.setCloudKey("fake", KEY, "settings");
+    cloud.silent = true;
+    const go = async (id: string, byte: number) => {
+      const rec = await service.core.start({ id });
+      assert.equal(service.core.get(rec.id)!.via, "cloud");
+      await service.core.addChunk(rec.id, 0, new Uint8Array(3200).fill(byte));
+      await service.core.finish(rec.id, 1);
+      await until(() => service.core.get(rec.id)!.state === "done", "done");
+      return service.core.get(rec.id)!;
+    };
+    const heard = await go("empty-one", 3);
+    assert.equal(heard.text, "local3", "the local model's words, not the cloud's nothing");
+    assert.equal(heard.via, undefined);
+    assert.deepEqual(heard.cloudFallback, { provider: "Invented Cloud", reason: "empty" });
+    assert.equal(heard.note, "Invented Cloud heard no words; local now");
+    // Real silence: the local model hears nothing too, and then an empty done is the truth.
+    await service.stop();
+    service = new DictationService({ home, serveSocket: false, providers: [cloud], log: (line) => logs.push(line), engine: { transcribe: async () => { localCalls++; return ""; } } });
+    await service.start();
+    const before = localCalls;
+    const quiet = await go("empty-two", 4);
+    assert.equal(quiet.text, "");
+    assert.equal(localCalls, before + 1, "the local model listened once");
+    // Words from the cloud: no second listen.
+    cloud.silent = false;
+    const spoken = await go("words-spoken", 1);
+    assert.equal(spoken.text, "kettle");
+    assert.equal(localCalls, before + 1);
+  });
+
   test("a monthly spend cap, off by default: at the cap the local model transcribes and the bar says why", async () => {
     let spent = 4.99;
     service.monthSpend = async () => spent;

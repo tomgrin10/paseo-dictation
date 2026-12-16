@@ -437,6 +437,9 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
   }
 
   function heardAll(rec: Recording, live: Live, text: string) {
+    // No words for audio it was sent: never an empty done for speech (12-16). The local model listens to every part;
+    // only if it hears nothing too is the recording empty.
+    if (!text.trim() && rec.chunks.some((chunk) => chunk.bytes > 0)) { fallBack(live.id, "empty"); return; }
     closeLive(live.id, "ok");
     const ordered = [...rec.chunks].sort((a, b) => a.seq - b.seq);
     ordered.forEach((chunk, index) => { chunk.state = "done"; chunk.text = index === 0 ? text.trim() : ""; chunk.attempts++; delete chunk.error; });
@@ -479,17 +482,17 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
    * The cloud engine stopped (refused, dropped, no answer). Its final words for whole parts stay; the parts after go
    * to the local model, so the text is stitched in order and nothing is lost. The bar says where it dropped.
    */
-  function fallBack(id: string) {
+  function fallBack(id: string, why?: "empty") {
     const live = lives.get(id);
     if (!live) return;
     closeLive(id, "fallback");
     const rec = recordings.get(id);
     if (!rec || rec.state === "cancelled") return;
     // Never the provider's words or the error: they can carry text or the key.
-    log(`recording ${id}: the cloud engine stopped; the local model takes over`);
+    log(`recording ${id}: ${why === "empty" ? "the cloud engine heard no words" : "the cloud engine stopped"}; the local model takes over`);
     delete rec.via;
     const ordered = [...rec.chunks].sort((a, b) => a.seq - b.seq);
-    const lastFinal = live.finalTokens.at(-1)?.endMs ?? 0;
+    const lastFinal = why === "empty" ? -Infinity : live.finalTokens.at(-1)?.endMs ?? 0;
     let at = 0, keep = -1, keptMs = 0;
     for (const [index, chunk] of ordered.entries()) {
       if (chunk.seq !== index) break;
@@ -504,7 +507,7 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
     }
     const label = options.live?.label?.();
     // Short enough for one phone line (NOTE_MAX with a short label like "Soniox"): which part is local, and why.
-    setFallback(rec, keep >= 0 ? { provider: label ?? UNNAMED, reason: "dropped", localFromMs: Math.round(keptMs) } : { provider: label ?? UNNAMED, reason: "no-answer" });
+    setFallback(rec, keep >= 0 ? { provider: label ?? UNNAMED, reason: "dropped", localFromMs: Math.round(keptMs) } : { provider: label ?? UNNAMED, reason: why ?? "no-answer" });
     settle(rec);
     void save(rec).catch((error) => log(`save ${rec.id}: ${error.message}`)).then(() => emit(rec));
     for (const chunk of rec.chunks) if (chunk.state === "pending") enqueue(id, chunk.seq);

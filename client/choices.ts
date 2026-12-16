@@ -217,15 +217,15 @@ export type EngineFallback = CloudFallbackInfo;
 export function fallbackWords(fallback: EngineFallback, where: { local: string; host: string | null; short?: boolean; done?: boolean }): string {
   const at = fallback.localFromMs !== undefined ? clockWords(fallback.localFromMs) : null;
   const local = where.host ? `${where.local} on ${where.host}` : where.local;
-  if (where.done) return at ? `From ${at} on, ${local} transcribed this` : `${local} transcribed this (${fallback.reason === "cap" ? "monthly cap reached" : `${fallback.provider} didn't answer`})`;
+  if (where.done) return at ? `From ${at} on, ${local} transcribed this` : `${local} transcribed this (${fallback.reason === "cap" ? "monthly cap reached" : fallback.reason === "empty" ? `${fallback.provider} heard no words` : `${fallback.provider} didn't answer`})`;
   if (where.short) {
     const short = shortName(where.local);
     if (fallback.reason === "cap") return `Cap reached; ${short} now`;
     // One phone line holds about 33 characters (NOTE_MAX): "didn't answer" pushed "now" off a 390 px phone.
-    return `${fallback.provider} ${fallback.reason === "dropped" ? "dropped" : "down"}; ${short} now`;
+    return `${fallback.provider} ${fallback.reason === "dropped" ? "dropped" : fallback.reason === "empty" ? "silent" : "down"}; ${short} now`;
   }
   if (fallback.reason === "cap") return `Monthly cap reached, so ${local} is transcribing`;
-  const why = fallback.reason === "dropped" ? `dropped${at ? ` at ${at}` : ""}` : "didn't answer";
+  const why = fallback.reason === "dropped" ? `dropped${at ? ` at ${at}` : ""}` : fallback.reason === "empty" ? "heard no words" : "didn't answer";
   return `${fallback.provider} ${why}, so ${local} is finishing this`;
 }
 

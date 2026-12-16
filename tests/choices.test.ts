@@ -181,7 +181,11 @@ describe("the bar's menu: engine and language", () => {
     assert.equal(fallbackWords({ provider: "Soniox", reason: "no-answer" }, { local: "Whisper Turbo", host: null }), "Soniox didn't answer, so Whisper Turbo is finishing this", "no host when it runs here");
     assert.equal(fallbackWords({ provider: "Soniox", reason: "no-answer" }, { ...where, short: true }), "Soniox down; Whisper Turbo now");
     assert.equal(fallbackWords({ provider: "Soniox", reason: "dropped", localFromMs: 42_000 }, { ...where, short: true }), "Soniox dropped; Whisper Turbo now");
-    for (const reason of ["no-answer", "dropped", "cap"] as const) {
+    // An empty answer for audio (12-16: 9 s of quiet speech came back as nothing): the local model has another listen.
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "empty" }, where), "Soniox heard no words, so Whisper Turbo on dev-box is finishing this");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "empty" }, { ...where, done: true }), "Whisper Turbo on dev-box transcribed this (Soniox heard no words)");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "empty" }, { ...where, short: true }), "Soniox silent; Whisper Turbo now");
+    for (const reason of ["no-answer", "dropped", "cap", "empty"] as const) {
       const short = fallbackWords({ provider: "Soniox", reason, localFromMs: 42_000 }, { ...where, short: true });
       assert.ok(short.length <= NOTE_MAX && !short.includes("\n"), `fits one phone line (NOTE_MAX; at 40 the 12-16 phone render cut "now" off): ${short}`);
     }
