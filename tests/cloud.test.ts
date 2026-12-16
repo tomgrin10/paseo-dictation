@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
-import { FALLBACK_NOTE, type LiveEngine } from "../server/dictation-core/cloud.ts";
+import { FALLBACK_NOTE, type LiveEngine, type UsageLine } from "../server/dictation-core/cloud.ts";
 import { fakeCloud, type FakeCloud } from "../server/dictation-core/fake-cloud.ts";
 import { createDictationCore, type DictationCore, type DictationEvent, type Engine } from "../server/dictation-core/index.ts";
 
@@ -36,13 +36,15 @@ let core: DictationCore;
 let cloud: FakeCloud;
 let local: ReturnType<typeof localEngine>;
 const logs: string[] = [];
-const make = (live: LiveEngine | undefined) => createDictationCore({ root: dir, engine: local, live, backoffMs: () => 1, maxAttempts: 2, log: (line) => logs.push(line) });
+const usage: UsageLine[] = [];
+const make = (live: LiveEngine | undefined) => createDictationCore({ root: dir, engine: local, live, backoffMs: () => 1, maxAttempts: 2, log: (line) => logs.push(line), onUsage: (line) => usage.push(line) });
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "dictation-cloud-"));
   cloud = fakeCloud();
   local = localEngine();
   logs.length = 0;
+  usage.length = 0;
 });
 afterEach(async () => {
   await core?.close();
@@ -70,6 +72,9 @@ describe("the cloud engine", () => {
     assert.equal(cloud.opened[0]!.writes.length, 3);
     assert.deepEqual(local.calls, [], "the local model never ran");
     assert.equal(core.get(rec.id)!.note, undefined, "no note when the cloud answered");
+    await until(() => usage.length === 1, "one usage line");
+    assert.deepEqual({ ...usage[0], at: "", seconds: 0 }, { v: 1, id: rec.id, provider: "fake", model: "invented-1", kind: "dictation", outcome: "ok", at: "", seconds: 0, source: "metered" });
+    assert.ok(usage[0]!.seconds >= 0 && usage[0]!.seconds < 60);
   });
 
   test("parts alone (no live frames: the endpoint, the socket) stream in order, even when they arrive out of order", async () => {
@@ -97,6 +102,8 @@ describe("the cloud engine", () => {
     assert.equal(core.get(rec.id)!.note, FALLBACK_NOTE);
     assert.ok(events.some((event) => event.note === FALLBACK_NOTE), "the bar hears about it");
     assert.ok(cloud.opened[0]!.closed, "the stream is closed");
+    await until(() => usage.length === 1, "a dropped stream still bills what it streamed");
+    assert.equal(usage[0]!.outcome, "fallback");
   });
 
   test("a provider that refuses to connect falls back", async () => {
@@ -108,6 +115,8 @@ describe("the cloud engine", () => {
     await until(() => core.get(rec.id)!.state === "done", "done");
     assert.equal(core.get(rec.id)!.text, "local6");
     assert.equal(core.get(rec.id)!.note, FALLBACK_NOTE);
+    await tick();
+    assert.equal(usage.length, 0, "a stream that never opened bills nothing");
   });
 
   test("no final text in time after the last audio: the local model takes over (slow is never failed)", async () => {

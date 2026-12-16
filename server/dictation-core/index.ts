@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isSilent, pcm16ToWav } from "../../shared/audio.ts";
-import { END_TIMEOUT_MS, FALLBACK_NOTE, type CloudStream, type LiveEngine } from "./cloud.ts";
+import { END_TIMEOUT_MS, FALLBACK_NOTE, type CloudStream, type LiveEngine, type UsageLine } from "./cloud.ts";
 import { lineOrder, queueItems, type Claim, type QueueFallback, type QueueIntent, type QueueItem } from "./queue.ts";
 
 export type { QueueFallback, QueueIntent, QueueItem, QueueState } from "./queue.ts";
@@ -80,6 +80,8 @@ export interface DictationCoreOptions {
   engine: Engine;
   /** The cloud engine, when one is set up (cloud.ts): it streams each new recording, and the local model is its fallback. */
   live?: LiveEngine;
+  /** One line per closed cloud stream (what it used), for the cost page and the spend cap. */
+  onUsage?: (line: UsageLine) => void;
   now?: () => number;
   /** Wait before retry number `attempt` (1-based). */
   backoffMs?: (attempt: number) => number;
@@ -107,6 +109,9 @@ interface Live {
   /** Writes and the end, in order. */
   chain: Promise<void>;
   ending: boolean;
+  /** When the stream was opened (the metered seconds count from here), and what it's for. */
+  openedAt: number;
+  kind: UsageLine["kind"];
 }
 
 export const RETENTION_MS = 24 * 3_600_000;
@@ -331,7 +336,7 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
       stream = Promise.reject(new Error("open failed"));
     }
     if (!stream) return;
-    const live: Live = { id: rec.id, stream, final: "", partial: "", fed: 0, held: new Map(), parts: new Map(), chain: Promise.resolve(), ending: false };
+    const live: Live = { id: rec.id, stream, final: "", partial: "", fed: 0, held: new Map(), parts: new Map(), chain: Promise.resolve(), ending: false, openedAt: Date.now(), kind: "dictation" };
     stream.catch(() => fallBack(rec.id));
     lives.set(rec.id, live);
     rec.via = "cloud";
@@ -402,24 +407,48 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
   }
 
   function heardAll(rec: Recording, live: Live, text: string) {
-    closeLive(live.id);
+    closeLive(live.id, "ok");
     const ordered = [...rec.chunks].sort((a, b) => a.seq - b.seq);
     ordered.forEach((chunk, index) => { chunk.state = "done"; chunk.text = index === 0 ? text.trim() : ""; chunk.attempts++; delete chunk.error; });
     settle(rec);
     void save(rec).catch((error) => log(`save ${rec.id}: ${error.message}`)).then(() => emit(rec));
   }
 
-  function closeLive(id: string) {
+  /** Closes a recording's stream and reports what it used (a stream that never opened used nothing). */
+  function closeLive(id: string, outcome: UsageLine["outcome"] = "ok") {
     const live = lives.get(id);
     if (!live) return;
     lives.delete(id);
-    void live.stream.then((stream) => stream.close(), () => undefined);
+    void live.stream.then((stream) => {
+      stream.close();
+      report(live, stream, outcome);
+    }, () => undefined);
+  }
+
+  function report(live: Live, stream: CloudStream, outcome: UsageLine["outcome"]) {
+    if (!options.onUsage) return;
+    const endedAt = Date.now();
+    let used = null;
+    try { used = stream.usage?.() ?? null; } catch { /* metered instead */ }
+    const line: UsageLine = {
+      v: 1,
+      id: live.id,
+      provider: stream.meta?.provider ?? "unknown",
+      model: stream.meta?.model ?? "unknown",
+      kind: live.kind,
+      outcome,
+      at: new Date(endedAt).toISOString(),
+      seconds: used ? used.seconds : Math.max(0, (endedAt - live.openedAt) / 1000),
+      source: used ? used.source : "metered",
+      ...(used?.tokens ? { tokens: used.tokens } : {}),
+    };
+    try { options.onUsage(line); } catch (error) { log(`usage: ${(error as Error).message}`); }
   }
 
   /** The cloud engine stopped (refused, dropped, no answer): the saved parts go to the local model, and the bar says so. */
   function fallBack(id: string) {
     if (!lives.has(id)) return;
-    closeLive(id);
+    closeLive(id, "fallback");
     const rec = recordings.get(id);
     if (!rec || rec.state === "cancelled") return;
     // Never the provider's words or the error: they can carry text or the key.

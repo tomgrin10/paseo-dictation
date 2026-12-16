@@ -20,7 +20,18 @@ export interface CloudStreamOptions {
   onError(error: Error): void;
 }
 
+/** What a stream cost: the provider's own numbers ("provider"), or the open-to-close time ("metered"). */
+export interface CloudUsage {
+  seconds: number;
+  source: "provider" | "metered";
+  tokens?: { audio?: number; text?: number };
+}
+
 export interface CloudStream {
+  /** Which provider and model this stream runs on (for the usage line). */
+  meta?: { provider: string; model: string };
+  /** What the stream used so far; null when it can't say (the core meters it then). Read once, after it closes. */
+  usage?(): CloudUsage | null;
   write(pcm: Uint8Array): void;
   /** No more audio: resolves with the whole text once the provider has finished. */
   end(): Promise<string>;
@@ -34,6 +45,8 @@ export interface CloudProvider {
   label: string;
   /** Language choices it handles, verified (AGENTS.md: a choice exists only where it's checked). */
   languages: string[];
+  /** The published price, for estimates (the cost page and the spend cap); Settings can override it. */
+  rate?: { usdPerHour: number; source: string };
   open(options: CloudStreamOptions): Promise<CloudStream>;
 }
 
@@ -44,6 +57,24 @@ export interface CloudProvider {
 export interface LiveEngine {
   open(callbacks: Pick<CloudStreamOptions, "onText" | "onError">): Promise<CloudStream> | null;
   endTimeoutMs?: number;
+}
+
+/**
+ * One line per closed stream (`onUsage`), for the cost page and the spend cap (server/usage.ts). Never text, audio or
+ * a key. `costUsd` only when the provider reports a cost; otherwise cost is seconds x the rate, worked out when read.
+ */
+export interface UsageLine {
+  v: 1;
+  id: string | null;
+  provider: string;
+  model: string;
+  kind: "dictation" | "retry" | "key-check";
+  outcome: "ok" | "fallback" | "error";
+  at: string;
+  seconds: number;
+  source: "provider" | "metered";
+  tokens?: { audio?: number; text?: number };
+  costUsd?: number;
 }
 
 export const END_TIMEOUT_MS = 15_000;

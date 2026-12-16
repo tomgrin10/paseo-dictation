@@ -32,6 +32,7 @@ export function fakeCloud(id = "fake", label = "Invented Cloud"): FakeCloud {
       const final: string[] = [];
       let partial: string[] = [];
       return {
+        meta: { provider: id, model: "invented-1" },
         write(pcm) {
           if (record.closed) return;
           record.writes.push(pcm);
