@@ -116,7 +116,8 @@ export const FALLBACK_NOTE = "Cloud didn't answer; local now";
  */
 export interface CloudFallback {
   provider: string;
-  reason: "no-answer" | "dropped" | "cap";
+  /** empty: it answered with no words for audio, so the local model listens again (never an empty done for speech). */
+  reason: "no-answer" | "dropped" | "cap" | "empty";
   /** Dropped: where the local model took over (the cloud's words before it are kept). */
   localFromMs?: number;
 }
@@ -124,6 +125,7 @@ export interface CloudFallback {
 /** The server's one line for a fallback (NOTE_MAX): what agents read and what older clients show. */
 export function fallbackNote(fallback: CloudFallback): string {
   if (fallback.reason === "cap") return "Monthly cap reached; local now";
+  if (fallback.reason === "empty") return `${fallback.provider} heard no words; local now`;
   if (fallback.reason === "dropped" && fallback.localFromMs !== undefined) {
     const seconds = Math.floor(fallback.localFromMs / 1000);
     return `Local from ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} (${fallback.provider} dropped)`;
