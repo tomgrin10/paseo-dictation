@@ -149,27 +149,48 @@ export function menuEngines(settings: DictationSettings): ModelInfo[] {
 const runnable = (settings: DictationSettings, choice: ModelInfo["choices"][number]) =>
   !choice.needs || settings.models.some((model) => model.id === choice.needs && model.files !== "none");
 
-/** The languages the menu offers: the engine in effect's verified choices (Auto's resolved one), that can run now. */
-export function menuLanguages(settings: DictationSettings): ModelInfo["choices"] {
-  const choices = autoEngine(settings)?.choices;
-  const model = choices ? { ...effectiveModel(settings)!, choices } : effectiveModel(settings);
-  return languageOptions(model, settings.effective.language).filter((choice) => runnable(settings, choice));
+/**
+ * The engine and language transcribing: the server's `effective.now` (the decision the recording takes), or the local
+ * model while it stands in for the cloud (`fallback`). Every bar word about the engine comes from here, never from
+ * the stored pick: a pick can say one engine while another runs (12-16, AGENTS.md "The bar names the engine that
+ * transcribes").
+ */
+export function barEngine(settings: DictationSettings, fallback?: EngineFallback | null): NonNullable<DictationSettings["effective"]["now"]> {
+  const e = settings.effective;
+  const local = { via: "local" as const, label: e.label, language: e.language, languageLabel: e.languageLabel };
+  return fallback ? local : e.now ?? local;
 }
 
-/** The menu button's words: Auto until something is picked, then the engine's short name and/or the language. */
-export function menuWords(settings: DictationSettings | undefined): string {
+/** The engine row the menu checks: Auto while the cloud runs (it's Auto's "now"), else the pick or Auto. */
+export function checkedEngine(settings: DictationSettings): string {
+  return barEngine(settings).via === "cloud" || settings.model === null ? "auto" : settings.model;
+}
+
+/** The languages the menu offers: the engine transcribing's verified choices, that can run now. */
+export function menuLanguages(settings: DictationSettings): ModelInfo["choices"] {
+  const now = barEngine(settings);
+  const provider = now.via === "cloud" ? settings.cloud?.providers.find((item) => item.id === settings.cloud?.provider) : undefined;
+  const choices = provider ? providerChoices(provider.languages, effectiveModel(settings)?.choices ?? []) : autoEngine(settings)?.choices;
+  const model = choices ? { ...effectiveModel(settings)!, choices } : effectiveModel(settings);
+  return languageOptions(model, now.language).filter((choice) => runnable(settings, choice));
+}
+
+/** The menu button's words: Auto until something is picked, then the transcribing engine's short name and/or the language. */
+export function menuWords(settings: DictationSettings | undefined, fallback?: EngineFallback | null): string {
   if (!settings) return ENGINE_WORDS.auto;
-  const engine = settings.model !== null && settings.effective.label ? shortName(settings.effective.label) : null;
-  const language = settings.language && settings.language !== "auto" ? settings.effective.languageLabel : null;
+  const now = barEngine(settings, fallback);
+  const engine = (settings.model !== null || fallback) && now.label ? shortName(now.label) : null;
+  const language = settings.language && settings.language !== "auto" && now.language && now.language !== "auto" ? now.languageLabel : null;
   return [engine, language].filter(Boolean).join(" · ") || ENGINE_WORDS.auto;
 }
 
-/** The button's accessible label: the real engine and language, even while it shows Auto. */
-export function menuLabel(settings: DictationSettings | undefined): string {
-  const e = settings?.effective;
-  if (!e?.label) return `Engine and language: ${ENGINE_WORDS.auto}`;
-  const engine = settings!.model === null ? `${ENGINE_WORDS.auto}, now ${autoEngine(settings)?.label ?? e.label}` : e.label;
-  const language = !e.language || e.language === "auto" ? ENGINE_WORDS.detects : e.languageLabel ?? e.language;
+/** The button's accessible label: the engine transcribing and its language, even while it shows Auto. */
+export function menuLabel(settings: DictationSettings | undefined, fallback?: EngineFallback | null): string {
+  const now = settings ? barEngine(settings, fallback) : null;
+  if (!settings || !now?.label) return `Engine and language: ${ENGINE_WORDS.auto}`;
+  const name = now.label;
+  const engine = settings.model === null && !fallback ? `${ENGINE_WORDS.auto}, now ${name}` : name;
+  const language = !now.language || now.language === "auto" ? ENGINE_WORDS.detects : now.languageLabel ?? now.language;
   return `Engine and language: ${engine}; language: ${language}`;
 }
 

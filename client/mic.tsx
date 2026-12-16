@@ -491,7 +491,7 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, width
   // Engine and language: one small menu between the words and the actions ("Auto" until you pick), opening above the bar.
   const settings = useDictationSettings();
   const [choosing, setChoosing] = useState(false);
-  const slot = landing || inline ? null : <MenuButton theme={theme} settings={settings.data} compact={compact} open={choosing} onPress={() => setChoosing(!choosing)} />;
+  const slot = landing || inline ? null : <MenuButton theme={theme} settings={settings.data} fallback={view.cloudFallback ?? null} compact={compact} open={choosing} onPress={() => setChoosing(!choosing)} />;
   const panel = choosing && !landing && (view.phase === "recording" || view.phase === "starting")
     ? <BarMenu theme={theme} api={settings} compact={compact} onClose={() => setChoosing(false)} /> : null;
   // The cloud fallback in words (one helper with Settings): the local model and the host by name; short on a phone.

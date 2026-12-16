@@ -4,7 +4,7 @@ import { ExternalLink, Icon, SettingsRow, SettingsSelect } from "@getpaseo/plugi
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Text, View, type ViewStyle } from "react-native";
 import { cloudKeyRpc, modelDeleteRpc, modelDownloadRpc, settingsGetRpc, settingsSetRpc, type BarAction, type DictationSettings, type ModelInfo } from "../shared/contracts.ts";
-import { ENGINE_WORDS, autoEngine, languageHint, menuEngines, menuLabel, menuLanguages, menuWords, pickEngine, splitModels, downloadFraction, downloading, downloadWords, effectiveModel, languageOptions, languagesWords, megabytes } from "./choices";
+import { ENGINE_WORDS, autoEngine, barEngine, checkedEngine, type EngineFallback, languageHint, menuEngines, menuLabel, menuLanguages, menuWords, pickEngine, splitModels, downloadFraction, downloading, downloadWords, effectiveModel, languageOptions, languagesWords, megabytes } from "./choices";
 import { Button, errorText, text } from "./kit";
 import { PressScale } from "./motion";
 import { edge } from "./edge.ts";
@@ -230,13 +230,13 @@ function Choice({ theme, picked, disabled = false, onPress, title, detail, facts
 }
 
 /** The live bar's menu button: "Auto" until something is picked, then the engine's short name and the language. */
-export function MenuButton({ theme, settings, compact, open, onPress }: { theme: Theme; settings: DictationSettings | undefined; compact: boolean; open: boolean; onPress: () => void }) {
+export function MenuButton({ theme, settings, fallback, compact, open, onPress }: { theme: Theme; settings: DictationSettings | undefined; /** The local model standing in for the cloud: the button names it. */ fallback?: EngineFallback | null; compact: boolean; open: boolean; onPress: () => void }) {
   const c = theme.colors;
-  if (!settings?.effective.label) return null;
-  return <PressScale accessibilityRole="button" accessibilityLabel={menuLabel(settings)} accessibilityState={{ expanded: open }} onPress={onPress} hitSlop={compact ? 0 : 4}
+  if (!settings || !barEngine(settings, fallback).label) return null;
+  return <PressScale accessibilityRole="button" accessibilityLabel={menuLabel(settings, fallback)} accessibilityState={{ expanded: open }} onPress={onPress} hitSlop={compact ? 0 : 4}
     outerStyle={{ alignSelf: "center", flexShrink: 1, minWidth: 0 }}
     style={({ hovered, pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 4, minHeight: compact ? 44 : 28, paddingHorizontal: 8, borderRadius: 6, backgroundColor: open || pressed ? c.surface2 : hovered ? withAlpha(c.foreground, 0.05) : "transparent" })}>
-    <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, color: c.foregroundMuted, flexShrink: 1, ...tabular }}>{menuWords(settings)}</Text>
+    <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, color: c.foregroundMuted, flexShrink: 1, ...tabular }}>{menuWords(settings, fallback)}</Text>
     <Icon name={open ? "ChevronDown" : "ChevronUp"} size={12} color={c.foregroundMuted} />
   </PressScale>;
 }
@@ -254,7 +254,7 @@ export function BarMenu({ theme, api, compact, onClose }: { theme: Theme; api: S
   const auto = autoEngine(data);
   const engines = menuEngines(data);
   const languages = menuLanguages(data);
-  const language = data.effective.language;
+  const language = barEngine(data).language;
   const rowH = compact ? 44 : 30;
   const pick = (patch: Parameters<SettingsApi["change"]>[0]) => { void api.change(patch).catch(() => undefined); onClose(); };
   const header = (words: string) => <Text accessibilityRole="header" style={{ fontSize: 11, lineHeight: 15, color: c.foregroundMuted, paddingHorizontal: 10, paddingTop: 6, paddingBottom: 2 }}>{words}</Text>;
@@ -270,8 +270,8 @@ export function BarMenu({ theme, api, compact, onClose }: { theme: Theme; api: S
     </PressScale>;
   const engine = <View style={{ flex: compact ? 1 : undefined, minWidth: 0 }}>
     {header("Engine")}
-    {row("auto", ENGINE_WORDS.auto, data.model === null, () => pick(pickEngine(data, "auto")), auto ? `now ${auto.label}` : undefined)}
-    {engines.map((item) => row(item.id, item.label, data.model === item.id, () => pick(pickEngine(data, item.id))))}
+    {row("auto", ENGINE_WORDS.auto, checkedEngine(data) === "auto", () => pick(pickEngine(data, "auto")), auto ? `now ${auto.label}` : undefined)}
+    {engines.map((item) => row(item.id, item.label, checkedEngine(data) === item.id, () => pick(pickEngine(data, item.id))))}
   </View>;
   const languageColumn = languages.length ? <View style={{ flex: compact ? 1 : undefined, minWidth: 0 }}>
     {header("Language")}

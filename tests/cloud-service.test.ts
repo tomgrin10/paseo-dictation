@@ -7,6 +7,7 @@ import { fakeCloud, type FakeCloud } from "../server/dictation-core/fake-cloud.t
 import { transcribe } from "../server/endpoint.ts";
 import { DictationService } from "../server/service.ts";
 import { dictationTools } from "../server/tools.ts";
+import { menuLabel, menuWords } from "../client/choices.ts";
 
 // Invented, never a real key.
 const KEY = "sk-invented-key-7f3a9c";
@@ -263,6 +264,49 @@ describe("Soniox in the service", () => {
     assert.deepEqual(cloud.opened[1]!.terms, ["Paseo", "Sherpa"]);
     const tooMany = service.setDictationSettings({ cloudTerms: Array.from({ length: 201 }, (_, index) => `term${index}`) });
     await assert.rejects(tooMany, /at most 200/);
+  });
+
+  test("the engine the bar names is the one that transcribes: settings' engine now and every recording's via agree", async () => {
+    // Tom on beta.9 (12-16): a model picked before #43 (no stored engine) left the bar saying "Whisper Turbo · Detect"
+    // while Soniox transcribed. Every state: the bar's words come from the same decision the recording takes.
+    let spent = 0;
+    service.monthSpend = async () => spent;
+    let n = 0;
+    const check = async (state: string) => {
+      const settings = service.dictationSettings();
+      const now = settings.effective.now!;
+      const rec = await service.core.start({ id: `agree-${++n}` });
+      const via = service.core.get(rec.id)!.via ?? "local";
+      await service.core.cancel(rec.id);
+      assert.equal(now.via, via, `${state}: settings say ${now.via}, the recording went ${via}`);
+      const engine = via === "cloud" ? "Invented Cloud" : settings.effective.label;
+      assert.equal(now.label, engine, `${state}: the engine named`);
+      if (engine) assert.match(menuLabel(settings), new RegExp(engine.replace(/[()]/g, ".")), `${state}: the bar's accessible label names it`);
+      if (engine && settings.model !== null) assert.match(menuWords(settings), new RegExp(engine.split(" (")[0]!), `${state}: the bar's words name it`);
+      return settings;
+    };
+    await check("no key");
+    await service.setCloudKey("fake", KEY, "settings");
+    await check("keyed, Auto");
+    const local = service.dictationSettings().models[0]!.id;
+    await service.setDictationSettings({ model: local, language: "he" });
+    await check("keyed, the local engine picked");
+    // The 12-16 state: a model stored before picks meant the engine (settings.json with no engine field).
+    await service.stop();
+    const file = join(home, "dictation", "settings.json");
+    const stored = JSON.parse(await readFile(file, "utf8"));
+    delete stored.engine;
+    await writeFile(file, JSON.stringify(stored));
+    service = make();
+    service.monthSpend = async () => spent;
+    await service.start();
+    const old = await check("keyed, a model stored before #43");
+    assert.equal(old.effective.now!.via, "cloud", "the cloud engine runs it (#43), so the bar says so");
+    assert.equal(old.effective.now!.languageLabel, "Hebrew", "and the language it sends");
+    await service.setDictationSettings({ model: "auto", cloudCapUsd: 1 });
+    spent = 1;
+    await service.refreshSpend();
+    await check("keyed, at the monthly cap");
   });
 
   test("a monthly spend cap, off by default: at the cap the local model transcribes and the bar says why", async () => {
