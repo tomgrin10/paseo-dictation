@@ -171,4 +171,11 @@ describe("the Soniox adapter", () => {
     const all = log.join("\n");
     for (const secret of [KEY, "amber", "kettle"]) assert.ok(!all.includes(secret), `log has ${secret}`);
   });
+
+  test("the mixed Hebrew + English numbers are kept as data and gate nothing", async () => {
+    const { SONIOX } = await import("../server/soniox.ts");
+    const { passesMixedCheck } = await import("../server/dictation-core/catalog.ts");
+    assert.deepEqual(SONIOX.checks.map((check) => check.set), ["mid-sentence", "joined"]);
+    assert.equal(passesMixedCheck([...SONIOX.checks]), false, "they don't pass the bar; a saved key still makes it the default (tests/cloud-service.test.ts)");
+  });
 });

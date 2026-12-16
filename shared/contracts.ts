@@ -237,7 +237,7 @@ export const dictationSettings = z.object({
     cap: z.object({ usd: z.number(), spentUsd: z.number() }).nullable(),
     /** The person's or agent's explicit pick; null: the default. */
     engine: z.enum(["cloud", "local"]).nullable(),
-    /** The chosen provider runs without a pick (a staged one only after cloudDefault). */
+    /** The chosen provider has a key, so it runs unless the local engine is picked (a saved key is the opt-in). */
     isDefault: z.boolean(),
     /** Dictation goes to the cloud engine now. */
     active: z.boolean(),
@@ -251,8 +251,7 @@ export const settingsSetRpc = defineRpc({
   input: z.object({ model: z.string().max(100).nullable().optional(), language: z.string().max(40).nullable().optional(), mainAction: barAction.optional(), enterKey: barAction.optional(), moreModels: z.boolean().optional(),
     cloudTerms: z.array(z.string().max(100)).max(200).nullable().optional(),
     cloudCapUsd: z.number().min(0).max(100_000).nullable().optional(),
-    engine: z.enum(["cloud", "local"]).nullable().optional(),
-    cloudDefault: z.boolean().optional() }),
+    engine: z.enum(["cloud", "local"]).nullable().optional() }),
   output: dictationSettings,
 });
 /** Saves a cloud provider's key (it becomes the default engine) or, with null, deletes it. The key only goes in. */
