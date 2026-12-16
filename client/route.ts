@@ -141,6 +141,14 @@ export class Router implements SessionApi {
     return this.call(rec, (api) => api.chunk(input));
   }
 
+  /** Live audio for the cloud engine: only ever to the host (the one with the key); a recording on this Mac sends none. */
+  async stream(input: { id: string; at: number; pcm: string }): Promise<{ ok: boolean }> {
+    const rec = this.pinned.get(input.id);
+    if (rec?.copy) return { ok: false };
+    const host = this.host();
+    return host.stream ? host.stream(input) : { ok: false };
+  }
+
   async finish(input: Parameters<SessionApi["finish"]>[0]): Promise<RecordingSummary> {
     const rec = this.pinned.get(input.id);
     if (!rec) return this.host().finish(input);
