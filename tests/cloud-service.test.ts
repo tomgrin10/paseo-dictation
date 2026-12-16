@@ -125,6 +125,7 @@ describe("the cloud providers", () => {
     assert.deepEqual(cloudProviders({}).map((provider) => provider.id), ["soniox"]);
     assert.deepEqual(cloudProviders({ PASEO_DICTATION_FAKE_CLOUD: "1" }).map((provider) => provider.id), ["soniox", "fake"]);
     assert.deepEqual(cloudProviders({ PASEO_DICTATION_FAKE_CLOUD: "yes" }).map((provider) => provider.id), ["soniox"]);
+    assert.equal(cloudProviders({ PASEO_DICTATION_FAKE_CLOUD: "staged" })[1]!.staged, true);
   });
 });
 
