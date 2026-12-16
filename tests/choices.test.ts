@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, test } from "node:test";
-import { ENGINE_WORDS, fallbackWords, menuEngines, menuLabel, menuLanguages, menuWords, pickEngine, languageHint, recommendWords, splitModels, transcribeOnRow, downloadFraction, downloading, downloadWords, languageOptions, languagesWords } from "../client/choices.ts";
+import { ENGINE_WORDS, autoEngine, fallbackWords, menuEngines, menuLabel, menuLanguages, menuWords, pickEngine, languageHint, recommendWords, splitModels, transcribeOnRow, downloadFraction, downloading, downloadWords, languageOptions, languagesWords } from "../client/choices.ts";
 import type { DictationSettings, ModelInfo } from "../shared/contracts.ts";
 
 // A made-up verified mix ("he+en" with a helper, recommended): the client shows whatever the server offers.
@@ -114,6 +114,15 @@ describe("the bar's menu: engine and language", () => {
     assert.equal(menuLabel(on({})), "Engine and language: Auto, now Whisper Turbo; language: detects it");
     assert.equal(menuLabel(on({ language: "he" }, { language: "he", languageLabel: "Hebrew" })), "Engine and language: Auto, now Whisper Turbo; language: Hebrew");
     assert.equal(menuLabel(on({ model: "parakeet-tdt-0.6b-v2-int8" }, { model: "parakeet-tdt-0.6b-v2-int8", label: "Parakeet v2", language: "en", languageLabel: "English" })), "Engine and language: Parakeet v2; language: English");
+  });
+
+  test("Auto resolves to the keyed cloud provider, else the local engine in effect", () => {
+    assert.equal(autoEngine(on({}))?.label, "Whisper Turbo");
+    const cloud = (hasKey: boolean) => on({ cloud: { providers: [{ id: "acme", label: "Acme Speech" }], provider: "acme", hasKey } });
+    assert.equal(autoEngine(cloud(false))?.label, "Whisper Turbo", "no key: local");
+    assert.equal(autoEngine(cloud(true))?.label, "Acme Speech");
+    assert.match(menuLabel(cloud(true)), /Auto, now Acme Speech/);
+    assert.equal(autoEngine(on({ model: "whisper-base" })), null, "a pick isn't Auto");
   });
 
   test("engines: only the ones that can run now (downloaded, not mid-download); the rest live in Settings", () => {

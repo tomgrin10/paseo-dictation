@@ -32,6 +32,8 @@ export interface SessionView {
   sendFailed: boolean;
   /** Why the recording stopped on its own (the phone locked, a call or another app took the mic); null when you stopped it. */
   ended: string | null;
+  /** Plain words from the host, only when the cloud engine fell back to the local model (event `note`). */
+  fallback: string | null;
   /** True after an upload to the host failed, false again on the next one that gets there. */
   offline: boolean;
   /**
@@ -113,7 +115,12 @@ export interface SessionApi {
   retry(input: { id: string }): Promise<RecordingSummary>;
   inserted(input: { id: string }): Promise<RecordingSummary>;
   warm(input: Record<string, never>): Promise<{ ok: boolean; problem: string | null }>;
+  /** Live audio for a recording the host streams to the cloud engine (`via: "cloud"`). Absent on older copies. */
+  stream?(input: { id: string; at: number; pcm: string }): Promise<{ ok: boolean }>;
 }
+
+/** Live audio goes out in frames of this many samples (250 ms): the cloud engine's live text needs no part cut. */
+export const LIVE_FRAME_SAMPLES = 4_000;
 
 export interface Mic {
   stop(): void;
@@ -162,7 +169,7 @@ export const MIC_WENT_QUIET = "The mic stopped sending sound, so the recording s
 /** Said when the page came back and the mic didn't (a phone's lock screen, a call, another app). */
 export const MIC_TAKEN = "The recording stopped when the screen locked or another app took the mic. What you said is kept.";
 
-const IDLE: SessionView = { phase: "idle", id: null, text: "", seconds: 0, level: 0, levels: [], parts: 0, pending: 0, message: null, saved: true, sending: false, sendFailed: false, ended: null, offline: false, unsaved: false, local: [] };
+const IDLE: SessionView = { phase: "idle", id: null, text: "", seconds: 0, level: 0, levels: [], parts: 0, pending: 0, message: null, saved: true, sending: false, sendFailed: false, ended: null, fallback: null, offline: false, unsaved: false, local: [] };
 
 export function randomId(): string {
   const bytes = new Uint8Array(12);
@@ -175,6 +182,8 @@ export class DictationSession {
   private readonly listeners = new Set<() => void>();
   private mic: Mic | null = null;
   private cutter = new ChunkCutter();
+  /** Live audio for the cloud engine, when the host streams this recording (`SessionApi.stream`). */
+  private feed: { id: string; at: number; frames: Float32Array[]; size: number } | null = null;
   private seq = 0;
   private samples = 0;
   private uploads: Promise<void> = Promise.resolve();
@@ -296,7 +305,8 @@ export class DictationSession {
       if (!warm.ok && generation === this.generation && this.busy) this.set({ message: warm.problem });
     }).catch(() => undefined);
     try {
-      await this.deps.api.start({ id, stampedAt: Math.round((this.deps.now ?? Date.now)()) });
+      const started = await this.deps.api.start({ id, stampedAt: Math.round((this.deps.now ?? Date.now)()) });
+      this.feed = started.via === "cloud" && this.deps.api.stream ? { id, at: 0, frames: [], size: 0 } : null;
       let endedEarly: { problem: string | null } | null = null;
       let opened = false;
       const mic = await this.deps.openMic(
@@ -375,6 +385,11 @@ export class DictationSession {
     this.silence = 0;
     const audio = resampleTo16k(samples, rate);
     this.samples += audio.length;
+    if (this.feed) {
+      this.feed.frames.push(audio);
+      this.feed.size += audio.length;
+      if (this.feed.size >= LIVE_FRAME_SAMPLES) this.sendFeed();
+    }
     for (const chunk of this.cutter.push(audio)) this.send(chunk, false);
     // The audio not cut yet, on this device every TAIL_MS: a crash with no page hide loses seconds, never a part.
     const at = this.now();
@@ -390,6 +405,23 @@ export class DictationSession {
     }
     const seconds = Math.floor(this.samples / 16_000);
     if (seconds !== this.view.seconds) this.set({ seconds });
+  }
+
+  /**
+   * Sends the live audio heard since the last frame. Best effort, never retried: the parts are the record and fill any
+   * gap on the host, so a lost frame only delays the live text.
+   */
+  private sendFeed() {
+    const feed = this.feed;
+    if (!feed || !feed.size) return;
+    const all = new Float32Array(feed.size);
+    let at = 0;
+    for (const frame of feed.frames) { all.set(frame, at); at += frame.length; }
+    const pcm16 = floatToPcm16(all);
+    void this.deps.api.stream?.({ id: feed.id, at: feed.at, pcm: bytesToBase64(new Uint8Array(pcm16.buffer, pcm16.byteOffset, pcm16.byteLength)) }).catch(() => undefined);
+    feed.at += feed.size;
+    feed.frames = [];
+    feed.size = 0;
   }
 
   /** A tail write's result: a failed one is unsaved until a later tail or part write covers that audio. */
@@ -472,6 +504,8 @@ export class DictationSession {
     this.sender = options.send ?? null;
     this.mic?.stop();
     this.mic = null;
+    this.sendFeed();
+    this.feed = null;
     const rest = this.cutter.flush();
     if (rest && rest.length > 1600) this.send(rest, true);
     const id = this.view.id!;
@@ -511,6 +545,7 @@ export class DictationSession {
 
   async cancel(): Promise<void> {
     const id = this.view.id;
+    this.feed = null;
     this.generation++;
     this.unwatch();
     this.mic?.stop();
@@ -627,6 +662,7 @@ export class DictationSession {
     if (event.id === this.delivering) return;
     this.serverPending = event.pending;
     if (event.state === "cancelled") return;
+    if (event.note && event.note !== this.view.fallback) this.set({ fallback: event.note });
     if (event.state === "failed" && this.finished) {
       // A Retry later puts the text in the box: it never sends on its own.
       this.sender = null;

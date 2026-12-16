@@ -51,7 +51,8 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   (lowercase letters, digits, `.`, `_`, `-`) and refuses the whole plugin at install on a bad one
   (`dictation.queueWatch`, 2026-12-15). `tests/plugin.test.ts` loads `shared/contracts.ts` and runs each contract back
   through the SDK; name new ones `dictation.kebab-case`.
-- **Local only.** No cloud speech provider, no network call with audio, ever (Tom's ruling). `tests/plugin.test.ts`
+- **Local by default; the cloud engine is opt-in** (Tom 12-16, overriding Q280 "never cloud" for an opt-in third-party
+  engine; see "The cloud engine"). No other network call with audio, ever. `tests/plugin.test.ts`
   fails on `fetch`, `node:http(s)`, `XMLHttpRequest` or `WebSocket` in plugin code, except the files in its
   `NETWORK_EXCEPTIONS` list (each with why, its one allowed import and its own checks; a new one is a row there, never
   a second test). The model download (`server/dictation-core/download.ts`) is one: https only (plain http only to
@@ -59,6 +60,25 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   `server/service.ts` imports it. The local endpoint (`server/endpoint.ts`, "Use for Paseo's dictation") is the
   other: it imports only `createServer` from `node:http`, listens on `127.0.0.1` only (`LOOPBACK`, never `0.0.0.0`),
   serves `POST /v1/audio/transcriptions` with a random key to Paseo's daemon on the same host, and makes no calls out.
+- **The cloud engine** (`server/dictation-core/cloud.ts`, provider-neutral). A provider is an adapter
+  (`CloudProvider`: `open()` → `write`/`end`/`close`, `onText` with final + partial text, `onError`) listed in
+  `server/cloud-providers.ts`; none ships until Tom picks one (Q299), and each one gets its own `NETWORK_EXCEPTIONS`
+  row. **No provider, no cloud anywhere**: everything a person or agent sees is built from the registered providers.
+  With none, settings and status carry no `cloud`, Settings has no key row (`cloudKeyProvider`), `dictation_settings`
+  offers no cloud fields or words (a stray one hears "No cloud speech provider is available yet"), and the bar never
+  gets a note. "no adapter, no cloud anywhere" in `tests/cloud-service.test.ts` holds this. With a provider chosen and its key saved it's the default engine: the core opens a stream at `start()`, feeds it
+  the audio in order with no gaps (live frames from `dictation.stream`, then the saved parts fill any gap), shows its
+  text live, and on `end()` marks the parts done without the local model. **Never lose audio** still holds: parts are
+  saved first, and on any trouble (refused, dropped, no final text within `END_TIMEOUT_MS` after the last audio, a
+  restart) the saved parts go to the local model with `FALLBACK_NOTE`, the only words the bar says about the cloud.
+  Every bar note fits one phone line (`NOTE_MAX`, 33 characters; longer ones were cut off mid-word in the 12-16 renders).
+  Slow is never failed. Retry is always local. The endpoint (Use for Paseo's dictation) and the socket go through the
+  same core, so they use it too. **The key** lives in `<PASEO_HOME>/dictation/cloud/<provider>.key` (0600, folder
+  0700, `server/cloud-keys.ts`), is read only to open a stream, and is never in settings, status, RPC output, the audit
+  line, a log or an error; agents set it from a key file (`dictation_settings` `cloudKeyFile`), never as text. Logs
+  never carry audio, transcripts, provider errors or keys. `PASEO_DICTATION_FAKE_CLOUD=1` adds an invented stand-in
+  (`fake-cloud.ts`, no network) for renders. Tests: `tests/cloud.test.ts`, `tests/cloud-service.test.ts`,
+  `tests/cloud-session.test.ts`.
 - **One engine, memory budget about one Whisper Turbo + 70 MB** (coordinator, 12-15: Turbo plus ivrit.ai's Hebrew
   model for Hebrew + English). One shared worker process per
   Paseo home (`server/dictation-core/engine.ts`), never per agent and never a second copy per plugin. It runs
@@ -114,6 +134,11 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   catalog that Paseo already downloaded keep using Paseo's files, and the plugin never deletes those. A download
   resumes (Range) or restarts safely, checks the catalog's size and sha256, writes to a temp file and unpacks into a
   temp folder, then renames into place; one at a time; https only. `tests/models.test.ts` covers each of these.
+  **A download settles only after its file is closed** (`fetchResumable` in `download.ts`): a dropped connection
+  ends the `.part` write stream and waits for `close`, never rejects while the open or writes still wait in libuv's
+  queue, so "failed" means every byte counted is on disk and nothing writes after it (12-16: on a busy machine the
+  resume test read an empty `.part`). Tests that check files a download left read them after `settled`, never on a
+  timer. Guarded by "a cut download's bytes are on disk before it says it failed, even on a busy machine".
 - **Whisper never gets a part without trailing silence.** sherpa-onnx stops Whisper after 6 tokens per second of audio
   (`csrc/offline-whisper-greedy-search-decoder.cc:193`, v1.12.28), and Hebrew needs 7 to 10, so dense Hebrew was cut off
   mid-word. The worker adds 10 s of silence to every Whisper part (at most 29 s in all) and sets `tailPaddings` to 50, so

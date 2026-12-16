@@ -13,6 +13,9 @@ import { PaseoLink, type SttSetting } from "./paseo-link.ts";
 import { serveSocket, type SocketServer } from "./dictation-core/socket.ts";
 import { secondsOf } from "./dictation-core/queue.ts";
 import { SettingsFile } from "./settings-file.ts";
+import type { CloudProvider, CloudStreamOptions } from "./dictation-core/cloud.ts";
+import { CloudKeys } from "./cloud-keys.ts";
+import { cloudProviders } from "./cloud-providers.ts";
 
 const SWEEP_MS = 30 * 60_000;
 /** A recording with no new chunk for this long is treated as abandoned for keeping the engine warm. */
@@ -33,6 +36,8 @@ export function summarize(rec: Recording, retentionMs = RETENTION_MS): Recording
     ...(rec.error ? { error: rec.error } : {}),
     ...(rec.insertedAt ? { insertedAt: rec.insertedAt } : {}),
     ...(since !== undefined ? { deletesAt: since + retentionMs } : {}),
+    ...(rec.via ? { via: rec.via } : {}),
+    ...(rec.note ? { note: rec.note } : {}),
   };
 }
 
@@ -57,6 +62,8 @@ export interface DictationServiceOptions {
   log?: (message: string) => void;
   /** Tests swap in their own models. */
   catalog?: CatalogEntry[];
+  /** The cloud engine's providers (default: cloudProviders(), none until one ships). */
+  providers?: CloudProvider[];
 }
 
 /** This plugin's settings that aren't "Transcribe on" (#7 owns that key in the same file). */
@@ -64,6 +71,8 @@ interface Choices extends PluginChoice {
   mainAction: BarAction;
   enterKey: BarAction;
   moreModels: boolean;
+  /** The cloud provider whose key was saved last: with its key, it's the default engine. */
+  cloudProvider?: string;
 }
 
 export class DictationService {
@@ -84,6 +93,8 @@ export class DictationService {
 
   private readonly options: DictationServiceOptions;
   readonly link: PaseoLink;
+  readonly providers: CloudProvider[];
+  private readonly keys: CloudKeys;
 
   constructor(options: DictationServiceOptions = {}) {
     this.options = options;
@@ -106,8 +117,11 @@ export class DictationService {
       onProgress: (progress) => { if (progress.state === "done" || progress.state === "failed") this.log(`download ${progress.id}: ${progress.state}${progress.error ? ` (${progress.error})` : ""}`); },
     });
     const engine = this.engine;
+    this.providers = options.providers ?? cloudProviders();
+    this.keys = new CloudKeys(this.root);
     this.core = createDictationCore({
       root: this.root,
+      live: { open: (callbacks) => this.openCloud(callbacks) },
       engine: { transcribe: (pcm) => engine.transcribe(pcm).catch(async (error) => { await this.checkEngine(); throw error; }) },
       log: this.log,
     });
@@ -121,8 +135,42 @@ export class DictationService {
     });
   }
 
-  /** Why the engine can't transcribe right now, or null. */
+  /** The cloud provider in use: one that's chosen and has a key. Null: the local model does everything. */
+  cloudEngine(): CloudProvider | null {
+    const provider = this.providers.find((item) => item.id === this.choices.cloudProvider);
+    return provider && this.keys.has(provider.id) ? provider : null;
+  }
+
+  /** A stream for a new recording when the cloud engine is set (read the key now, never kept in memory). */
+  private openCloud(callbacks: Pick<CloudStreamOptions, "onText" | "onError">) {
+    const provider = this.cloudEngine();
+    if (!provider) return null;
+    const chosen = this.choices.language;
+    const language = chosen && provider.languages.includes(chosen) ? chosen : provider.languages.includes("auto") ? "auto" : provider.languages[0] ?? "auto";
+    return this.keys.read(provider.id).then((key) => provider.open({ key, language, sampleRate: 16_000, ...callbacks }));
+  }
+
+  /**
+   * Saves (or with null, deletes) a provider's key. Saving makes it the default engine. The key is checked for shape
+   * only and never repeated in an error, a log or the audit line.
+   */
+  async setCloudKey(providerId: string, key: string | null, by: string): Promise<DictationSettings> {
+    const provider = this.providers.find((item) => item.id === providerId);
+    if (!provider) throw new Error(`"${providerId}" isn't a cloud provider this plugin has.${this.providers.length ? ` It has: ${this.providers.map((item) => item.id).join(", ")}.` : " None is set up yet."}`);
+    if (key === null) {
+      await this.keys.clear(provider.id);
+      if (this.choices.cloudProvider === provider.id) this.choices = parseChoices(await this.settings.update({ cloudProvider: undefined }));
+    } else {
+      await this.keys.set(provider.id, key);
+      this.choices = parseChoices(await this.settings.update({ cloudProvider: provider.id }));
+    }
+    await this.audit({ what: "cloud-key", provider: provider.id, key: key === null ? "cleared" : "set", by });
+    return this.dictationSettings();
+  }
+
+  /** Why the engine can't transcribe right now, or null. With the cloud engine set, the local model is only its fallback. */
   async engineProblem(): Promise<string | null> {
+    if (this.cloudEngine()) return null;
     const engine = await this.engine.status?.();
     if (engine?.state === "failed") return engine.problem ?? "The speech engine couldn't start.";
     if (!this.options.engine) {
@@ -175,6 +223,7 @@ export class DictationService {
 
   async start(): Promise<void> {
     this.choices = parseChoices(await this.settings.read());
+    await this.keys.load(this.providers.map((provider) => provider.id)).catch((error) => this.log(`cloud keys: ${error.message}`));
     await this.core.ready();
     await this.link.load();
     await this.sweep();
@@ -205,6 +254,8 @@ export class DictationService {
   }
 
   async warm(): Promise<{ ok: boolean; problem: string | null }> {
+    // The cloud engine needs nothing loaded; the local model loads only if it has to take over.
+    if (this.cloudEngine()) return { ok: true, problem: null };
     try {
       await this.engine.warm?.();
       return { ok: true, problem: null };
@@ -232,6 +283,7 @@ export class DictationService {
       line: this.core.queue(),
       root: this.root,
       socket: this.socket?.path ?? null,
+      ...(this.providers.length ? { cloud: this.cloudEngine()?.label ?? null } : {}),
     };
   }
 
@@ -276,6 +328,14 @@ export class DictationService {
         ...(resolved.helper ? { helper: resolved.helper.label } : {}),
       },
       models,
+      // Built from the registered providers: none, and there's no cloud anything (no key field, no tool words).
+      ...(this.providers.length ? {
+        cloud: {
+          providers: this.providers.map((provider) => ({ id: provider.id, label: provider.label })),
+          provider: this.choices.cloudProvider ?? null,
+          hasKey: this.choices.cloudProvider ? this.keys.has(this.choices.cloudProvider) : false,
+        },
+      } : {}),
     };
   }
 
@@ -394,7 +454,8 @@ export function parseChoices(values: Record<string, unknown>): Choices {
   const action = (value: unknown): BarAction => (value === "edit" ? "edit" : "send");
   const model = text(values.model);
   const language = text(values.language);
-  return { ...(model ? { model } : {}), ...(language ? { language } : {}), mainAction: action(values.mainAction), enterKey: action(values.enterKey), moreModels: values.moreModels === true };
+  const cloudProvider = text(values.cloudProvider);
+  return { ...(model ? { model } : {}), ...(language ? { language } : {}), ...(cloudProvider ? { cloudProvider } : {}), mainAction: action(values.mainAction), enterKey: action(values.enterKey), moreModels: values.moreModels === true };
 }
 
 export { megabytes };

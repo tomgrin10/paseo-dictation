@@ -25,6 +25,8 @@ export interface QueueItem {
   deliverable: boolean;
   fallback?: QueueFallback;
   error?: string;
+  /** Only when the cloud engine fell back to the local model (Recording.note). */
+  note?: string;
   source: string;
   createdAt: number;
   /** The starting client's clock (Recording.stampedAt), for ordering several hosts' lines as one. */
@@ -73,6 +75,7 @@ export function queueItems(recordings: Iterable<Recording>, claims: ReadonlyMap<
       deliverable: state === "ready" && !claimed && free,
       ...(rec.fallback ? { fallback: rec.fallback } : {}),
       ...(rec.error ? { error: rec.error } : {}),
+      ...(rec.note ? { note: rec.note } : {}),
       source: rec.source,
       createdAt: rec.createdAt,
       ...(rec.stampedAt !== undefined ? { stampedAt: rec.stampedAt } : {}),

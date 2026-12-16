@@ -4,7 +4,7 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import {
   cancelRpc, chunkRpc, claimRpc, deviceRpc, fallbackRpc, finishRpc, getRpc, insertedRpc, listRpc, parkRpc, queueRpc, queueSubscription,
-  removeRpc, retryRpc, startRpc, statusRpc, warmRpc, wavRpc, type QueueItem,
+  removeRpc, retryRpc, startRpc, statusRpc, streamRpc, warmRpc, wavRpc, type QueueItem,
 } from "../shared/contracts.ts";
 import { registerCopy, type DeviceEngine } from "./devices.ts";
 
@@ -25,6 +25,7 @@ export function engineOn(rpc: Rpc, options: EngineOptions = {}): DeviceEngine {
   return {
     start: (input) => { going.add(input.id); kick(); return rpc(startRpc, input); },
     chunk: (input) => rpc(chunkRpc, input),
+    stream: (input) => rpc(streamRpc, input),
     finish: (input) => rpc(finishRpc, input).finally(() => { going.delete(input.id); kick(); }),
     cancel: (input) => rpc(cancelRpc, input).finally(() => { going.delete(input.id); kick(); }),
     retry: (input) => rpc(retryRpc, input).finally(kick),

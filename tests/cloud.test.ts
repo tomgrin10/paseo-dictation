@@ -1,0 +1,171 @@
+import { strict as assert } from "node:assert";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, test } from "node:test";
+import { FALLBACK_NOTE, NOTE_MAX, type LiveEngine } from "../server/dictation-core/cloud.ts";
+import { fakeCloud, type FakeCloud } from "../server/dictation-core/fake-cloud.ts";
+import { createDictationCore, type DictationCore, type DictationEvent, type Engine } from "../server/dictation-core/index.ts";
+
+// Audio whose first byte names an invented word (fake-cloud.ts: 0 amber, 1 kettle, 2 orbit, 3 velvet, ...).
+const pcm = (fill: number, bytes = 3200) => new Uint8Array(bytes).fill(fill);
+const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+async function until(check: () => boolean, label: string) {
+  for (let i = 0; i < 2000; i++) { if (check()) return; await tick(); }
+  throw new Error(`timed out waiting for ${label}`);
+}
+function watch(core: DictationCore, id: string) {
+  const events: DictationEvent[] = [];
+  core.subscribe(id, (event) => events.push(event));
+  return events;
+}
+
+/** The local model: answers "local<first byte>", and counts calls (the cloud path must make none). */
+function localEngine() {
+  const calls: number[] = [];
+  const engine: Engine & { calls: number[] } = { calls, async transcribe(bytes) { calls.push(bytes[0]!); await tick(); return `local${bytes[0]}`; } };
+  return engine;
+}
+
+function liveFor(cloud: FakeCloud, key = "sk-invented-0000"): LiveEngine {
+  return { open: (callbacks) => cloud.open({ key, language: "auto", sampleRate: 16_000, ...callbacks }), endTimeoutMs: 200 };
+}
+
+let dir: string;
+let core: DictationCore;
+let cloud: FakeCloud;
+let local: ReturnType<typeof localEngine>;
+const logs: string[] = [];
+const make = (live: LiveEngine | undefined) => createDictationCore({ root: dir, engine: local, live, backoffMs: () => 1, maxAttempts: 2, log: (line) => logs.push(line) });
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "dictation-cloud-"));
+  cloud = fakeCloud();
+  local = localEngine();
+  logs.length = 0;
+});
+afterEach(async () => {
+  await core?.close();
+  await rm(dir, { recursive: true, force: true });
+});
+
+describe("the cloud engine", () => {
+  test("live text arrives while speaking, and Done needs no local pass", async () => {
+    core = make(liveFor(cloud));
+    const rec = await core.start({ id: "cloud-live-1" });
+    const events = watch(core, rec.id);
+    // Live frames as the mic hears them (sample offsets), before any part is cut.
+    await core.stream(rec.id, 0, pcm(0));
+    await core.stream(rec.id, 1600, pcm(1));
+    await core.stream(rec.id, 3200, pcm(2));
+    await until(() => events.some((event) => event.text === "amber kettle orbit"), "live text");
+    assert.equal(events.at(-1)!.state, "recording");
+    // The cut part holds the same audio: nothing is sent twice.
+    const part = new Uint8Array(9600);
+    part.set(pcm(0), 0); part.set(pcm(1), 3200); part.set(pcm(2), 6400);
+    await core.addChunk(rec.id, 0, part);
+    await core.finish(rec.id, 1);
+    await until(() => core.get(rec.id)!.state === "done", "done");
+    assert.equal(core.get(rec.id)!.text, "amber kettle orbit");
+    assert.equal(cloud.opened[0]!.writes.length, 3);
+    assert.deepEqual(local.calls, [], "the local model never ran");
+    assert.equal(core.get(rec.id)!.note, undefined, "no note when the cloud answered");
+  });
+
+  test("parts alone (no live frames: the endpoint, the socket) stream in order, even when they arrive out of order", async () => {
+    core = make(liveFor(cloud));
+    const rec = await core.start({ id: "cloud-parts-1" });
+    await core.addChunk(rec.id, 1, pcm(4));
+    await core.addChunk(rec.id, 0, pcm(3));
+    await core.addChunk(rec.id, 2, pcm(5));
+    await core.finish(rec.id, 3);
+    await until(() => core.get(rec.id)!.state === "done", "done");
+    assert.equal(core.get(rec.id)!.text, "velvet lantern pebble");
+    assert.deepEqual(local.calls, []);
+  });
+
+  test("a stream that drops mid-way falls back to the local model for every part, with a note", async () => {
+    cloud.failAfterWrites = 1;
+    core = make(liveFor(cloud));
+    const rec = await core.start({ id: "cloud-drop-1" });
+    const events = watch(core, rec.id);
+    await core.addChunk(rec.id, 0, pcm(1));
+    await core.addChunk(rec.id, 1, pcm(2));
+    await core.finish(rec.id, 2);
+    await until(() => core.get(rec.id)!.state === "done", "done");
+    assert.equal(core.get(rec.id)!.text, "local1 local2");
+    assert.equal(core.get(rec.id)!.note, FALLBACK_NOTE);
+    assert.ok(FALLBACK_NOTE.length <= NOTE_MAX, "the bar's note fits one line on a phone");
+    assert.ok(events.some((event) => event.note === FALLBACK_NOTE), "the bar hears about it");
+    assert.ok(cloud.opened[0]!.closed, "the stream is closed");
+  });
+
+  test("a provider that refuses to connect falls back", async () => {
+    cloud.failOpen = true;
+    core = make(liveFor(cloud));
+    const rec = await core.start({ id: "cloud-refuse-1" });
+    await core.addChunk(rec.id, 0, pcm(6));
+    await core.finish(rec.id, 1);
+    await until(() => core.get(rec.id)!.state === "done", "done");
+    assert.equal(core.get(rec.id)!.text, "local6");
+    assert.equal(core.get(rec.id)!.note, FALLBACK_NOTE);
+  });
+
+  test("no final text in time after the last audio: the local model takes over (slow is never failed)", async () => {
+    cloud.hangEnd = true;
+    core = make(liveFor(cloud));
+    const rec = await core.start({ id: "cloud-hang-1" });
+    await core.addChunk(rec.id, 0, pcm(7));
+    await core.finish(rec.id, 1);
+    await until(() => core.get(rec.id)!.state === "done", "done");
+    assert.equal(core.get(rec.id)!.text, "local7");
+    assert.equal(core.get(rec.id)!.note, FALLBACK_NOTE);
+  });
+
+  test("no cloud engine (no key): local as before, no note", async () => {
+    core = make({ open: () => null });
+    const rec = await core.start({ id: "cloud-none-1" });
+    await core.addChunk(rec.id, 0, pcm(8));
+    await core.finish(rec.id, 1);
+    await until(() => core.get(rec.id)!.state === "done", "done");
+    assert.equal(core.get(rec.id)!.text, "local8");
+    assert.equal(core.get(rec.id)!.note, undefined);
+    assert.equal(cloud.opened.length, 0);
+  });
+
+  test("a restart mid-recording sends the saved parts to the local model", async () => {
+    cloud.hangEnd = true;
+    core = make(liveFor(cloud));
+    const rec = await core.start({ id: "cloud-restart-1" });
+    await core.addChunk(rec.id, 0, pcm(9));
+    await core.finish(rec.id, 1);
+    await core.close();
+    core = make(liveFor(fakeCloud()));
+    await core.ready();
+    await until(() => core.get(rec.id)?.state === "done", "done after restart");
+    assert.equal(core.get(rec.id)!.text, "local9");
+  });
+
+  test("cancel closes the stream", async () => {
+    core = make(liveFor(cloud));
+    const rec = await core.start({ id: "cloud-cancel-1" });
+    await core.stream(rec.id, 0, pcm(1));
+    await until(() => cloud.opened.length === 1, "opened");
+    await core.cancel(rec.id);
+    await until(() => cloud.opened[0]!.closed, "closed");
+    assert.deepEqual(local.calls, []);
+  });
+
+  test("logs never carry the key or the words", async () => {
+    cloud.failAfterWrites = 1;
+    core = make(liveFor(cloud, "sk-invented-secret-4242"));
+    const rec = await core.start({ id: "cloud-logs-1" });
+    await core.addChunk(rec.id, 0, pcm(0));
+    await core.addChunk(rec.id, 1, pcm(1));
+    await core.finish(rec.id, 2);
+    await until(() => core.get(rec.id)!.state === "done", "done");
+    const all = logs.join("\n");
+    assert.ok(logs.length > 0, "the fallback is logged");
+    for (const secret of ["sk-invented-secret-4242", "amber", "kettle", "local0", "invented provider"]) assert.ok(!all.includes(secret), `log has ${secret}`);
+  });
+});

@@ -37,6 +37,8 @@ export interface QueuedItem {
   text: string;
   intent: "send" | "edit" | null;
   deliverable: boolean;
+  /** Only when the cloud engine fell back to the local model. */
+  note?: string;
 }
 
 /** The few words a queued line says about itself. */
@@ -44,5 +46,6 @@ export function queuedWords(item: QueuedItem): string {
   if (item.state === "failed") return "Couldn't transcribe";
   if (item.state === "ready" && !item.deliverable) return item.intent === "send" ? "Sends after the one before" : "Goes in after the one before";
   if (item.text) return item.text;
+  if (item.note) return item.note;
   return item.state === "transcribing" ? "Transcribing" : "Waiting";
 }

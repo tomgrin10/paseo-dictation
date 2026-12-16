@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isSilent, pcm16ToWav } from "../../shared/audio.ts";
+import { END_TIMEOUT_MS, FALLBACK_NOTE, type CloudStream, type LiveEngine } from "./cloud.ts";
 import { lineOrder, queueItems, type Claim, type QueueFallback, type QueueIntent, type QueueItem } from "./queue.ts";
 
 export type { QueueFallback, QueueIntent, QueueItem, QueueState } from "./queue.ts";
@@ -53,6 +54,10 @@ export interface Recording {
   /** "caller": whoever started it hands the text over itself (Paseo's own dictation through the endpoint), so it
    *  never joins the delivery queue, even after a failure or a Retry. Default: the queue delivers it. */
   delivery?: "queue" | "caller";
+  /** Streaming to the cloud engine (`live`): its parts wait for the cloud's text, not the local model. */
+  via?: "cloud";
+  /** Plain words for the bar: set only when the cloud engine fell back to the local model. */
+  note?: string;
 }
 
 export interface DictationEvent {
@@ -62,6 +67,7 @@ export interface DictationEvent {
   error?: string;
   /** Chunks still waiting for the engine. */
   pending: number;
+  note?: string;
 }
 
 export interface Engine {
@@ -72,6 +78,8 @@ export interface DictationCoreOptions {
   /** Holds recordings/<id>/{meta.json,NNNN.pcm}. */
   root: string;
   engine: Engine;
+  /** The cloud engine, when one is set up (cloud.ts): it streams each new recording, and the local model is its fallback. */
+  live?: LiveEngine;
   now?: () => number;
   /** Wait before retry number `attempt` (1-based). */
   backoffMs?: (attempt: number) => number;
@@ -82,6 +90,23 @@ export interface DictationCoreOptions {
   /** How long inserted or cancelled audio is kept. */
   retentionMs?: number;
   log?: (message: string) => void;
+}
+
+/** One recording streaming to the cloud engine. Offsets are in bytes of 16 kHz PCM16. */
+interface Live {
+  id: string;
+  stream: Promise<CloudStream>;
+  final: string;
+  partial: string;
+  /** Audio written to the stream so far, from the start: it always gets the audio in order, with no gaps. */
+  fed: number;
+  /** Audio that arrived ahead of a gap, by offset, until the gap fills. */
+  held: Map<number, Uint8Array>;
+  /** Parts not fed yet, by seq. */
+  parts: Map<number, Uint8Array>;
+  /** Writes and the end, in order. */
+  chain: Promise<void>;
+  ending: boolean;
 }
 
 export const RETENTION_MS = 24 * 3_600_000;
@@ -112,6 +137,11 @@ export interface DictationCore {
    */
   start(input?: { id?: string; source?: string; stampedAt?: number; ageMs?: number; delivery?: "queue" | "caller" }): Promise<Recording>;
   addChunk(id: string, seq: number, pcm: Uint8Array): Promise<{ seq: number }>;
+  /**
+   * Live audio while recording (`at`: its first sample's offset), for the cloud engine's live text. Not saved: the
+   * parts are the record, and they fill any gap. Ignored for a recording not streaming.
+   */
+  stream(id: string, at: number, pcm: Uint8Array): Promise<void>;
   finish(id: string, total: number, where?: { intent?: QueueIntent; target?: string }): Promise<Recording>;
   cancel(id: string): Promise<Recording>;
   retry(id: string): Promise<Recording>;
@@ -159,6 +189,9 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
   let closed = false;
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const writes = new Map<string, Promise<void>>();
+  /** Recordings streaming to the cloud engine right now. */
+  const lives = new Map<string, Live>();
+  const endTimeout = options.live?.endTimeoutMs ?? END_TIMEOUT_MS;
 
   const dirOf = (id: string) => {
     if (!ID.test(id)) throw new Error("That recording id isn't valid.");
@@ -186,6 +219,7 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
       text: rec.text,
       pending: rec.chunks.filter((chunk) => chunk.state === "pending").length,
       ...(rec.error ? { error: rec.error } : {}),
+      ...(rec.note ? { note: rec.note } : {}),
     };
     for (const listener of listeners) if (listener.id === null || listener.id === rec.id) {
       try { listener.fn(event); } catch (error) { log(`listener: ${(error as Error).message}`); }
@@ -204,7 +238,8 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
   function settle(rec: Recording) {
     const ordered = [...rec.chunks].sort((a, b) => a.seq - b.seq);
     rec.chunks = ordered;
-    rec.text = joinText(ordered.filter((chunk) => chunk.state === "done").map((chunk) => chunk.text));
+    const live = lives.get(rec.id);
+    rec.text = live ? joinText([live.final, live.partial]) : joinText(ordered.filter((chunk) => chunk.state === "done").map((chunk) => chunk.text));
     if (rec.state === "cancelled" || rec.state === "recording") return;
     const failed = ordered.find((chunk) => chunk.state === "failed");
     const all = rec.total !== null && ordered.length >= rec.total && ordered.every((chunk) => chunk.state === "done");
@@ -282,8 +317,118 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
   }
 
   function enqueue(id: string, seq: number) {
+    if (lives.has(id)) return;
     if (!queue.some((job) => job.id === id && job.seq === seq)) queue.push({ id, seq });
     void pump();
+  }
+
+  /** Starts streaming a new recording when a cloud engine is set up; otherwise the local model has it, as before. */
+  function openLive(rec: Recording) {
+    let stream: Promise<CloudStream> | null;
+    try {
+      stream = options.live?.open({ onText: (text) => heard(rec.id, text), onError: () => fallBack(rec.id) }) ?? null;
+    } catch {
+      stream = Promise.reject(new Error("open failed"));
+    }
+    if (!stream) return;
+    const live: Live = { id: rec.id, stream, final: "", partial: "", fed: 0, held: new Map(), parts: new Map(), chain: Promise.resolve(), ending: false };
+    stream.catch(() => fallBack(rec.id));
+    lives.set(rec.id, live);
+    rec.via = "cloud";
+  }
+
+  function heard(id: string, text: { final: string; partial: string }) {
+    const live = lives.get(id);
+    const rec = recordings.get(id);
+    if (!live || !rec) return;
+    live.final = text.final;
+    live.partial = text.partial;
+    settle(rec);
+    emit(rec);
+  }
+
+  /** Runs `step` after the stream's earlier steps; any failure hands the recording to the local model. */
+  function then(live: Live, step: (stream: CloudStream) => unknown) {
+    live.chain = live.chain.then(async () => {
+      if (lives.get(live.id) !== live) return;
+      await step(await live.stream);
+    }).catch(() => fallBack(live.id));
+  }
+
+  function feed(live: Live, offset: number, pcm: Uint8Array) {
+    const end = offset + pcm.length;
+    if (end <= live.fed) return;
+    if (offset > live.fed) { live.held.set(offset, pcm); return; }
+    const piece = pcm.subarray(live.fed - offset);
+    live.fed = end;
+    then(live, (stream) => stream.write(piece));
+    for (const [at, held] of [...live.held]) {
+      if (at > live.fed) continue;
+      live.held.delete(at);
+      feed(live, at, held);
+    }
+  }
+
+  /** Feeds the parts in order, from the first, as far as they're here. */
+  function feedParts(rec: Recording, live: Live) {
+    let offset = 0;
+    for (let seq = 0; ; seq++) {
+      const chunk = rec.chunks.find((item) => item.seq === seq);
+      if (!chunk) return;
+      const pcm = live.parts.get(seq);
+      if (pcm) { feed(live, offset, pcm); live.parts.delete(seq); } else if (offset + chunk.bytes > live.fed) return;
+      offset += chunk.bytes;
+    }
+  }
+
+  /** Once every part is in and streamed, asks for the whole text; no answer in time and the local model takes over. */
+  function maybeEnd(rec: Recording) {
+    const live = lives.get(rec.id);
+    if (!live || live.ending || rec.total === null) return;
+    const parts = rec.chunks.filter((chunk) => chunk.seq < rec.total!);
+    if (parts.length < rec.total || live.fed < parts.reduce((sum, chunk) => sum + chunk.bytes, 0)) return;
+    live.ending = true;
+    then(live, async (stream) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("no answer")), endTimeout); timer.unref?.(); });
+      try {
+        const text = await Promise.race([stream.end(), late]);
+        if (lives.get(rec.id) !== live || !recordings.has(rec.id)) return;
+        heardAll(rec, live, text);
+      } finally {
+        clearTimeout(timer);
+      }
+    });
+  }
+
+  function heardAll(rec: Recording, live: Live, text: string) {
+    closeLive(live.id);
+    const ordered = [...rec.chunks].sort((a, b) => a.seq - b.seq);
+    ordered.forEach((chunk, index) => { chunk.state = "done"; chunk.text = index === 0 ? text.trim() : ""; chunk.attempts++; delete chunk.error; });
+    settle(rec);
+    void save(rec).catch((error) => log(`save ${rec.id}: ${error.message}`)).then(() => emit(rec));
+  }
+
+  function closeLive(id: string) {
+    const live = lives.get(id);
+    if (!live) return;
+    lives.delete(id);
+    void live.stream.then((stream) => stream.close(), () => undefined);
+  }
+
+  /** The cloud engine stopped (refused, dropped, no answer): the saved parts go to the local model, and the bar says so. */
+  function fallBack(id: string) {
+    if (!lives.has(id)) return;
+    closeLive(id);
+    const rec = recordings.get(id);
+    if (!rec || rec.state === "cancelled") return;
+    // Never the provider's words or the error: they can carry text or the key.
+    log(`recording ${id}: the cloud engine stopped; the local model takes over`);
+    delete rec.via;
+    rec.note = FALLBACK_NOTE;
+    settle(rec);
+    void save(rec).catch((error) => log(`save ${rec.id}: ${error.message}`)).then(() => emit(rec));
+    for (const chunk of rec.chunks) if (chunk.state === "pending") enqueue(id, chunk.seq);
   }
 
   const loaded = (async () => {
@@ -304,6 +449,11 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
       }
     }
     for (const rec of [...recordings.values()].sort((a, b) => a.createdAt - b.createdAt)) {
+      // A stream doesn't survive a restart: what it hadn't finished goes to the local model.
+      if (rec.via === "cloud") {
+        delete rec.via;
+        if (rec.chunks.some((chunk) => chunk.state === "pending")) rec.note = FALLBACK_NOTE;
+      }
       settle(rec);
       if (rec.state === "cancelled") continue;
       for (const chunk of rec.chunks) if (chunk.state === "pending") enqueue(rec.id, chunk.seq);
@@ -321,6 +471,7 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
       await mkdir(dir, { recursive: true, mode: 0o700 });
       const rec: Recording = { id, createdAt: now(), updatedAt: now(), state: "recording", total: null, chunks: [], text: "", source: input.source ?? "composer", ...(validStamp(input.stampedAt) ? { stampedAt: input.stampedAt } : {}), ...(validAge(input.ageMs) ? { queuedAt: now() - input.ageMs } : {}), ...(input.delivery === "caller" ? { delivery: "caller" as const } : {}) };
       recordings.set(id, rec);
+      openLive(rec);
       await save(rec);
       emit(rec);
       return rec;
@@ -342,9 +493,12 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
       }
       await rename(tmp, join(dir, chunkFile(seq)));
       rec.chunks.push({ seq, bytes: pcm.length, state: "pending", text: "", attempts: 0 });
+      const live = lives.get(id);
+      if (live) { live.parts.set(seq, pcm); feedParts(rec, live); }
       settle(rec);
       await save(rec);
       emit(rec);
+      maybeEnd(rec);
       if (rec.state !== "cancelled") enqueue(id, seq);
       return { seq };
     },
@@ -359,11 +513,13 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
       settle(rec);
       await save(rec);
       emit(rec);
+      maybeEnd(rec);
       return rec;
     },
     async cancel(id) {
       await loaded;
       const rec = require(id);
+      closeLive(id);
       rec.state = "cancelled";
       rec.cancelledAt = now();
       settle(rec);
@@ -374,6 +530,8 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
     async retry(id) {
       await loaded;
       const rec = require(id);
+      // Retry is the local model's: a stream still going is dropped quietly.
+      if (lives.has(id)) { closeLive(id); delete rec.via; }
       // A recording whose app went away mid-way transcribes what was saved.
       if (rec.state === "recording" || rec.state === "cancelled") {
         rec.total = rec.chunks.length;
@@ -401,6 +559,7 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
     async remove(id) {
       await loaded;
       const dir = dirOf(id);
+      closeLive(id);
       recordings.delete(id);
       await (writes.get(id) ?? Promise.resolve());
       writes.delete(id);
@@ -480,8 +639,16 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
       emit(rec);
       return rec;
     },
+    async stream(id, at, pcm) {
+      await loaded;
+      const live = lives.get(id);
+      if (!live || !Number.isSafeInteger(at) || at < 0) return;
+      require(id);
+      feed(live, at * 2, pcm);
+    },
     async close() {
       closed = true;
+      for (const id of [...lives.keys()]) closeLive(id);
       for (const timer of timers) clearTimeout(timer);
       timers.clear();
       await loaded.catch(() => undefined);

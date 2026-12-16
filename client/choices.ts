@@ -121,6 +121,10 @@ const shortName = (label: string) => label.replace(/\s*\(.*\)\s*$/, "");
 export function autoEngine(settings: DictationSettings | undefined): { label: string; choices: ModelInfo["choices"] } | null {
   if (!settings || settings.model !== null) return null;
   const model = effectiveModel(settings);
+  // A keyed cloud provider is the default engine (AGENTS.md "The cloud engine"); its languages come with #37.
+  const cloud = settings.cloud;
+  const provider = cloud?.hasKey ? cloud.providers.find((item) => item.id === cloud.provider) : undefined;
+  if (provider) return { label: provider.label, choices: model?.choices ?? [] };
   return model ? { label: model.label, choices: model.choices } : null;
 }
 
@@ -192,3 +196,13 @@ export function fallbackWords(fallback: EngineFallback, where: { local: string; 
 }
 
 const clockWords = (ms: number) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+
+/**
+ * The provider the cloud key row is for, or null for no row at all. Built from the registered providers: with none,
+ * settings carry no `cloud` and nothing about a cloud shows (AGENTS.md "The cloud engine").
+ */
+export function cloudKeyProvider(settings: DictationSettings | undefined): { id: string; label: string } | null {
+  const cloud = settings?.cloud;
+  if (!cloud?.providers.length) return null;
+  return cloud.providers.find((item) => item.id === cloud.provider) ?? cloud.providers[0]!;
+}
