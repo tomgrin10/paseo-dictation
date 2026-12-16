@@ -1,0 +1,1 @@
+- The live bar's edge is whole again: its 1px border was cut off at the left and right sides. Every hairline edge (the bar, queued rows, the bar's menu, cards) is now drawn inside its box, so nothing that clips can cut it.

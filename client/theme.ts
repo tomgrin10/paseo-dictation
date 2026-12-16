@@ -1,5 +1,6 @@
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import type { ViewStyle } from "react-native";
+import { edge } from "./edge.ts";
 
 /**
  * Theme-aware depth and tint, shared with the rest of the plugin family
@@ -35,11 +36,11 @@ export function tint(color: string, colors: Colors): string {
   return withAlpha(color, isLight(colors) ? 0.12 : 0.16);
 }
 
-/** Card depth: a hairline ring plus a soft lift in light themes, a single faint ring in dark ones. */
+/** Card depth (the hairline is a border, inside the box: client/edge.ts): a hairline plus a soft lift in light themes, a single faint ring in dark ones. */
 export function raised(colors: Colors): ViewStyle {
   return isLight(colors)
-    ? ({ boxShadow: "0px 0px 0px 1px rgba(0, 0, 0, 0.07), 0px 1px 2px -1px rgba(0, 0, 0, 0.06), 0px 2px 6px 0px rgba(0, 0, 0, 0.04)" } as ViewStyle)
-    : ({ boxShadow: "0px 0px 0px 1px rgba(255, 255, 255, 0.08)" } as ViewStyle);
+    ? (edge("rgba(0, 0, 0, 0.07)", "0px 1px 2px -1px rgba(0, 0, 0, 0.06), 0px 2px 6px 0px rgba(0, 0, 0, 0.04)") as ViewStyle)
+    : (edge("rgba(255, 255, 255, 0.08)") as ViewStyle);
 }
 
 export const tabular = { fontVariant: ["tabular-nums" as const] };

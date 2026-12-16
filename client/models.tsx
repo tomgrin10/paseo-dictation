@@ -7,6 +7,7 @@ import { cloudKeyRpc, modelDeleteRpc, modelDownloadRpc, settingsGetRpc, settings
 import { ENGINE_WORDS, autoEngine, languageHint, menuEngines, menuLabel, menuLanguages, menuWords, pickEngine, splitModels, downloadFraction, downloading, downloadWords, effectiveModel, languageOptions, languagesWords, megabytes } from "./choices";
 import { Button, errorText, text } from "./kit";
 import { PressScale } from "./motion";
+import { edge } from "./edge.ts";
 import { raised, tabular, withAlpha, type Theme } from "./theme";
 
 type Patch = { model?: string | null; language?: string | null; mainAction?: BarAction; enterKey?: BarAction; moreModels?: boolean; cloudTerms?: string[] | null; cloudCapUsd?: number | null; engine?: "cloud" | "local" | null };
@@ -278,7 +279,7 @@ export function BarMenu({ theme, api, compact, onClose }: { theme: Theme; api: S
       ? row(choice.id, ENGINE_WORDS.auto, language === "auto", () => pick({ language: "auto" }), ENGINE_WORDS.detects)
       : row(choice.id, choice.label, choice.id === language, () => pick({ language: choice.id })))}
   </View> : null;
-  return <View style={{ alignSelf: compact ? "stretch" : "flex-end", width: compact ? undefined : 280, padding: 4, marginBottom: 6, borderRadius: 10, backgroundColor: c.surface1, boxShadow: `0px 0px 0px 1px ${withAlpha(c.foreground, 0.08)}, 0px 8px 24px ${withAlpha("#000000", 0.12)}` } as ViewStyle}>
+  return <View style={{ alignSelf: compact ? "stretch" : "flex-end", width: compact ? undefined : 280, padding: 3, marginBottom: 6, borderRadius: 10, backgroundColor: c.surface1, ...edge(withAlpha(c.foreground, 0.08), `0px 8px 24px ${withAlpha("#000000", 0.12)}`) } as ViewStyle}>
     <View style={{ flexDirection: compact ? "row" : "column", gap: compact ? 4 : 0 }}>{engine}{languageColumn}</View>
     <View style={{ height: 1, backgroundColor: withAlpha(c.foreground, 0.06), marginVertical: 4, marginHorizontal: 6 }} />
     <Text style={{ fontSize: 12, lineHeight: 16, color: c.foregroundMuted, paddingHorizontal: 10, paddingVertical: compact ? 8 : 6 }}>More engines and downloads in Settings</Text>
