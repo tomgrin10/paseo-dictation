@@ -6,6 +6,16 @@
 export interface CloudText {
   final: string;
   partial: string;
+  /** The final words with where each ends in the audio (ms from the start), so a drop can be stitched at a part. */
+  finalTokens?: { text: string; endMs: number }[];
+  /** From the provider's per-word language tags: mostly right-to-left (Hebrew) or not. */
+  dir?: "rtl" | "ltr";
+}
+
+export interface KeyCheck {
+  ok: boolean;
+  message: string;
+  refused?: boolean;
 }
 
 export interface CloudStreamOptions {
@@ -15,6 +25,8 @@ export interface CloudStreamOptions {
   language: string;
   /** Audio is 16 kHz mono PCM16 little-endian, in order, with no gaps. */
   sampleRate: 16_000;
+  /** Words the person listed in Settings to help recognition (names, jargon). Absent: nothing is sent as context. */
+  terms?: string[];
   onText(text: CloudText): void;
   /** The stream can't go on (dropped, refused, rate limited). The core falls back to the local model. */
   onError(error: Error): void;
@@ -48,6 +60,11 @@ export interface CloudProvider {
   /** The published price, for estimates (the cost page and the spend cap); Settings can override it. */
   rate?: { usdPerHour: number; source: string };
   open(options: CloudStreamOptions): Promise<CloudStream>;
+  /**
+   * A no-audio call to check a key: "Key works." or the provider's own words, never the key. `refused`: the provider
+   * said the key is wrong (it isn't saved); a check that couldn't reach the provider saves the key and says so.
+   */
+  check?(key: string): Promise<KeyCheck>;
 }
 
 /**
@@ -57,6 +74,10 @@ export interface CloudProvider {
 export interface LiveEngine {
   open(callbacks: Pick<CloudStreamOptions, "onText" | "onError">): Promise<CloudStream> | null;
   endTimeoutMs?: number;
+  /** The provider's name, for the bar's fallback words ("Soniox dropped at 0:42, ..."). */
+  label?: () => string;
+  /** When open() says no although a provider is set (the monthly cap): the plain words for the bar. */
+  why?: () => string | null;
 }
 
 /**

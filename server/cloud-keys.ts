@@ -9,6 +9,13 @@ const PROVIDER_ID = /^[a-z][a-z0-9-]{0,39}$/;
 /** One line of printable characters, no spaces: what an API key looks like. Checked without quoting it back. */
 const KEY_SHAPE = /^[\x21-\x7e]{8,4096}$/;
 
+/** The key, trimmed, if it has a key's shape; the error never quotes it. */
+export function keyShape(key: string): string {
+  const value = key.trim();
+  if (!KEY_SHAPE.test(value)) throw new Error("That doesn't look like an API key: one line, no spaces, 8 to 4096 characters.");
+  return value;
+}
+
 export class CloudKeys {
   readonly dir: string;
   private readonly known = new Set<string>();
@@ -39,8 +46,7 @@ export class CloudKeys {
 
   /** Writes the key atomically, 0600 from the first byte. */
   async set(provider: string, key: string): Promise<void> {
-    const value = key.trim();
-    if (!KEY_SHAPE.test(value)) throw new Error("That doesn't look like an API key: one line, no spaces, 8 to 4096 characters.");
+    const value = keyShape(key);
     await mkdir(this.dir, { recursive: true, mode: 0o700 });
     const target = this.file(provider);
     const tmp = `${target}.${randomBytes(4).toString("hex")}.tmp`;

@@ -157,16 +157,26 @@ When the plugin has a cloud speech provider, Settings → Plugins → Dictation 
 field. Save your key there and dictation streams to the provider while you talk: the words show up live and the text
 is ready as soon as you stop. Every recording is still saved on your host first, so nothing is lost.
 
-- **Fallback:** if the provider refuses, drops or doesn't answer, the local model transcribes the saved audio. The bar
-  says so only then.
+- **Fallback:** if the provider refuses, drops or doesn't answer, the local model transcribes the saved audio. When it
+  drops mid-recording, its words up to the drop stay and the local model transcribes the rest, in order; the bar says
+  where it dropped. **Retry** sends a saved recording through the cloud engine again.
 - **The key** is saved on your host (readable only by Paseo's user) and is never shown again, sent to the app or
-  logged. **Remove key** goes back to local only.
+  logged. Saving it checks it with a call that sends no audio and shows "Key works." or the provider's answer. A key the
+  provider refuses isn't saved. **Remove key** goes back to local only.
+- **Words it should know:** names and jargon you list are sent as context with your audio. Nothing else is: no
+  workspace, file or chat content.
+- **Monthly cap** (off by default): set an amount and Settings shows this month's estimated spend against it. At the
+  cap the local model transcribes and the bar says why.
 - **Paseo's own dictation** ("Use for Paseo's dictation", the phone apps too) uses the cloud engine as well.
 - **What it costs:** with a key saved, Settings → Plugins → Dictation shows **Cloud cost**: the total so far, a small
   chart per day, week or month (it remembers your pick), and the price per hour it was worked out with. Unless the
   provider reports the cost itself, it's an estimate (billed time × price), and you can change the price there. With a
   monthly cap on, it shows what's spent of it. The plugin keeps only times and amounts for this, never words or audio.
-- No provider ships yet; one is coming. Each provider's data and retention terms will be listed here.
+- **Soniox** (real-time `stt-rt-v6`, about $0.12 per hour of audio; Hebrew and English hinted, the language of each
+  word tagged so mixed text reads the right way). It's hidden until it passes the mixed Hebrew + English check: set
+  `PASEO_DICTATION_SONIOX=1` in Paseo's environment to show it. Soniox's terms (read 2026-12-16): no audio or
+  transcripts kept for real-time, never used for training; only usage metadata (model, duration) is logged. The socket
+  opens when you press the mic and closes right after the final words, so idle time isn't billed.
 
 ## For agents
 
@@ -181,7 +191,7 @@ is ready as soon as you stop. Every recording is still saved on your host first,
   first and starts only when called again to confirm.
 - `dictation_settings`: change the model, the language, the main button (Send or the pencil) and what Enter does.
   It can also save the cloud engine's key from a key file (`cloudProvider` + `cloudKeyFile`; never shown back) or
-  remove it (`cloudKeyClear`).
+  remove it (`cloudKeyClear`), set the words it should know (`cloudTerms`) and the monthly cap (`cloudCapUsd`).
 - `dictation_usage`: what the cloud engine has cost per day, week or month, the total and the price it used; it can
   also set the period and the price per hour. Only when a cloud provider is set up.
 - `dictation_model_delete`: delete a model the plugin downloaded, after a confirm step. The model in use stays until

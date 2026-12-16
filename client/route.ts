@@ -16,7 +16,7 @@ export interface Where {
   note: string | null;
 }
 
-export type HostApi = SessionApi & Pick<DeviceEngine, "wav">;
+export type HostApi = SessionApi & Pick<DeviceEngine, "wav"> & { status?(input: Record<string, never>): Promise<{ cloud?: string | null }> };
 
 export interface RouterDeps {
   /** The message box's host (its own copy's RPCs). Null until the box has mounted. */
@@ -139,6 +139,14 @@ export class Router implements SessionApi {
     if (!rec) return this.host().chunk(input);
     if (rec.copy) rec.parts.set(input.seq, input.pcm);
     return this.call(rec, (api) => api.chunk(input));
+  }
+
+  /** Live audio for the cloud engine: only ever to the host (the one with the key); a recording on this Mac sends none. */
+  async stream(input: { id: string; at: number; pcm: string }): Promise<{ ok: boolean }> {
+    const rec = this.pinned.get(input.id);
+    if (rec?.copy) return { ok: false };
+    const host = this.host();
+    return host.stream ? host.stream(input) : { ok: false };
   }
 
   async finish(input: Parameters<SessionApi["finish"]>[0]): Promise<RecordingSummary> {

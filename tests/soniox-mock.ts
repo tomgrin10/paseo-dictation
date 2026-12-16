@@ -1,0 +1,166 @@
+// A stand-in Soniox real-time server on 127.0.0.1 for tests: a minimal WebSocket (RFC 6455) speaking the protocol
+// as documented (~/paseo-harness/scratch/dictation-cloud/providers.md, "Soniox protocol", read 2026-12-16): key in
+// the subprotocol, a JSON start message, binary PCM, {"type":"finalize"} -> final tokens + "<fin>", "" ends with
+// {"finished":true}, {"type":"ping"} -> pong, enable_reconnect -> reconnect token, seq, and replay. Invented words only.
+import { createHash, randomBytes } from "node:crypto";
+import { createServer, type Server } from "node:http";
+import type { Duplex } from "node:stream";
+
+export const MOCK_WORDS = ["amber", "kettle", "orbit", "velvet", "lantern", "pebble", "meadow", "copper", "harbor", "sparrow"];
+/** Hebrew-looking invented words for language tags (letters only, no meaning). */
+export const MOCK_HE = ["אבג", "דהו", "זחט", "יכל", "מנס"];
+
+export interface MockOptions {
+  key: string;
+  /** Drop the socket (no close frame) after this many audio frames on the first connection. */
+  dropAfterFrames?: number;
+  /** Refuse reconnects. */
+  noReconnect?: boolean;
+  /** Audio frames whose first byte is >= 100 are tagged Hebrew. */
+  hebrewFrom?: number;
+  /** Never answer finalize or end. */
+  hang?: boolean;
+}
+
+interface Session {
+  start: Record<string, unknown>;
+  /** Final tokens sent, partial tokens pending (one per audio frame), and the audio position in ms. */
+  pending: { text: string; language: string; start_ms: number; end_ms: number }[];
+  ms: number;
+  seq: number;
+  /** Client messages counted after the start message (pings excluded), for reconnect's last_request. */
+  requests: number;
+  sent: string[];
+  token: string;
+}
+
+export interface Mock {
+  url: string;
+  server: Server;
+  /** Every start message, every connection. */
+  starts: Record<string, unknown>[];
+  /** Text control messages received (finalize, ping, reconnect, ""), in order. */
+  controls: string[];
+  audioFrames: number;
+  connections: number;
+  close(): Promise<void>;
+}
+
+function frame(op: number, payload: Buffer): Buffer {
+  const len = payload.length;
+  const head = len < 126 ? Buffer.from([0x80 | op, len]) : len < 65536 ? Buffer.from([0x80 | op, 126, len >> 8, len & 255]) : Buffer.concat([Buffer.from([0x80 | op, 127, 0, 0, 0, 0]), (() => { const b = Buffer.alloc(4); b.writeUInt32BE(len); return b; })()]);
+  return Buffer.concat([head, payload]);
+}
+
+/** Reads client frames (masked) from a socket. */
+function reader(socket: Duplex, onFrame: (op: number, data: Buffer) => void) {
+  let buf = Buffer.alloc(0);
+  socket.on("data", (chunk: Buffer) => {
+    buf = Buffer.concat([buf, chunk]);
+    for (;;) {
+      if (buf.length < 2) return;
+      const op = buf[0]! & 15;
+      let len = buf[1]! & 127;
+      let at = 2;
+      if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); at = 4; } else if (len === 127) { if (buf.length < 10) return; len = buf.readUInt32BE(6); at = 10; }
+      const masked = (buf[1]! & 128) !== 0;
+      const need = at + (masked ? 4 : 0) + len;
+      if (buf.length < need) return;
+      const mask = masked ? buf.subarray(at, at + 4) : null;
+      const data = Buffer.from(buf.subarray(at + (masked ? 4 : 0), need));
+      if (mask) for (let i = 0; i < data.length; i++) data[i]! ^= mask[i % 4]!;
+      buf = buf.subarray(need);
+      onFrame(op, data);
+    }
+  });
+}
+
+export async function startMock(options: MockOptions): Promise<Mock> {
+  const sessions = new Map<string, Session>();
+  const mock: Mock = { url: "", server: createServer(), starts: [], controls: [], audioFrames: 0, connections: 0, close: async () => undefined };
+  const sockets = new Set<Duplex>();
+  mock.server.on("upgrade", (req, socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    socket.on("error", () => undefined);
+    const protocols = String(req.headers["sec-websocket-protocol"] ?? "").split(",").map((part) => part.trim());
+    const accept = createHash("sha1").update(`${req.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nSec-WebSocket-Protocol: soniox-api-key\r\n\r\n`);
+    mock.connections++;
+    const connection = mock.connections;
+    const send = (value: unknown, session?: Session) => {
+      const text = JSON.stringify(session ? { ...(value as object), seq: ++session.seq } : value);
+      if (session) session.sent.push(text);
+      socket.write(frame(1, Buffer.from(text)));
+    };
+    const fail = (code: number, type: string, message: string) => { send({ tokens: [], error_code: code, error_type: type, error_message: message }); socket.end(frame(8, Buffer.alloc(0))); };
+    // A bad key doesn't fail the handshake: the socket opens, then an error frame arrives and it closes.
+    const key = protocols[0] === "soniox-api-key" ? protocols[1] : undefined;
+    let session: Session | null = null;
+    let audioHere = 0;
+    reader(socket, (op, data) => {
+      if (op === 8) { socket.end(frame(8, Buffer.alloc(0))); return; }
+      if (op === 9) { socket.write(frame(10, data)); return; }
+      if (op === 2) {
+        if (!session) return;
+        session.requests++;
+        mock.audioFrames++;
+        audioHere++;
+        const ms = (data.length / 32) | 0;
+        const word = (data[0] ?? 0) >= (options.hebrewFrom ?? 256) ? MOCK_HE[data[0]! % MOCK_HE.length]! : MOCK_WORDS[data[0]! % MOCK_WORDS.length]!;
+        session.pending.push({ text: ` ${word}`, language: (data[0] ?? 0) >= (options.hebrewFrom ?? 256) ? "he" : "en", start_ms: session.ms, end_ms: session.ms + ms });
+        session.ms += ms;
+        // Every second pending word turns final on its own, like real-time results.
+        const finals = session.pending.length >= 2 ? session.pending.splice(0, session.pending.length) : [];
+        send({ tokens: [...finals.map((t) => ({ ...t, is_final: true, confidence: 0.9 })), ...session.pending.map((t) => ({ ...t, is_final: false, confidence: 0.5 }))], final_audio_proc_ms: session.ms, total_audio_proc_ms: session.ms }, session);
+        if (connection === 1 && options.dropAfterFrames !== undefined && audioHere >= options.dropAfterFrames) socket.destroy();
+        return;
+      }
+      if (op !== 1) return;
+      const text = data.toString("utf8");
+      if (!session && text !== "") {
+        const message = JSON.parse(text) as Record<string, unknown>;
+        if (key !== options.key) { fail(401, "unauthenticated", "Incorrect API key provided. (invented mock text)"); return; }
+        if (message.type === "reconnect") {
+          mock.controls.push("reconnect");
+          const found = [...sessions.values()].find((item) => item.token === message.reconnect_token);
+          if (!found || options.noReconnect) { fail(400, "reconnect_failed", "Reconnect refused (invented mock text)."); return; }
+          session = found;
+          session.token = randomBytes(6).toString("hex");
+          const lastSeq = Number(message.last_seq ?? 0);
+          send({ type: "reconnected", reconnect_token: session.token, last_request: session.requests });
+          for (const old of session.sent.slice(lastSeq)) socket.write(frame(1, Buffer.from(old)));
+          return;
+        }
+        mock.starts.push(message);
+        session = { start: message, pending: [], ms: 0, seq: 0, requests: 0, sent: [], token: randomBytes(6).toString("hex") };
+        sessions.set(session.token, session);
+        if (message.enable_reconnect) send({ type: "reconnect", reconnect_token: session.token, reconnect_url: mock.url });
+        return;
+      }
+      if (!session) return;
+      if (text !== "") {
+        const message = JSON.parse(text) as Record<string, unknown>;
+        if (message.type === "ping") { mock.controls.push("ping"); send({ type: "pong", id: message.id }); return; }
+        session.requests++;
+        mock.controls.push(String(message.type));
+        if (message.type === "finalize" && !options.hang) {
+          const finals = session.pending.splice(0, session.pending.length);
+          send({ tokens: [...finals.map((t) => ({ ...t, is_final: true, confidence: 0.9 })), { text: "<fin>", is_final: true }], final_audio_proc_ms: session.ms, total_audio_proc_ms: session.ms }, session);
+        }
+        return;
+      }
+      session.requests++;
+      mock.controls.push("end");
+      if (options.hang) return;
+      const finals = session.pending.splice(0, session.pending.length);
+      send({ tokens: finals.map((t) => ({ ...t, is_final: true, confidence: 0.9 })), final_audio_proc_ms: session.ms, total_audio_proc_ms: session.ms, finished: true }, session);
+      socket.end(frame(8, Buffer.alloc(0)));
+    });
+  });
+  await new Promise<void>((resolve) => mock.server.listen(0, "127.0.0.1", resolve));
+  const address = mock.server.address();
+  mock.url = `ws://127.0.0.1:${typeof address === "object" && address ? address.port : 0}/transcribe-websocket`;
+  mock.close = async () => { for (const socket of sockets) socket.destroy(); await new Promise<void>((resolve) => mock.server.close(() => resolve())); };
+  return mock;
+}

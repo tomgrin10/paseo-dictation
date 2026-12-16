@@ -1,0 +1,268 @@
+// The Soniox adapter for the cloud engine (server/dictation-core/cloud.ts). Real-time socket API as documented
+// on 2026-12-16 (soniox.com/docs/stt/api-reference/websocket-api): the key goes in the connection's subprotocol,
+// never in a message; a JSON start message; 16 kHz PCM16 audio; {"type":"finalize"} then "" ends at once (Done);
+// enable_reconnect with seq replay; a JSON ping only during pauses. Logs never carry the key, audio or words.
+// AGENTS.md "The cloud engine". The one network exception for it is in tests/plugin.test.ts.
+import type { CloudProvider, CloudStream, CloudStreamOptions, CloudText, KeyCheck } from "./dictation-core/cloud.ts";
+
+const SocketClass = globalThis.WebSocket;
+type Socket = InstanceType<typeof SocketClass>;
+
+/** The catalog data: one place to change the model or the rate. */
+export const SONIOX = {
+  id: "soniox",
+  label: "Soniox",
+  model: "stt-rt-v6",
+  url: "wss://stt-rt.soniox.com/transcribe-websocket",
+  rate: { usdPerHour: 0.12, source: "soniox.com/pricing, read 2026-12-16" },
+  /** Language choices: detect (hinting Hebrew and English), or one language. */
+  languages: ["auto", "he", "en"],
+} as const;
+
+/** Soniox closes a stream after 20 s with no message; a ping every 5 s of quiet keeps it (pauses only). */
+const PING_MS = 5_000;
+/** Send at most this far ahead of real time (Soniox asks for real-time pace; bursts may disconnect). */
+const BURST_MS = 2_000;
+/** Messages kept for a reconnect's replay; past this the stream can't reconnect and falls back instead. */
+const REPLAY_LIMIT = 64 * 1024 * 1024;
+const MAX_RECONNECTS = 3;
+
+export interface SonioxOptions {
+  /** Tests only: a stand-in server on 127.0.0.1. Production always uses SONIOX.url. */
+  url?: string;
+  pingMs?: number;
+  log?: (line: string) => void;
+}
+
+interface Token { text: string; is_final?: boolean; end_ms?: number; language?: string }
+interface Response { tokens?: Token[]; finished?: boolean; error_code?: number; error_type?: string; error_message?: string; type?: string; reconnect_token?: string; reconnect_url?: string; last_request?: number; seq?: number }
+
+function hints(language: string): string[] {
+  if (language === "he" || language === "en") return [language];
+  return ["he", "en"];
+}
+
+/** The provider's words, with the key scrubbed out in case a message ever quotes it. */
+function plain(message: string | undefined, key: string): string {
+  const text = (message ?? "Soniox closed the stream.").split(key).join("…").trim();
+  return text.length > 200 ? `${text.slice(0, 199)}…` : text;
+}
+
+function direction(tokens: Token[]): "rtl" | "ltr" | undefined {
+  let he = 0, other = 0;
+  for (const token of tokens) {
+    const letters = token.text.replace(/[^\p{L}]/gu, "").length;
+    if (token.language === "he" || token.language === "yi" || token.language === "ar") he += letters; else other += letters;
+  }
+  if (!he && !other) return undefined;
+  return he > other ? "rtl" : "ltr";
+}
+
+export function sonioxProvider(options: SonioxOptions = {}): CloudProvider & { check(key: string): Promise<KeyCheck> } {
+  const url = options.url ?? SONIOX.url;
+  if (!/^wss:\/\/stt-rt\.soniox\.com\//.test(url) && !/^ws:\/\/127\.0\.0\.1:\d+\//.test(url)) throw new Error("Soniox's address is fixed.");
+  const pingMs = options.pingMs ?? PING_MS;
+  const log = options.log ?? (() => undefined);
+
+  function connect(target: string, key: string): Socket {
+    const socket = new SocketClass(target, ["soniox-api-key", key]);
+    socket.binaryType = "arraybuffer";
+    return socket;
+  }
+
+  /** Context terms: only the person's list from Settings (`CloudStreamOptions.terms`); nothing else is ever sent. */
+  function startMessage(language: string, listed: string[] = []): string {
+    const terms = listed.map((term) => term.trim()).filter(Boolean);
+    return JSON.stringify({
+      model: SONIOX.model, audio_format: "pcm_s16le", sample_rate: 16000, num_channels: 1, language_hints: hints(language),
+      enable_language_identification: true, enable_reconnect: true, ...(terms.length ? { context: { terms } } : {}),
+    });
+  }
+
+  async function open(stream: CloudStreamOptions): Promise<CloudStream> {
+    if (!SocketClass) throw new Error("This Node has no web sockets.");
+    const key = stream.key;
+    const openedAt = Date.now();
+    let closedAt: number | null = null;
+    let socket = connect(url, key);
+    let closed = false;
+    let failed = false;
+    let finished = false;
+    let reconnectToken: string | null = null;
+    let reconnectUrl: string | null = null;
+    let reconnects = 0;
+    let lastSeq = 0;
+    /** Messages after the start message, numbered from 1, for a reconnect's replay. */
+    const sentLog: (string | Uint8Array)[] = [];
+    let logBytes = 0;
+    let replayable = true;
+    let endSent = false;
+    const finals: Token[] = [];
+    let partials: Token[] = [];
+    let lastSentAt = Date.now();
+    let pingId = 0;
+    let waitingPong: number | null = null;
+    let ending: { resolve: (text: string) => void; reject: (error: Error) => void } | null = null;
+    // Pacing: audio queued here goes out no faster than real time plus BURST_MS.
+    const queue: Uint8Array[] = [];
+    let sentAudioMs = 0;
+    const paceStart = Date.now();
+    let paceTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const finalText = () => finals.map((token) => token.text).join("").trim();
+    const fail = (message: string) => {
+      if (failed || closed) return;
+      failed = true;
+      log(`soniox: stream stopped (${message.length} chars of provider words, not logged)`);
+      stream.onError(new Error(message));
+      ending?.reject(new Error(message));
+      shut();
+    };
+    const shut = () => {
+      if (closedAt === null) closedAt = Date.now();
+      clearInterval(pinger);
+      if (paceTimer) clearTimeout(paceTimer);
+      try { socket.close(); } catch { /* already closed */ }
+    };
+
+    const raw = (message: string | Uint8Array) => {
+      if (socket.readyState === SocketClass.OPEN) { socket.send(message); lastSentAt = Date.now(); }
+    };
+    /** A counted message: kept for replay, sent now when the socket is open (otherwise the replay sends it). */
+    const send = (message: string | Uint8Array) => {
+      if (replayable) {
+        sentLog.push(message);
+        logBytes += message.length;
+        if (logBytes > REPLAY_LIMIT) { replayable = false; reconnectToken = null; sentLog.length = 0; }
+      }
+      raw(message);
+    };
+
+    const pump = () => {
+      paceTimer = null;
+      while (queue.length) {
+        const ahead = sentAudioMs - (Date.now() - paceStart);
+        if (ahead > BURST_MS) { paceTimer = setTimeout(pump, ahead - BURST_MS); return; }
+        const pcm = queue.shift()!;
+        sentAudioMs += pcm.length / 32;
+        send(pcm);
+      }
+      // Done: finalize what's heard, then end the stream right away (it closes after the final tokens).
+      if (ending && !finished && !endSent) { endSent = true; send(JSON.stringify({ type: "finalize" })); send(""); }
+    };
+
+    const onMessage = (event: { data: unknown }) => {
+      let response: Response;
+      try { response = JSON.parse(String(event.data)) as Response; } catch { return; }
+      if (response.error_code) { fail(`Soniox: ${plain(response.error_message, key)}`); return; }
+      if (response.type === "pong") { waitingPong = null; return; }
+      if (response.type === "reconnect") { reconnectToken = response.reconnect_token ?? null; reconnectUrl = response.reconnect_url ?? null; return; }
+      if (response.type === "reconnected") {
+        reconnectToken = response.reconnect_token ?? reconnectToken;
+        // Resend everything the server hadn't processed yet, in order.
+        for (const message of sentLog.slice(response.last_request ?? 0)) raw(message);
+        return;
+      }
+      if (typeof response.seq === "number") { if (response.seq <= lastSeq) return; lastSeq = response.seq; }
+      let fin = false;
+      if (response.tokens) {
+        partials = [];
+        for (const token of response.tokens) {
+          if (token.text === "<fin>") { fin = true; continue; }
+          if (token.text === "<end>") continue;
+          if (token.is_final) finals.push(token); else partials.push(token);
+        }
+        const text: CloudText = {
+          final: finalText(),
+          partial: partials.map((token) => token.text).join("").trim(),
+          finalTokens: finals.map((token) => ({ text: token.text, endMs: token.end_ms ?? 0 })),
+          ...(direction([...finals, ...partials]) ? { dir: direction([...finals, ...partials]) } : {}),
+        };
+        stream.onText(text);
+      }
+      if (response.finished || fin) {
+        if (response.finished) finished = true;
+        if (ending) { const done = ending; ending = null; done.resolve(finalText()); }
+        if (response.finished) { closed = true; shut(); }
+      }
+    };
+
+    const wire = (target: Socket, first: string) => new Promise<void>((resolve, reject) => {
+      target.onopen = () => { target.send(first); lastSentAt = Date.now(); resolve(); };
+      target.onmessage = onMessage as unknown as typeof target.onmessage;
+      target.onerror = () => reject(new Error("Soniox couldn't be reached."));
+      target.onclose = () => {
+        reject(new Error("Soniox closed the connection."));
+        if (target !== socket || closed || failed || finished) return;
+        void reconnect();
+      };
+    });
+
+    async function reconnect() {
+      if (!reconnectToken || !reconnectUrl || reconnects >= MAX_RECONNECTS) { fail("Soniox dropped the stream."); return; }
+      reconnects++;
+      log("soniox: reconnecting");
+      const target = reconnectUrl === url || /^wss:\/\/[a-z0-9.-]+\.soniox\.com\//.test(reconnectUrl) ? reconnectUrl : null;
+      if (!target) { fail("Soniox sent a reconnect address that isn't Soniox's."); return; }
+      socket = connect(target, key);
+      try { await wire(socket, JSON.stringify({ type: "reconnect", reconnect_token: reconnectToken, last_seq: lastSeq })); } catch { if (!closed && !failed) void reconnect(); }
+    }
+
+    const pinger = setInterval(() => {
+      if (closed || failed || ending || finished) return;
+      if (waitingPong !== null && Date.now() - waitingPong > pingMs) { waitingPong = null; try { socket.close(); } catch { /* reconnect follows */ } return; }
+      if (Date.now() - lastSentAt < pingMs) return;
+      waitingPong = Date.now();
+      raw(JSON.stringify({ type: "ping", id: ++pingId }));
+    }, Math.max(10, Math.floor(pingMs / 4)));
+    pinger.unref?.();
+
+    await wire(socket, startMessage(stream.language, stream.terms)).catch((error) => { shut(); throw error; });
+
+    return {
+      meta: { provider: SONIOX.id, model: SONIOX.model },
+      usage: () => ({ seconds: ((closedAt ?? Date.now()) - openedAt) / 1000, source: "metered" }),
+      write(pcm) {
+        if (closed || failed || ending) return;
+        queue.push(pcm);
+        if (!paceTimer) pump();
+      },
+      end() {
+        if (failed) return Promise.reject(new Error("Soniox stopped."));
+        if (finished) return Promise.resolve(finalText());
+        return new Promise<string>((resolve, reject) => {
+          ending = { resolve, reject };
+          if (!paceTimer) pump();
+        });
+      },
+      close() {
+        if (closed) return;
+        closed = true;
+        shut();
+      },
+    };
+  }
+
+  /** Opens a stream with no audio and ends it at once: "Key works." or Soniox's own words. Never the key. */
+  async function check(key: string): Promise<KeyCheck> {
+    let socket: Socket;
+    try { socket = connect(url, key); } catch { return { ok: false, message: "Soniox couldn't be reached." }; }
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (result: KeyCheck) => { if (settled) return; settled = true; clearTimeout(timer); try { socket.close(); } catch { /* closed */ } resolve(result); };
+      const timer = setTimeout(() => done({ ok: false, message: "Soniox didn't answer in 10 seconds." }), 10_000);
+      socket.onopen = () => { socket.send(JSON.stringify({ model: SONIOX.model, audio_format: "pcm_s16le", sample_rate: 16000, num_channels: 1 })); socket.send(""); };
+      socket.onmessage = (event) => {
+        let response: Response;
+        try { response = JSON.parse(String(event.data)) as Response; } catch { return; }
+        // 401: Soniox says the key is wrong, so it isn't saved. Anything else (402 billing, 429) keeps it.
+        if (response.error_code) done({ ok: false, message: `Soniox: ${plain(response.error_message, key)}`, ...(response.error_code === 401 || response.error_type === "unauthenticated" ? { refused: true } : {}) });
+        else if (response.finished) done({ ok: true, message: "Key works." });
+      };
+      socket.onerror = () => done({ ok: false, message: "Soniox couldn't be reached." });
+      socket.onclose = () => done({ ok: false, message: "Soniox closed the connection before answering." });
+    });
+  }
+
+  return { id: SONIOX.id, label: SONIOX.label, languages: [...SONIOX.languages], rate: SONIOX.rate, open, check };
+}

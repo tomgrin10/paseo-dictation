@@ -132,6 +132,28 @@ describe("plugin", () => {
         assert.match(source, /protocol !== "https:" && !local/, "https only, plain http only to 127.0.0.1 in tests");
       },
     },
+    {
+      file: "server/dictation-core/socket.ts",
+      why: "The socket for other plugins (docs/socket.md): a Unix socket file on this host; never calls out.",
+      allowedImport: 'import { connect, createServer, type Server, type Socket } from "node:net";',
+      check(source) {
+        assert.deepEqual([...source.matchAll(/\.listen\(([^,)]*)/g)].map((m) => m[1]), ["path"], "listens on a socket file only, never a port");
+        assert.deepEqual([...source.matchAll(/\bconnect\(([^)]*)\)/g)].map((m) => m[1]), ["path"], "connects only to its own socket file");
+      },
+    },
+    {
+      file: "server/soniox.ts",
+      why: "The Soniox cloud engine (Q300): audio goes to Soniox only when the person saved its key; one fixed host.",
+      allowedImport: "const SocketClass = globalThis.WebSocket;",
+      check(source) {
+        for (const [, spec] of source.matchAll(/from "([^"]+)"/g)) assert.equal(spec, "./dictation-core/cloud.ts", `imports ${spec}: it only sees what the core hands it`);
+        assert.match(source, /url: "wss:\/\/stt-rt\.soniox\.com\/transcribe-websocket"/, "the fixed Soniox address");
+        assert.ok(source.includes(String.raw`if (!/^wss:\/\/stt-rt\.soniox\.com\//.test(url) && !/^ws:\/\/127\.0\.0\.1:\d+\//.test(url))`), "another address only on 127.0.0.1 (tests)");
+        assert.match(source, /\["soniox-api-key", key\]/, "the key travels in the subprotocol, never in a message");
+        assert.doesNotMatch(source, /api_key/, "never the key in a message");
+        for (const [call] of source.matchAll(/\blog\(([^;]*)\);/g)) for (const [, value] of call.matchAll(/\$\{([^}]*)\}/g)) assert.match(value!, /\.length$/, `logs never carry the key, audio or words: ${call}`);
+      },
+    },
   ];
 
   test("no network calls with audio: no fetch, http or sockets outside the listed exceptions", async () => {
@@ -139,7 +161,7 @@ describe("plugin", () => {
       const source = await read(file);
       const exception = NETWORK_EXCEPTIONS.find((entry) => entry.file === file);
       const rest = exception ? source.split(exception.allowedImport).join("") : source;
-      assert.doesNotMatch(rest, /\bfetch\(|node:https?"|XMLHttpRequest|WebSocket\(/, file);
+      assert.doesNotMatch(rest, /\bfetch\b|node:(https?|net|tls|dgram|http2)"|XMLHttpRequest|\bWebSocket\b|\bEventSource\b/, file);
     }
   });
 

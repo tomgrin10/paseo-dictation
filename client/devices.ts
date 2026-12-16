@@ -145,6 +145,8 @@ export interface ChooseInput {
   hostLabel: string;
   /** The app's built-in host (null on the web and phones). */
   desktop: DesktopHost | null;
+  /** The host's cloud engine is on: Auto sends to the host, so every cloud call comes from the host (its key). */
+  hostCloud?: boolean;
 }
 
 /**
@@ -154,6 +156,7 @@ export interface ChooseInput {
 export async function chooseWhere(input: ChooseInput): Promise<Choice> {
   const { setting, copy } = input;
   if (setting === "host" || input.hostIsThisDevice) return { where: "host", copy: null, note: null };
+  if (setting === "auto" && input.hostCloud) return { where: "host", copy: null, note: null };
   const name = deviceName(copy?.device.platform ?? input.desktop?.platform ?? "");
   const fallback = (why: string): Choice => ({ where: "host", copy: null, note: setting === "this-device" ? `${why}, so this runs on ${input.hostLabel}.` : null });
   // No desktop app (a phone, a browser): there's no Mac here to talk about. The host does it, with no note, whatever

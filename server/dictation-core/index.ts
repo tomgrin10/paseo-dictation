@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isSilent, pcm16ToWav } from "../../shared/audio.ts";
-import { END_TIMEOUT_MS, FALLBACK_NOTE, type CloudStream, type LiveEngine, type UsageLine } from "./cloud.ts";
+import { END_TIMEOUT_MS, FALLBACK_NOTE, type CloudStream, type CloudText, type LiveEngine, type UsageLine } from "./cloud.ts";
 import { lineOrder, queueItems, type Claim, type QueueFallback, type QueueIntent, type QueueItem } from "./queue.ts";
 
 export type { QueueFallback, QueueIntent, QueueItem, QueueState } from "./queue.ts";
@@ -58,6 +58,8 @@ export interface Recording {
   via?: "cloud";
   /** Plain words for the bar: set only when the cloud engine fell back to the local model. */
   note?: string;
+  /** From the cloud's per-word language tags: the text reads right to left (mostly Hebrew). */
+  dir?: "rtl" | "ltr";
 }
 
 export interface DictationEvent {
@@ -68,6 +70,7 @@ export interface DictationEvent {
   /** Chunks still waiting for the engine. */
   pending: number;
   note?: string;
+  dir?: "rtl" | "ltr";
 }
 
 export interface Engine {
@@ -100,6 +103,8 @@ interface Live {
   stream: Promise<CloudStream>;
   final: string;
   partial: string;
+  /** The final words with where each ends (ms), to keep the cloud's words for whole parts after a drop. */
+  finalTokens: { text: string; endMs: number }[];
   /** Audio written to the stream so far, from the start: it always gets the audio in order, with no gaps. */
   fed: number;
   /** Audio that arrived ahead of a gap, by offset, until the gap fills. */
@@ -128,6 +133,12 @@ const chunkFile = (seq: number) => `${String(seq).padStart(4, "0")}.pcm`;
 
 export function defaultBackoffMs(attempt: number): number {
   return Math.min(60_000, 1000 * 2 ** (attempt - 1));
+}
+
+/** m:ss for a place in a recording. */
+function clock(ms: number): string {
+  const seconds = Math.floor(ms / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 export function joinText(parts: string[]): string {
@@ -225,6 +236,7 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
       pending: rec.chunks.filter((chunk) => chunk.state === "pending").length,
       ...(rec.error ? { error: rec.error } : {}),
       ...(rec.note ? { note: rec.note } : {}),
+      ...(rec.dir ? { dir: rec.dir } : {}),
     };
     for (const listener of listeners) if (listener.id === null || listener.id === rec.id) {
       try { listener.fn(event); } catch (error) { log(`listener: ${(error as Error).message}`); }
@@ -328,26 +340,34 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
   }
 
   /** Starts streaming a new recording when a cloud engine is set up; otherwise the local model has it, as before. */
-  function openLive(rec: Recording) {
+  function openLive(rec: Recording, kind: UsageLine["kind"] = "dictation"): boolean {
     let stream: Promise<CloudStream> | null;
     try {
       stream = options.live?.open({ onText: (text) => heard(rec.id, text), onError: () => fallBack(rec.id) }) ?? null;
     } catch {
       stream = Promise.reject(new Error("open failed"));
     }
-    if (!stream) return;
-    const live: Live = { id: rec.id, stream, final: "", partial: "", fed: 0, held: new Map(), parts: new Map(), chain: Promise.resolve(), ending: false, openedAt: Date.now(), kind: "dictation" };
+    if (!stream) {
+      const why = options.live?.why?.();
+      if (why) rec.note = why;
+      return false;
+    }
+    const live: Live = { id: rec.id, stream, final: "", partial: "", finalTokens: [], fed: 0, held: new Map(), parts: new Map(), chain: Promise.resolve(), ending: false, openedAt: Date.now(), kind };
     stream.catch(() => fallBack(rec.id));
     lives.set(rec.id, live);
     rec.via = "cloud";
+    delete rec.note;
+    return true;
   }
 
-  function heard(id: string, text: { final: string; partial: string }) {
+  function heard(id: string, text: CloudText) {
     const live = lives.get(id);
     const rec = recordings.get(id);
     if (!live || !rec) return;
     live.final = text.final;
     live.partial = text.partial;
+    if (text.finalTokens) live.finalTokens = text.finalTokens;
+    if (text.dir) rec.dir = text.dir;
     settle(rec);
     emit(rec);
   }
@@ -445,19 +465,60 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
     try { options.onUsage(line); } catch (error) { log(`usage: ${(error as Error).message}`); }
   }
 
-  /** The cloud engine stopped (refused, dropped, no answer): the saved parts go to the local model, and the bar says so. */
+  /**
+   * The cloud engine stopped (refused, dropped, no answer). Its final words for whole parts stay; the parts after go
+   * to the local model, so the text is stitched in order and nothing is lost. The bar says where it dropped.
+   */
   function fallBack(id: string) {
-    if (!lives.has(id)) return;
+    const live = lives.get(id);
+    if (!live) return;
     closeLive(id, "fallback");
     const rec = recordings.get(id);
     if (!rec || rec.state === "cancelled") return;
     // Never the provider's words or the error: they can carry text or the key.
     log(`recording ${id}: the cloud engine stopped; the local model takes over`);
     delete rec.via;
-    rec.note = FALLBACK_NOTE;
+    const ordered = [...rec.chunks].sort((a, b) => a.seq - b.seq);
+    const lastFinal = live.finalTokens.at(-1)?.endMs ?? 0;
+    let at = 0, keep = -1, keptMs = 0;
+    for (const [index, chunk] of ordered.entries()) {
+      if (chunk.seq !== index) break;
+      at += chunk.bytes / 32;
+      if (at > lastFinal + 1) break;
+      keep = index;
+      keptMs = at;
+    }
+    if (keep >= 0) {
+      const words = joinText([live.finalTokens.filter((token) => token.endMs <= keptMs + 1).map((token) => token.text).join("")]);
+      ordered.slice(0, keep + 1).forEach((chunk, index) => { chunk.state = "done"; chunk.text = index === 0 ? words : ""; chunk.attempts++; delete chunk.error; });
+    }
+    const label = options.live?.label?.();
+    rec.note = keep >= 0 && label ? `${label} dropped at ${clock(keptMs)}, so the local model transcribed the rest.` : label ? `${label} didn't answer, so the local model is transcribing it.` : FALLBACK_NOTE;
     settle(rec);
     void save(rec).catch((error) => log(`save ${rec.id}: ${error.message}`)).then(() => emit(rec));
     for (const chunk of rec.chunks) if (chunk.state === "pending") enqueue(id, chunk.seq);
+  }
+
+  /** Retry through the cloud: every saved part again, in order, from disk. False: the local model's Retry instead. */
+  async function retryInCloud(rec: Recording): Promise<boolean> {
+    if (!openLive(rec, "retry")) return false;
+    const live = lives.get(rec.id)!;
+    if (rec.state === "recording" || rec.state === "cancelled") delete rec.cancelledAt;
+    rec.total = Math.max(rec.total ?? 0, rec.chunks.length);
+    rec.state = "transcribing";
+    rec.queuedAt = now();
+    delete rec.parkedAt;
+    delete rec.insertedAt;
+    for (const chunk of rec.chunks) { chunk.state = "pending"; chunk.text = ""; chunk.attempts = 0; delete chunk.error; }
+    settle(rec);
+    await save(rec);
+    emit(rec);
+    for (const chunk of rec.chunks) {
+      try { live.parts.set(chunk.seq, new Uint8Array(await readFile(join(dirOf(rec.id), chunkFile(chunk.seq))))); } catch { /* a missing part: the stream ends short */ }
+    }
+    feedParts(rec, live);
+    maybeEnd(rec);
+    return true;
   }
 
   const loaded = (async () => {
@@ -559,8 +620,9 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
     async retry(id) {
       await loaded;
       const rec = require(id);
-      // Retry is the local model's: a stream still going is dropped quietly.
+      // A stream still going is dropped quietly; Retry then goes through the cloud engine when it's on.
       if (lives.has(id)) { closeLive(id); delete rec.via; }
+      if (options.live && rec.chunks.length && await retryInCloud(rec)) return rec;
       // A recording whose app went away mid-way transcribes what was saved.
       if (rec.state === "recording" || rec.state === "cancelled") {
         rec.total = rec.chunks.length;

@@ -58,7 +58,7 @@ async function everythingButTheKey(): Promise<string> {
 describe("the cloud engine's key", () => {
   test("stored 0600 on the server, never in settings, status, the audit log or the logs", async () => {
     const settings = await service.setCloudKey("fake", KEY, "settings");
-    assert.deepEqual(settings.cloud, { providers: [{ id: "fake", label: "Invented Cloud" }], provider: "fake", hasKey: true });
+    assert.deepEqual(settings.cloud, { providers: [{ id: "fake", label: "Invented Cloud" }], provider: "fake", hasKey: true, check: { ok: true, message: "Key works." }, terms: [], cap: null });
     const file = join(home, "dictation", "cloud", "fake.key");
     assert.equal((await stat(file)).mode & 0o777, 0o600);
     assert.equal((await stat(join(home, "dictation", "cloud"))).mode & 0o777, 0o700);
@@ -166,5 +166,79 @@ describe("no adapter, no cloud anywhere (ships dark)", () => {
     const settingsTool = dictationTools(service).find((candidate) => candidate.name === "dictation_settings") as unknown as { description: string; input: { shape: object } };
     assert.match(settingsTool.description, /cloud engine/i);
     assert.ok("cloudKeyFile" in settingsTool.input.shape);
+  });
+});
+
+describe("Soniox in the service", () => {
+  test("Soniox ships hidden: registered only with PASEO_DICTATION_SONIOX=1 until Tom's mixed He+En check", async () => {
+    const { cloudProviders } = await import("../server/cloud-providers.ts");
+    assert.deepEqual(cloudProviders({}).map((provider) => provider.id), []);
+    assert.deepEqual(cloudProviders({ PASEO_DICTATION_SONIOX: "1" }).map((provider) => provider.id), ["soniox"]);
+  });
+
+  test("saving a key checks it first: a refused key isn't saved, and neither answer repeats the key", async () => {
+    cloud.checkResult = { ok: false, refused: true, message: "Invented Cloud: the key isn't valid." };
+    await assert.rejects(service.setCloudKey("fake", KEY, "settings"), (error: Error) => error.message === "Invented Cloud: the key isn't valid." && !error.message.includes(KEY));
+    assert.equal(service.dictationSettings().cloud!.hasKey, false);
+    cloud.checkResult = { ok: true, message: "Key works." };
+    const saved = await service.setCloudKey("fake", KEY, "settings");
+    assert.equal(saved.cloud!.hasKey, true);
+    assert.deepEqual(saved.cloud!.check, { ok: true, message: "Key works." });
+    // A check that couldn't reach the provider still saves (the key may be fine): it says so.
+    cloud.checkResult = { ok: false, message: "Invented Cloud couldn't be reached." };
+    const unreached = await service.setCloudKey("fake", `${KEY}-2`, "settings");
+    assert.equal(unreached.cloud!.hasKey, true);
+    assert.deepEqual(unreached.cloud!.check, { ok: false, message: "Invented Cloud couldn't be reached." });
+    assert.ok(!JSON.stringify(unreached).includes(KEY));
+  });
+
+  test("context terms come only from the person's list in Settings; none set, none sent", async () => {
+    await service.setCloudKey("fake", KEY, "settings");
+    const go = async (id: string) => {
+      const rec = await service.core.start({ id });
+      await service.core.addChunk(rec.id, 0, new Uint8Array(3200).fill(1));
+      await service.core.finish(rec.id, 1);
+      await until(() => service.core.get(rec.id)!.state === "done", "done");
+    };
+    await go("terms-1");
+    assert.equal(cloud.opened[0]!.terms, undefined);
+    const settings = await service.setDictationSettings({ cloudTerms: ["Paseo", " Sherpa ", ""] });
+    assert.deepEqual(settings.cloud!.terms, ["Paseo", "Sherpa"]);
+    await go("terms-2");
+    assert.deepEqual(cloud.opened[1]!.terms, ["Paseo", "Sherpa"]);
+    const tooMany = service.setDictationSettings({ cloudTerms: Array.from({ length: 201 }, (_, index) => `term${index}`) });
+    await assert.rejects(tooMany, /at most 200/);
+  });
+
+  test("a monthly spend cap, off by default: at the cap the local model transcribes and the bar says why", async () => {
+    let spent = 4.99;
+    service.monthSpend = async () => spent;
+    await service.setCloudKey("fake", KEY, "settings");
+    assert.equal(service.dictationSettings().cloud!.cap, null);
+    const settings = await service.setDictationSettings({ cloudCapUsd: 5 });
+    assert.deepEqual(settings.cloud!.cap, { usd: 5, spentUsd: 4.99 });
+    const under = await service.core.start({ id: "cap-one" });
+    assert.equal(service.core.get(under.id)!.via, "cloud");
+    await service.core.cancel(under.id);
+    spent = 5;
+    await service.refreshSpend();
+    const over = await service.core.start({ id: "cap-two" });
+    assert.equal(service.core.get(over.id)!.via, undefined);
+    assert.equal(service.core.get(over.id)!.note, "This month's Invented Cloud spend reached its $5.00 cap, so the local model is transcribing.");
+    await service.core.addChunk(over.id, 0, new Uint8Array(3200).fill(2));
+    await service.core.finish(over.id, 1);
+    await until(() => service.core.get(over.id)!.state === "done", "done locally");
+    assert.equal(service.core.get(over.id)!.text, "local2");
+    await service.setDictationSettings({ cloudCapUsd: null });
+    const off = await service.core.start({ id: "cap-three" });
+    assert.equal(service.core.get(off.id)!.via, "cloud", "no cap: the cloud engine again");
+    await assert.rejects(service.setDictationSettings({ cloudCapUsd: -1 }), /0 or more/);
+  });
+
+  test("dictation_settings sets the terms and the cap (agent parity) and describes them", async () => {
+    await service.setCloudKey("fake", KEY, "settings");
+    const result = await tool("dictation_settings").execute({ cloudTerms: ["Paseo"], cloudCapUsd: 10 }, { agent: { id: "agent-1" } });
+    assert.match(result.text, /Cloud terms: Paseo/);
+    assert.match(result.text, /Monthly cap: \$0\.00 of \$10\.00/);
   });
 });

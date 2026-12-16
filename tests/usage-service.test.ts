@@ -1,6 +1,6 @@
 // Cloud usage through the service, the RPC's data and the dictation_usage tool. Invented keys, words and numbers.
 import { strict as assert } from "node:assert";
-import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
@@ -118,9 +118,9 @@ describe("the period, the rate and the cap", () => {
     await service.setCloudKey("fake", KEY, "settings");
     await seed([invented(new Date().toISOString(), 3600)]);
     assert.equal((await service.dictationUsage())!.cap, undefined);
-    const settings = join(home, "dictation", "settings.json");
-    await writeFile(settings, JSON.stringify({ ...JSON.parse(await readFile(settings, "utf8")), cloudCapUsd: 5 }));
+    await service.setDictationSettings({ cloudCapUsd: 5 });
     assert.deepEqual((await service.dictationUsage())!.cap, { usd: 5, spentUsd: 0.12 });
+    assert.deepEqual(service.dictationSettings().cloud?.cap, { usd: 5, spentUsd: 0.12 }, "the spend cap counts from the same store, at the same rate");
   });
 });
 
