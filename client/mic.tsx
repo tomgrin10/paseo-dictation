@@ -510,7 +510,7 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, width
       {stacked || inline ? null : place}
       <View accessibilityLiveRegion="polite" style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>
         {offline ? <Icon name="CloudOff" size={12} color={c.foregroundMuted} /> : null}
-        <LiveWords theme={theme} value={offline ? ((view as SessionView & Mobile).unsaved ? UNSAVED : OFFLINE) : view.message ?? view.text} max={inline || compact ? 40 : 96} placeholder={view.fallback ?? where.note ?? (view.phase === "starting" ? "Starting the mic…" : "Listening…")} />
+        <LiveWords theme={theme} value={offline ? ((view as SessionView & Mobile).unsaved ? UNSAVED : OFFLINE) : view.message ?? view.text} max={inline || compact ? 40 : 96} dir={offline || view.message ? null : view.dir} placeholder={view.fallback ?? where.note ?? (view.phase === "starting" ? "Starting the mic…" : "Listening…")} />
       </View>
     </View>;
     // Which one is the big button, and which one Enter presses, are in Settings; Send by default, like Paseo's own.

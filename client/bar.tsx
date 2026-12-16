@@ -85,7 +85,7 @@ export function Clock({ theme, value }: { theme: Theme; value: string }) {
  * The words so far, one line ending where you are. Words that just arrived are in full ink; the rest settle to muted,
  * so you can see the engine keeping up without anything sliding around.
  */
-export function LiveWords({ theme, value, placeholder, accessibilityLabel, max = 96 }: { theme: Theme; value: string; placeholder: string; accessibilityLabel?: string; max?: number }) {
+export function LiveWords({ theme, value, placeholder, accessibilityLabel, max = 96, dir = null }: { theme: Theme; value: string; placeholder: string; accessibilityLabel?: string; max?: number; dir?: "rtl" | "ltr" | null }) {
   const c = theme.colors;
   const previous = useRef("");
   const [settled, setSettled] = useState("");
@@ -99,11 +99,13 @@ export function LiveWords({ theme, value, placeholder, accessibilityLabel, max =
     return () => clearTimeout(timer);
   }, [value]);
   const style = { fontSize: 13, lineHeight: 18, flexShrink: 1, minWidth: 0, flexGrow: 1 } as const;
+  // Mixed Hebrew + English: the cloud's language tags say which way the line reads, so it starts on the right side.
+  const flow = dir ? { writingDirection: dir, textAlign: dir === "rtl" ? "right" as const : "left" as const } : {};
   if (!value) return <Text numberOfLines={1} style={{ ...style, color: c.foregroundMuted }}>{placeholder}</Text>;
   // The newest words only, cut at a word, so the line ends where you are (in any script).
   const shown = tail(value, max);
   const fresh = Math.min(shown.length, value.length - settled.length);
-  return <Text numberOfLines={1} accessibilityLabel={accessibilityLabel} style={{ ...style, color: c.foregroundMuted }}>
+  return <Text numberOfLines={1} accessibilityLabel={accessibilityLabel} style={{ ...style, ...flow, color: c.foregroundMuted }}>
     {shown.slice(0, shown.length - fresh)}<Text style={{ color: c.foreground }}>{shown.slice(shown.length - fresh)}</Text>
   </Text>;
 }

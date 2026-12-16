@@ -34,6 +34,8 @@ export interface SessionView {
   ended: string | null;
   /** Plain words from the host, only when the cloud engine fell back to the local model (event `note`). */
   fallback: string | null;
+  /** The live text reads right to left (the cloud engine's language tags: mostly Hebrew); null: the page decides. */
+  dir: "rtl" | "ltr" | null;
   /** True after an upload to the host failed, false again on the next one that gets there. */
   offline: boolean;
   /**
@@ -169,7 +171,7 @@ export const MIC_WENT_QUIET = "The mic stopped sending sound, so the recording s
 /** Said when the page came back and the mic didn't (a phone's lock screen, a call, another app). */
 export const MIC_TAKEN = "The recording stopped when the screen locked or another app took the mic. What you said is kept.";
 
-const IDLE: SessionView = { phase: "idle", id: null, text: "", seconds: 0, level: 0, levels: [], parts: 0, pending: 0, message: null, saved: true, sending: false, sendFailed: false, ended: null, fallback: null, offline: false, unsaved: false, local: [] };
+const IDLE: SessionView = { phase: "idle", id: null, text: "", seconds: 0, level: 0, levels: [], parts: 0, pending: 0, message: null, saved: true, sending: false, sendFailed: false, ended: null, fallback: null, dir: null, offline: false, unsaved: false, local: [] };
 
 export function randomId(): string {
   const bytes = new Uint8Array(12);
@@ -663,6 +665,7 @@ export class DictationSession {
     this.serverPending = event.pending;
     if (event.state === "cancelled") return;
     if (event.note && event.note !== this.view.fallback) this.set({ fallback: event.note });
+    if (event.dir && event.dir !== this.view.dir) this.set({ dir: event.dir });
     if (event.state === "failed" && this.finished) {
       // A Retry later puts the text in the box: it never sends on its own.
       this.sender = null;
