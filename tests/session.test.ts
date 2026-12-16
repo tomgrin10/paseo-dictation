@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, test } from "node:test";
-import { DictationSession, HEAD, type SessionApi, type StoredChunk } from "../client/session.ts";
+import { DictationSession, HEAD, LEASE_MS, TAIL, type SessionApi, type StoredChunk } from "../client/session.ts";
 import type { RecordingSummary } from "../shared/contracts.ts";
 
 const summary = (id: string, patch: Partial<RecordingSummary> = {}): RecordingSummary => ({ id, createdAt: 1, state: "recording", text: "", seconds: 0, pending: 0, source: "composer", ...patch });
@@ -46,11 +46,11 @@ function harness(options: { finishFailures?: number; stored?: StoredChunk[]; chu
       return { stop() { micOpen = false; } };
     },
     mirror: {
-      // `mirrored` counts audio parts; `stored` also holds each recording's HEAD record (its part count).
+      // `mirrored` counts audio parts; `stored` also holds each recording's HEAD record (its part count, its lease) and TAIL.
       async put(chunk) {
         if (options.putFails?.(chunk)) return false;
         await options.putDelay?.(chunk);
-        if (chunk.seq !== HEAD) mirrored.add(`${chunk.id}/${chunk.seq}`);
+        if (chunk.seq >= 0) mirrored.add(`${chunk.id}/${chunk.seq}`);
         stored.set(`${chunk.id}/${chunk.seq}`, chunk);
       },
       async drop(chunk) { mirrored.delete(`${chunk.id}/${chunk.seq}`); stored.delete(`${chunk.id}/${chunk.seq}`); },
@@ -581,11 +581,59 @@ describe("dictation session", () => {
       const stopping = h.session.stop();
       await until(() => h.calls.includes("finish failed"));
       // The page goes away here: every part is on the host (and dropped from this device), finish never got there.
-      const reload = harness({ stored: [...h.stored.values()] });
+      // (Its lease has run out by the time the page reloads.)
+      const reload = harness({ stored: [...h.stored.values()], now: () => Date.now() + LEASE_MS + 1 });
       await reload.session.recover();
       assert.deepEqual(reload.calls, ["start", "finish 2"], "the host has the parts; the head says there were two");
       assert.equal(reload.stored.size, 0, "and nothing stays once the host accepted finish");
       await stopping;
+    });
+
+    // recovery-never-takes-a-live-recording: one IndexedDB, two tabs.
+    test("a recording live in another tab is left to it until its lease runs out", async () => {
+      let clock = 1_000_000;
+      const recording = harness({ chunkFailures: 1000, now: () => clock });
+      await recording.session.start();
+      recording.speak(11);
+      await until(() => recording.mirrored.has("rec123456/0"));
+      const other = harness({ stored: [...recording.stored.values()], ids: ["recZ00001"], now: () => clock });
+      await other.session.recover();
+      assert.deepEqual(other.calls, [], "the other tab sends nothing of a recording that's still live");
+      clock += LEASE_MS + 1;
+      const later = harness({ stored: [...recording.stored.values()], ids: ["recZ00001"], now: () => clock });
+      await later.session.recover();
+      assert.ok(later.calls.includes("chunk 0") && later.calls.some((call) => call.startsWith("finish")), "once the lease ran out (that tab is gone), it's recovered");
+      await recording.session.cancel();
+    });
+
+    // a-crash-loses-seconds-not-a-part: no page hide, no persist().
+    test("a crash before the first cut loses seconds, not the part: the tail written while recording is recovered", async () => {
+      let clock = 1_000_000;
+      const h = harness({ chunkFailures: 1000, now: () => clock });
+      await h.session.start();
+      for (let s = 0; s < 4; s++) { clock += 1_000; h.speak(1); }
+      await until(() => h.stored.has(`rec123456/${TAIL}`));
+      assert.equal(h.mirrored.size, 0, "no part was cut yet");
+      // The page dies here (no pagehide): a reload past the lease finds the tail and sends it as part 0.
+      const reload = harness({ stored: [...h.stored.values()], now: () => clock + LEASE_MS + 1 });
+      await reload.session.recover();
+      assert.deepEqual(reload.calls, ["start", "chunk 0", "finish 1"]);
+      assert.equal(reload.stored.size, 0);
+      await h.session.cancel();
+    });
+
+    test("a tail a part already took is never sent twice", async () => {
+      let clock = 1_000_000;
+      const h = harness({ chunkFailures: 1000, now: () => clock });
+      await h.session.start();
+      for (let s = 0; s < 4; s++) { clock += 1_000; h.speak(1); }
+      await until(() => h.stored.has(`rec123456/${TAIL}`));
+      h.speak(8);
+      await until(() => h.mirrored.has("rec123456/0"));
+      const reload = harness({ stored: [...h.stored.values()], now: () => clock + LEASE_MS + 1 });
+      await reload.session.recover();
+      assert.equal(reload.calls.filter((call) => call.startsWith("chunk")).length, 1, "part 0 only: the stale tail's audio is in it");
+      await h.session.cancel();
     });
 
     test("queue mode: Done offline hands it to the line, which keeps asking until the host has it", async () => {

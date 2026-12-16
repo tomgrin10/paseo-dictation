@@ -1,0 +1,1 @@
+- A crash or a second open tab no longer costs you a recording: dictation keeps the last seconds on your device, and only one tab ever sends a recording.

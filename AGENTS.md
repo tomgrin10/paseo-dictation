@@ -16,6 +16,11 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   write lands after it; a part the device couldn't keep sets `unsaved`, and the bar says it couldn't save instead
   of "Saved on this device". Guarded by "a dropped connection never loses or fails a recording" in
   `tests/session.test.ts`.
+  **A crash loses seconds, not a part** (`a-crash-loses-seconds-not-a-part`): while recording, the audio not cut yet is
+  rewritten as the `TAIL` record every `TAIL_MS` (3 s), and a reload sends it as the next part unless a part already
+  took its number. **Recovery never takes a live recording** (`recovery-never-takes-a-live-recording`): the page
+  recording keeps its `HEAD`'s `alive` fresh (every `LEASE_MS` / 3), and `recover()` in another tab leaves a
+  recording alone until its lease (15 s) ran out. Same tests.
 - **The recording queue.** Starting a recording never waits for earlier ones (`DictationSession` with `queue: true`;
   only a live recording blocks a start). Each stopped recording joins the line (`server/dictation-core/queue.ts`,
   one pure function for state, position and `deliverable`): saved first, transcribed in line order (`queuedAt`: start
