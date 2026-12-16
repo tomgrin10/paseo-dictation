@@ -216,7 +216,7 @@ export const dictationSettings = z.object({
    * key. Absent when no provider is registered: then nothing about a cloud shows anywhere (AGENTS.md).
    */
   cloud: z.object({
-    providers: z.array(z.object({ id: z.string(), label: z.string() })).min(1),
+    providers: z.array(z.object({ id: z.string(), label: z.string(), languages: z.array(z.string()) })).min(1),
     provider: z.string().nullable(),
     hasKey: z.boolean(),
     /** The last key check's answer ("Key works." or the provider's words), until the key changes. */

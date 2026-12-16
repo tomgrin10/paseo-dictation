@@ -409,7 +409,7 @@ export class DictationService {
       // Built from the providers a person may see: none, and there's no cloud anything (no key field, no words).
       ...(this.shownProviders().length ? {
         cloud: {
-          providers: this.shownProviders().map((provider) => ({ id: provider.id, label: provider.label })),
+          providers: this.shownProviders().map((provider) => ({ id: provider.id, label: provider.label, languages: provider.languages })),
           provider: this.choices.cloudProvider ?? null,
           hasKey: this.choices.cloudProvider ? this.keys.has(this.choices.cloudProvider) : false,
           ...(this.lastCheck && this.lastCheck.provider === this.choices.cloudProvider ? { check: { ok: this.lastCheck.ok, message: this.lastCheck.message } } : {}),
@@ -428,6 +428,9 @@ export class DictationService {
    * engine now when it's loaded: parts it already has finish on the old model, which unloads before the new one loads.
    */
   async setDictationSettings(patch: { model?: string | null; language?: string | null; mainAction?: BarAction; enterKey?: BarAction; moreModels?: boolean; cloudTerms?: string[] | null; cloudCapUsd?: number | null; engine?: "cloud" | "local" | null; cloudDefault?: boolean }, by = "settings"): Promise<DictationSettings> {
+    // "auto" (and null) hand the choice back to the plugin: the model pick and the engine pick both go.
+    if (patch.model === "auto") patch = { ...patch, model: null };
+    if (patch.model === null && patch.engine === undefined && this.choices.engine) patch = { ...patch, engine: null };
     if ((patch.cloudTerms !== undefined || patch.cloudCapUsd !== undefined || patch.engine !== undefined || patch.cloudDefault !== undefined) && !this.providers.length) throw new Error("No cloud speech provider is available yet; dictation runs on the local model.");
     const terms = patch.cloudTerms ? [...new Set(patch.cloudTerms.map((term) => term.trim()).filter(Boolean))] : patch.cloudTerms;
     if (terms && terms.length > MAX_TERMS) throw new Error(`The cloud terms list holds at most ${MAX_TERMS} words or names.`);

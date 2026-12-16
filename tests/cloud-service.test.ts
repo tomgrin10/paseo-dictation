@@ -58,7 +58,7 @@ async function everythingButTheKey(): Promise<string> {
 describe("the cloud engine's key", () => {
   test("stored 0600 on the server, never in settings, status, the audit log or the logs", async () => {
     const settings = await service.setCloudKey("fake", KEY, "settings");
-    assert.deepEqual(settings.cloud, { providers: [{ id: "fake", label: "Invented Cloud" }], provider: "fake", hasKey: true, check: { ok: true, message: "Key works." }, terms: [], cap: null, engine: null, isDefault: true, active: true });
+    assert.deepEqual(settings.cloud, { providers: [{ id: "fake", label: "Invented Cloud", languages: ["auto", "en", "he", "he+en"] }], provider: "fake", hasKey: true, check: { ok: true, message: "Key works." }, terms: [], cap: null, engine: null, isDefault: true, active: true });
     const file = join(home, "dictation", "cloud", "fake.key");
     assert.equal((await stat(file)).mode & 0o777, 0o600);
     assert.equal((await stat(join(home, "dictation", "cloud"))).mode & 0o777, 0o700);
@@ -163,7 +163,7 @@ describe("no adapter, no cloud anywhere (ships dark)", () => {
   test("with a provider registered, the same places offer it", async () => {
     const settings = service.dictationSettings();
     const { cloudKeyProvider } = await import("../client/choices.ts");
-    assert.deepEqual(cloudKeyProvider(settings), { id: "fake", label: "Invented Cloud" });
+    assert.deepEqual(cloudKeyProvider(settings), { id: "fake", label: "Invented Cloud", languages: ["auto", "en", "he", "he+en"] });
     const settingsTool = dictationTools(service).find((candidate) => candidate.name === "dictation_settings") as unknown as { description: string; input: { shape: object } };
     assert.match(settingsTool.description, /cloud engine/i);
     assert.ok("cloudKeyFile" in settingsTool.input.shape);
@@ -225,6 +225,9 @@ describe("Soniox in the service", () => {
     assert.equal(await go(), "kettle");
     await service.setDictationSettings({ engine: "local" });
     assert.equal(await go(), "local1", "a person can still pick the local model");
+    // Auto (model "auto" or null) hands both picks back: the default runs again.
+    assert.equal((await service.setDictationSettings({ model: "auto" })).cloud!.engine, null);
+    assert.equal(await go(), "kettle");
     // The tool sets both (agent parity).
     const result = await tool("dictation_settings").execute({ engine: "cloud", cloudDefault: false });
     assert.match(result.text, /Cloud engine: Invented Cloud .*picked/);
