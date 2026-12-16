@@ -30,10 +30,8 @@ export function CloudKeyRow({ theme, compact, hostLabel }: { theme: Theme; compa
     const engineHint = cloud.active
       ? `Live text from ${provider.label}; ${local} takes over when it doesn't answer.`
       : `${local} transcribes on ${hostLabel}.`;
-    // Not the default yet (a provider still being checked): it runs only when picked here.
-    const hint = cloud.active
-      ? `Your key is saved on ${hostLabel}. Live text comes from ${provider.label} while you talk; the local model takes over when it doesn't answer.`
-      : `Your key is saved on ${hostLabel}. ${cloud.isDefault ? "You picked the local model." : `${provider.label} isn't the default yet, so it runs only when you pick it.`}`;
+    // The Engine row below says what runs; this row is only about the key.
+    const hint = `Your key is saved on ${hostLabel}.`;
     return <View style={{ gap: 8 }}>
       <SettingsRow label={`Cloud engine: ${provider.label}`} hint={hint}>
         <Button title="Remove key" theme={theme} compact={compact} small loading={busy} onPress={() => act(() => api.setCloudKey(provider.id, null))} accessibilityLabel={`Remove the ${provider.label} key`} />
