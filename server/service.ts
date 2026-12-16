@@ -344,6 +344,8 @@ export class DictationService {
    * engine now when it's loaded: parts it already has finish on the old model, which unloads before the new one loads.
    */
   async setDictationSettings(patch: { model?: string | null; language?: string | null; mainAction?: BarAction; enterKey?: BarAction; moreModels?: boolean }, by = "settings"): Promise<DictationSettings> {
+    // "auto" (the bar menu's Auto, and agents'): no pick, the plugin chooses. Same as null.
+    if (patch.model === "auto") patch = { ...patch, model: null };
     if (patch.model && !catalogEntry(patch.model, this.catalog)) throw new Error(`"${patch.model}" isn't a model this plugin lists. dictation_models lists them.`);
     if (patch.language && !this.catalog.some((entry) => offeredChoices(entry).some((item) => item.id === patch.language))) throw new Error(`"${patch.language}" isn't a language choice any model offers.`);
     const saved = await this.settings.update({
