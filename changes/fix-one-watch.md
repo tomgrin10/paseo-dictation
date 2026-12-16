@@ -1,0 +1,1 @@
+- Dictation does a little less work while you talk: each recording's updates come in once per window.
