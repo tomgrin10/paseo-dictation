@@ -1,14 +1,14 @@
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { createHash, pbkdf2 } from "node:crypto";
+import { existsSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, request as loopbackRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
-import { CATALOG, FAMILY_FILES, choiceLabel, handlesChoice, type CatalogEntry } from "../server/dictation-core/catalog.ts";
+import { CATALOG, FAMILY_FILES, HEBREW_ENGLISH, MIXED_PASS, choiceLabel, handlesChoice, offeredChoices, passesMixedCheck, type CatalogEntry, type LanguageChoice } from "../server/dictation-core/catalog.ts";
 import { createDownloader, type DownloadProgress } from "../server/dictation-core/download.ts";
 import { pickChoice, resolveModel } from "../server/dictation-core/model.ts";
 import { DictationService } from "../server/service.ts";
@@ -34,13 +34,42 @@ describe("the model list is data", () => {
     }
   });
 
-  test("Hebrew + English is Whisper plus ivrit.ai's Hebrew model, credited, recommended, never a default on its own", () => {
+  test("ivrit.ai's Hebrew model is listed with its credit, as a Hebrew-only model", () => {
     const ivrit = CATALOG.find((entry) => entry.id === "ivrit-zipformer-he")!;
     assert.equal(ivrit.family, "online_transducer");
     assert.equal(ivrit.bytes, 72_316_960);
     assert.deepEqual(ivrit.credit, { name: "ivrit.ai", license: "CC BY 4.0", url: "https://huggingface.co/ivrit-ai/zipformer2-66m-streaming-he" });
-    const pair = CATALOG.find((entry) => entry.id === "whisper-turbo")!.choices.find((choice) => choice.id === "he+en")!;
-    assert.deepEqual(pair, { id: "he+en", code: "", covers: ["he", "en"], helper: { model: "ivrit-zipformer-he", route: "non-latin" }, recommended: true });
+    assert.deepEqual(ivrit.choices.map((choice) => choice.id), ["he"]);
+    assert.doesNotMatch(ivrit.description, /English/, "it never promises English");
+  });
+
+  // Tom, 12-16: "why is there an English+Hebrew option at all if it's not actually feasable". A language option that
+  // names more than one language is offered only with a mixed-language check that passed (MIXED_PASS), as data.
+  test("every option that names more than one language carries a passing mixed-language check", () => {
+    for (const entry of CATALOG) {
+      for (const choice of offeredChoices(entry)) {
+        if (!choice.id.includes("+")) continue;
+        assert.ok(passesMixedCheck(choice.checks), `${entry.id}: ${choice.id} is offered without a passing mixed-language check`);
+      }
+    }
+  });
+
+  test("Hebrew + English failed its check (12-15 benchmark), so no local model offers it", () => {
+    assert.deepEqual(HEBREW_ENGLISH.checks?.map((check) => [check.set, check.clips, check.wer, check.kept]), [["mid-sentence", 30, 63.1, 3], ["joined", 60, 56.5, 53.7]]);
+    assert.equal(passesMixedCheck(HEBREW_ENGLISH.checks), false);
+    assert.deepEqual(CATALOG.filter((entry) => offeredChoices(entry).some((choice) => choice.id === "he+en")).map((entry) => entry.id), []);
+  });
+
+  test("the check: every set measured and passing; no numbers means no option", () => {
+    const pass = { wer: MIXED_PASS.maxWer, kept: MIXED_PASS.minKept, clips: 30, source: "made up" };
+    assert.equal(passesMixedCheck(undefined), false);
+    assert.equal(passesMixedCheck([]), false);
+    assert.equal(passesMixedCheck([{ set: "mid-sentence", ...pass }]), false, "both sets, or it isn't checked");
+    assert.equal(passesMixedCheck([{ set: "mid-sentence", ...pass }, { set: "joined", ...pass }]), true);
+    assert.equal(passesMixedCheck([{ set: "mid-sentence", ...pass }, { set: "joined", ...pass, kept: 80 }]), false, "the second language's words kept");
+    assert.equal(passesMixedCheck([{ set: "mid-sentence", ...pass, wer: 40 }, { set: "joined", ...pass }]), false);
+    const unchecked: CatalogEntry = { ...CATALOG[0], choices: [...CATALOG[0].choices, { id: "fr+en", code: "", covers: ["fr", "en"] }] };
+    assert.equal(offeredChoices(unchecked).some((choice) => choice.id === "fr+en"), false, "a mix in the data without numbers is never offered");
   });
 
   test("no model picks a language default on its own until the benchmark says (12-15 ruling)", () => {
@@ -55,8 +84,8 @@ describe("the model list is data", () => {
     assert.equal(handlesChoice(parakeet, "auto"), true);
     assert.deepEqual(turbo.choices.find((choice) => choice.id === "he"), { id: "he", code: "he", covers: ["he"] });
     assert.equal(turbo.choices.find((choice) => choice.id === "auto")!.code, "", "detect = an empty code");
-    const mixed = CATALOG.flatMap((entry) => entry.choices.filter((choice) => choice.id.includes("+")).map((choice) => [entry.id, choice.id, choice.helper?.model]));
-    assert.deepEqual(mixed, [["whisper-turbo", "he+en", "ivrit-zipformer-he"], ["whisper-base", "he+en", "ivrit-zipformer-he"]], "the only mixed choice is the benchmarked pair");
+    const mixed = CATALOG.flatMap((entry) => offeredChoices(entry).filter((choice) => choice.id.includes("+")).map((choice) => [entry.id, choice.id, choice.helper?.model]));
+    assert.deepEqual(mixed, [], "no local model offers a mix: none passed the check");
   });
 
   test("choices read as plain words", () => {
@@ -65,6 +94,13 @@ describe("the model list is data", () => {
     assert.equal(choiceLabel("he+en"), "Hebrew + English");
   });
 });
+
+/** The real catalog, with a made-up passing check on Whisper's Hebrew + English: the helper plumbing stays tested. */
+const MADE_UP_PASS = [{ set: "mid-sentence" as const, clips: 30, wer: 10, kept: 95, source: "made up for tests" }, { set: "joined" as const, clips: 60, wer: 10, kept: 95, source: "made up for tests" }];
+function verifiedPairCatalog(): CatalogEntry[] {
+  const pair: LanguageChoice = { ...HEBREW_ENGLISH, checks: MADE_UP_PASS };
+  return CATALOG.map((entry) => (entry.family === "whisper" && entry.handles.length > 1 ? { ...entry, choices: [entry.choices[0], pair, ...entry.choices.slice(1).filter((choice) => choice.id !== "he+en")] } : entry));
+}
 
 // A made-up streaming Hebrew model, to show a non-Whisper entry drops in as data.
 const streaming: CatalogEntry = {
@@ -98,20 +134,30 @@ describe("which model runs", () => {
     assert.equal(paseoFolderOnly.spec, null, "a model Paseo doesn't list is never read from Paseo's folder");
   });
 
-  test("Hebrew + English: the helper loads with Whisper when it's here; until then Whisper detects alone, and says what's missing", () => {
+  test("a verified mix with a helper: it loads with Whisper when it's here; until then Whisper detects alone, and says what's missing", () => {
+    const catalog = verifiedPairCatalog();
     const ivritDir = `${home}/dictation/models/ivrit-zipformer2-66m-streaming-he`;
-    const both = resolveModel({ home, env: {}, config, exists: (path) => paseoHas("sherpa-onnx-whisper-turbo")(path) || path.startsWith(`${ivritDir}/`), choice: { language: "he+en" } });
+    const both = resolveModel({ home, env: {}, config, exists: (path) => paseoHas("sherpa-onnx-whisper-turbo")(path) || path.startsWith(`${ivritDir}/`), choice: { language: "he+en" }, catalog });
     assert.equal(both.spec?.id, "whisper-turbo");
     assert.equal(both.choice, "he+en");
     assert.equal(both.language, "", "Whisper decodes each part first, detecting");
     assert.equal(both.helper?.id, "ivrit-zipformer-he");
     assert.equal(both.helper?.dir, ivritDir);
     assert.equal(both.helper?.route, "non-latin");
-    const alone = resolveModel({ home, env: {}, config, exists: paseoHas("sherpa-onnx-whisper-turbo"), choice: { language: "he+en" } });
+    const alone = resolveModel({ home, env: {}, config, exists: paseoHas("sherpa-onnx-whisper-turbo"), choice: { language: "he+en" }, catalog });
     assert.equal(alone.spec?.id, "whisper-turbo", "the mic keeps working");
     assert.equal(alone.helper, undefined);
     assert.equal(alone.helperMissing, "ivrit-zipformer-he");
     assert.equal(alone.problem, undefined);
+  });
+
+  test("a saved Hebrew + English (offered before 12-16) runs Detect and says why in plain words", () => {
+    const resolved = resolveModel({ home, env: {}, config, exists: paseoHas("sherpa-onnx-whisper-turbo"), choice: { language: "he+en" } });
+    assert.equal(resolved.spec?.id, "whisper-turbo", "the mic keeps working");
+    assert.equal(resolved.choice, "auto");
+    assert.equal(resolved.helper, undefined);
+    assert.equal(resolved.helperMissing, undefined, "nothing to download for an option that's gone");
+    assert.equal(resolved.mismatch, "No local model handles Hebrew + English in one recording; Whisper Turbo uses Detect.");
   });
 
   test("a chosen model that isn't downloaded says so with its size", () => {
@@ -199,6 +245,21 @@ describe("settings, tools and switching", () => {
     await service.setDictationSettings({ model: null, language: null, mainAction: "send", moreModels: false });
     await service.stop();
   });
+
+  test("agent parity: \"auto\" is a value for the engine and the language, as the bar's menu offers", async () => {
+    const service = new DictationService({ home, serveSocket: false, engine: { transcribe: async () => "" } });
+    await service.start();
+    const tool = dictationTools(service).find((candidate) => candidate.name === "dictation_settings")!;
+    await tool.execute({ model: "whisper-base", language: "en" }, {} as never);
+    const auto = await tool.execute({ model: "auto", language: "auto" }, {} as never);
+    assert.equal(service.dictationSettings().model, null, "Auto: no pick, the plugin chooses");
+    assert.equal(service.dictationSettings().language, "auto");
+    assert.match(auto.text ?? "", /^Engine: Auto/m, "agents read the same word the menu shows");
+    assert.equal((await service.setDictationSettings({ model: "auto" })).model, null, "the RPC takes it too");
+    assert.match(tool.description, /"auto"/);
+    await service.setDictationSettings({ model: null, language: null });
+    await service.stop();
+  });
 });
 
 describe("no choice, plans and the audit", () => {
@@ -255,14 +316,20 @@ describe("no choice, plans and the audit", () => {
     assert.deepEqual(service.downloads.progress(), [], "a plan starts nothing");
     const audit = (await readFile(join(home, "dictation", "audit.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
     assert.deepEqual(audit.map((entry) => [entry.what, entry.by]), [["settings", "settings"], ["settings", "settings"], ["model-delete", "agent agent-1"]]);
-    // Picking Hebrew + English plans its second model's download (72 MB) and starts nothing.
-    const pair = await tool("dictation_settings").execute({ language: "he+en" }, context) as { text: string; structuredContent: { planId?: string } };
+    await assert.rejects(Promise.resolve(tool("dictation_settings").execute({ language: "he+en" }, context)), /isn't a language choice any model offers/, "an option that failed its check can't be set");
+    assert.equal(service.dictationSettings().models.some((model) => model.choices.some((choice) => choice.id.includes("+"))), false, "Settings and the bar get no mix");
+    await service.stop();
+    // A verified mix (made-up numbers) plans its second model's download (72 MB) and starts nothing.
+    const verified = new DictationService({ home, serveSocket: false, engine: { transcribe: async () => "" }, catalog: verifiedPairCatalog() });
+    await verified.start();
+    const verifiedTools = dictationTools(verified);
+    const pair = await verifiedTools.find((candidate) => candidate.name === "dictation_settings")!.execute({ language: "he+en" }, context) as { text: string; structuredContent: { planId?: string } };
     assert.match(pair.text, /Needs: Hebrew \(ivrit\.ai\) \(72 MB\)/);
     assert.match(pair.text, /Downloads Hebrew \(ivrit\.ai\) \(72 MB\) from huggingface\.co.*By ivrit\.ai, CC BY 4\.0/);
     assert.ok(pair.structuredContent.planId);
-    assert.deepEqual(service.downloads.progress(), []);
-    await service.setDictationSettings({ language: null });
-    await service.stop();
+    assert.deepEqual(verified.downloads.progress(), []);
+    await verified.setDictationSettings({ language: null });
+    await verified.stop();
   });
 });
 
@@ -347,6 +414,31 @@ describe("downloads", () => {
     restart.start("example-model");
     assert.equal((await restart.settled("example-model"))?.state, "done", "a 200 answer to a Range request restarts from zero");
     honorRange = true;
+  });
+
+  test("a cut download's bytes are on disk before it says it failed, even on a busy machine", async () => {
+    // A busy machine: once the first bytes arrive, every libuv thread is taken, so the .part file's write waits in the
+    // queue while the server cuts the connection. "failed" must still mean every byte received is on disk and the
+    // file is closed, or a quick Start again resumes from the wrong offset (the flake in the resume test under a full
+    // verify). The size is read with statSync, which skips the queue, the moment the download says failed.
+    const models = join(dir, "models-g");
+    let busy: Promise<unknown>[] = [];
+    const occupy = (progress: DownloadProgress) => {
+      if (busy.length || progress.received === 0) return;
+      busy = Array.from({ length: 16 }, () => new Promise((resolve) => pbkdf2("x", "y", 200_000, 32, "sha256", resolve)));
+    };
+    const downloads = createDownloader({ loopbackRequest: loopbackRequest as never, dir: models, entry: () => entry(), onProgress: occupy, progressMs: 0 });
+    cut = Math.floor(archive.length / 2);
+    downloads.start("example-model");
+    const broken = await downloads.settled("example-model").finally(() => { cut = null; });
+    const part = join(models, ".downloads", "example-model.archive.part");
+    const onDisk = existsSync(part) ? statSync(part).size : 0;
+    await Promise.all(busy);
+    assert.ok(busy.length, "the machine was busy while bytes arrived");
+    assert.equal(broken?.state, "failed");
+    assert.ok(broken!.received > 0);
+    assert.equal(onDisk, broken!.received, "every byte received is written before failed is reported");
+    assert.match(broken?.error ?? "", /stopped early/, "the plain-words error, not the socket's");
   });
 
   test("a checksum mismatch deletes the file and says so", async () => {

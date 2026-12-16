@@ -1,11 +1,11 @@
 // Settings → Dictation, Engine: the cloud engine's key (opt-in, AGENTS.md "The cloud engine"). Shown only when the
 // plugin has a cloud provider. The key goes to the host once and never comes back: the row only knows "saved".
-import { SettingsRow } from "@getpaseo/plugin/client/ui";
+import { SettingsRow, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, TextInput, View } from "react-native";
 import { Button, text } from "./kit";
 import { useDictationSettings } from "./models";
-import { cloudKeyProvider } from "./choices";
+import { capReached, cloudKeyProvider, ENGINE_WORDS } from "./choices";
 import type { Theme } from "./theme";
 
 export function CloudKeyRow({ theme, compact, hostLabel }: { theme: Theme; compact: boolean; hostLabel: string }) {
@@ -26,11 +26,32 @@ export function CloudKeyRow({ theme, compact, hostLabel }: { theme: Theme; compa
   };
   if (cloud.hasKey && cloud.provider === provider.id) {
     const check = cloud.check;
+    const local = api.data?.effective.label ?? ENGINE_WORDS.local;
+    // At the monthly cap the cloud engine is skipped until next month, so the row names the local one.
+    const capped = capReached(api.data);
+    const runsCloud = cloud.active && !capped;
+    const engineHint = capped && cloud.active
+      ? `Monthly cap reached: ${local} transcribes until next month.`
+      : runsCloud
+      ? `Live text from ${provider.label}; ${local} takes over when it doesn't answer.`
+      : `${local} transcribes on ${hostLabel}.${cloud.isDefault ? "" : ` Auto runs it until you make ${provider.label} the default.`}`;
+    // The Engine row below says what runs; this row is only about the key.
+    const hint = `Your key is saved on ${hostLabel}.`;
     return <View style={{ gap: 8 }}>
-      <SettingsRow label={`Cloud engine: ${provider.label}`} hint={`Your key is saved on ${hostLabel}. Live text comes from the cloud while you talk; the local model takes over when it doesn't answer.`}>
+      <SettingsRow label={`Cloud engine: ${provider.label}`} hint={hint}>
         <Button title="Remove key" theme={theme} compact={compact} small loading={busy} onPress={() => act(() => api.setCloudKey(provider.id, null))} accessibilityLabel={`Remove the ${provider.label} key`} />
       </SettingsRow>
-      {check ? <Text testID="dictation-cloud-check" style={{ ...t.meta, color: check.ok ? c.statusSuccess : c.statusDanger }}>{check.message}</Text> : null}
+      <SettingsSelect label="Engine" hint={engineHint} value={cloud.engine ?? "auto"}
+        options={[
+          { label: `${ENGINE_WORDS.auto} (now ${cloud.isDefault && !capped ? provider.label : local})`, value: "auto" as const },
+          { label: local, value: "local" as const },
+          { label: provider.label, value: "cloud" as const },
+        ]}
+        onValueChange={(value) => act(() => api.change({ engine: value === "auto" ? null : value }))} />
+      {!cloud.isDefault
+        ? <Text testID="dictation-cloud-default" accessibilityRole="button" onPress={() => act(() => api.change({ cloudDefault: true, engine: null }))} style={{ ...t.meta, alignSelf: "flex-start", marginHorizontal: 16, color: c.foreground, textDecorationLine: "underline" }}>Make {provider.label} the default</Text>
+        : null}
+      {check ? <Text testID="dictation-cloud-check" style={{ ...t.meta, marginHorizontal: 16, color: check.ok ? c.statusSuccess : c.statusDanger }}>{check.message}</Text> : null}
       {problem ? <Text style={{ ...t.meta, color: c.statusDanger }}>{problem}</Text> : null}
       <CloudTerms theme={theme} compact={compact} label={provider.label} />
       <CloudCap theme={theme} compact={compact} label={provider.label} />
@@ -119,14 +140,14 @@ function CloudCap({ theme, compact, label }: { theme: Theme; compact: boolean; l
     </SettingsRow>;
   }
   return <View style={{ gap: 8 }}>
-    <SettingsRow label="Monthly cap" hint={`Off. Set an amount in US dollars and at it the local model transcribes instead of ${label}.`} />
+    <SettingsRow label="Monthly cap" hint={`Not set. Set an amount in US dollars and at it the local model transcribes instead of ${label}.`} />
     <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
       <TextInput
         testID="dictation-cloud-cap"
         value={draft}
         onChangeText={setDraft}
         keyboardType="decimal-pad"
-        placeholder="10"
+        placeholder="e.g. 10"
         placeholderTextColor={c.foregroundMuted}
         accessibilityLabel="Monthly cap in US dollars"
         style={{ ...t.meta, flex: 1, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 8, color: c.foreground, backgroundColor: c.surface1, borderWidth: 1, borderColor: c.surface2 }}

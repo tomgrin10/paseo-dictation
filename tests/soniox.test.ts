@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { afterEach, describe, test } from "node:test";
 import type { CloudStream, CloudText } from "../server/dictation-core/cloud.ts";
 import { SONIOX, sonioxProvider } from "../server/soniox.ts";
-import { MOCK_HE, startMock, type Mock } from "./soniox-mock.ts";
+import { MOCK_HE, RECORDED, startMock, type Mock } from "./soniox-mock.ts";
 
 // Invented key and words only; no call ever leaves 127.0.0.1.
 const KEY = "snx-invented-key-55aa";
@@ -129,13 +129,36 @@ describe("the Soniox adapter", () => {
     stream.close();
   });
 
-  test("the key check sends no audio and says the key works", async () => {
+  test("the key check sends only a moment of silence and says the key works", async () => {
     mock = await startMock({ key: KEY });
     const provider = sonioxProvider({ url: mock.url });
     assert.deepEqual(await provider.check!(KEY), { ok: true, message: "Key works." });
-    assert.equal(mock.audioFrames, 0);
+    assert.ok(mock.audioFrames <= 1, "at most one short silent frame");
     assert.deepEqual(mock.controls, ["end"]);
   });
+
+  // 12-16, beta.7: Soniox answered the old no-audio check with "No audio received.", which the check read as a failure,
+  // though the key had passed auth. Only an auth reply means a bad key; anything else past auth means it works.
+  test("the key check reads each of Soniox's replies: past auth is a working key, only 401/403 refuse it", async () => {
+    const cases: { reply: { code: number; type: string; message: string }; ok: boolean; refused?: boolean; at: "start" | "end" }[] = [
+      { reply: RECORDED.NO_AUDIO, ok: true, at: "end" },
+      { reply: { code: 403, type: "forbidden", message: "Forbidden (invented mock text)." }, ok: false, refused: true, at: "start" },
+      { reply: { code: 402, type: "payment_required", message: "Add credit (invented mock text)." }, ok: false, at: "start" },
+      { reply: { code: 429, type: "rate_limited", message: "Too many requests (invented mock text)." }, ok: false, at: "start" },
+      { reply: { code: 503, type: "unavailable", message: "Try again later (invented mock text)." }, ok: false, at: "start" },
+    ];
+    for (const item of cases) {
+      await mock?.close();
+      mock = await startMock({ key: KEY, ...(item.at === "start" ? { startReply: item.reply } : { endReply: item.reply }) });
+      const result = await sonioxProvider({ url: mock.url }).check!(KEY);
+      assert.equal(result.ok, item.ok, `${item.reply.code}: ${result.message}`);
+      assert.equal(Boolean(result.refused), Boolean(item.refused), `${item.reply.code} refused`);
+      if (item.ok) assert.equal(result.message, "Key works.");
+      else assert.match(result.message, /^Soniox: /);
+      assert.ok(!result.message.includes(KEY));
+    }
+  });
+
 
   test("logs never carry the key, audio or words", async () => {
     mock = await startMock({ key: KEY, dropAfterFrames: 1, noReconnect: true });

@@ -49,7 +49,7 @@ describe("queued lines", () => {
     assert.equal(queuedWords(item({ state: "failed", text: "half" })), "Couldn't transcribe");
   });
   test("say the cloud engine fell back only when it did, until the local text arrives", () => {
-    const note = "The cloud engine didn't answer, so the local model is transcribing it.";
+    const note = "Cloud didn't answer; local now";
     assert.equal(queuedWords(item({ state: "transcribing", note })), note);
     assert.equal(queuedWords(item({ state: "transcribing", note, text: "ship the fix" })), "ship the fix");
   });

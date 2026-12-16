@@ -1,21 +1,21 @@
 // Plain words and short lists for the model and language choices (Settings and the live bar). No React, so it's tested.
-import type { DictationSettings, ModelInfo, UsageInfo } from "../shared/contracts.ts";
+import type { CloudFallbackInfo, DictationSettings, ModelInfo, UsageInfo } from "../shared/contracts.ts";
 
-/** Hebrew + English (the benchmark's pick) and Detect first, then Hebrew and English, then the one in effect. */
-const PINNED = ["he+en", "auto", "he", "en"];
+/**
+ * A recommended choice (benchmark-backed) and Detect first, then Hebrew and English, then the one in effect. The list
+ * is the server's: only options with a verified capability ever reach here (`offeredChoices`).
+ */
+const PINNED = ["auto", "he", "en"];
 
 export function languageOptions(model: ModelInfo | undefined, current: string | null, all = false): ModelInfo["choices"] {
   if (!model) return [];
-  const pinned = model.choices.filter((choice) => PINNED.includes(choice.id)).sort((a, b) => PINNED.indexOf(a.id) - PINNED.indexOf(b.id));
-  const rest = model.choices.filter((choice) => !PINNED.includes(choice.id)).sort((a, b) => a.label.localeCompare(b.label));
+  const first = (choice: ModelInfo["choices"][number]) => Boolean(choice.recommended) || PINNED.includes(choice.id);
+  const rank = (choice: ModelInfo["choices"][number]) => (choice.recommended ? -1 : PINNED.indexOf(choice.id));
+  const pinned = model.choices.filter(first).sort((a, b) => rank(a) - rank(b));
+  const rest = model.choices.filter((choice) => !first(choice)).sort((a, b) => a.label.localeCompare(b.label));
   if (all) return [...pinned, ...rest];
   const extra = rest.find((choice) => choice.id === current);
   return extra ? [...pinned, extra] : pinned.length ? pinned : model.choices.slice(0, 3);
-}
-
-/** More choices than the short list shows. */
-export function hasMoreLanguages(model: ModelInfo | undefined, current: string | null): boolean {
-  return Boolean(model && model.choices.length > languageOptions(model, current).length);
 }
 
 export const megabytes = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
@@ -41,25 +41,17 @@ export function downloadWords(download: NonNullable<ModelInfo["download"]>): str
 export const downloadFraction = (download: NonNullable<ModelInfo["download"]>) =>
   download.state === "downloading" ? Math.min(1, download.received / Math.max(1, download.total)) : download.state === "failed" ? 0 : 1;
 
-/** The live bar's chip: the model in use and its language; on a phone, the language alone. */
-export function chipWords(settings: DictationSettings | undefined, short = false): string | null {
-  const e = settings?.effective;
-  if (!e?.label) return null;
-  if (short) return e.languageLabel ?? e.label;
-  return e.languageLabel ? `${e.label} · ${e.languageLabel}` : e.label;
-}
-
 /** The model in effect's entry. */
 export function effectiveModel(settings: DictationSettings | undefined): ModelInfo | undefined {
   return settings?.models.find((model) => model.id === settings.effective.model);
 }
 
-/** The recommended choice the person hasn't picked, in words: "Hebrew + English: best for Hebrew, keeps the English you mix in (72 MB more)." */
+/** The recommended choice the person hasn't picked, in words: "<choice> is recommended (72 MB more)." Only a choice with benchmark data is ever recommended. */
 export function recommendWords(model: ModelInfo | undefined, current: string | null, helperBytes?: number): string | null {
   const choice = model?.choices.find((item) => item.recommended && item.id !== current);
   if (!choice) return null;
   const size = choice.needs && helperBytes ? ` (${megabytes(helperBytes)} more)` : "";
-  return `${choice.label}: best for Hebrew, keeps the English you mix in${size}.`;
+  return `${choice.label} is recommended${size}.`;
 }
 
 /** The Language row's hint, one short sentence: what runs, what's wrong, the recommendation, or how to pick. */
@@ -112,6 +104,111 @@ export function transcribeOnRow(input: { desktopPlatform: string | null; hostIsT
         : `${title} when its Dictation has a model ready, otherwise ${input.hostLabel}.${missing}`,
   };
 }
+
+/**
+ * The engine words Settings and the live bar's menu both use, so they always match. A cloud provider shows by its own
+ * label (from settings.cloud), never a generic word.
+ */
+export const ENGINE_WORDS = { auto: "Auto", local: "Local engine", detects: "detects it" } as const;
+
+/** A model's name without its parenthesis, for the bar's button: "Whisper Tiny (English)" → "Whisper Tiny". */
+const shortName = (label: string) => label.replace(/\s*\(.*\)\s*$/, "");
+
+/**
+ * What Auto runs right now: the engine in effect while nothing is picked, and the languages it offers. The one place
+ * the menu asks; the cloud engine (when keyed and the default) answers here too.
+ */
+export function autoEngine(settings: DictationSettings | undefined): { label: string; choices: ModelInfo["choices"] } | null {
+  if (!settings || settings.model !== null) return null;
+  const model = effectiveModel(settings);
+  // A keyed cloud provider routes Auto only once it's the default (staged until then; AGENTS.md "The cloud engine").
+  const cloud = settings.cloud;
+  const provider = cloud?.hasKey && cloud.isDefault && !capReached(settings) ? cloud.providers.find((item) => item.id === cloud.provider) : undefined;
+  if (provider) return { label: provider.label, choices: providerChoices(provider.languages, model?.choices ?? []) };
+  return model ? { label: model.label, choices: model.choices } : null;
+}
+
+/** The monthly cap is reached: the cloud engine is skipped until next month (the server's capWords), so Auto names the local one. */
+export function capReached(settings: DictationSettings | undefined): boolean {
+  const cap = settings?.cloud?.cap;
+  return Boolean(cap && cap.spentUsd >= cap.usd);
+}
+
+/** A cloud provider's languages as menu choices: Detect, then each code, named like the local model names it. */
+function providerChoices(languages: string[], local: ModelInfo["choices"]): ModelInfo["choices"] {
+  const name = (id: string) => local.find((choice) => choice.id === id)?.label ?? id;
+  return [{ id: "auto", label: name("auto") === "auto" ? "Detect" : name("auto") }, ...languages.map((id) => ({ id, label: name(id) }))];
+}
+
+/** The engines the menu offers: the ones that can run now (on disk, not mid-download). The rest live in Settings. */
+export function menuEngines(settings: DictationSettings): ModelInfo[] {
+  return settings.models.filter((model) => model.files !== "none" && !(model.download && model.download.state !== "done"));
+}
+
+/** Whether a language choice can run now: one that needs a second model only once that model is on disk. */
+const runnable = (settings: DictationSettings, choice: ModelInfo["choices"][number]) =>
+  !choice.needs || settings.models.some((model) => model.id === choice.needs && model.files !== "none");
+
+/** The languages the menu offers: the engine in effect's verified choices (Auto's resolved one), that can run now. */
+export function menuLanguages(settings: DictationSettings): ModelInfo["choices"] {
+  const choices = autoEngine(settings)?.choices;
+  const model = choices ? { ...effectiveModel(settings)!, choices } : effectiveModel(settings);
+  return languageOptions(model, settings.effective.language).filter((choice) => runnable(settings, choice));
+}
+
+/** The menu button's words: Auto until something is picked, then the engine's short name and/or the language. */
+export function menuWords(settings: DictationSettings | undefined): string {
+  if (!settings) return ENGINE_WORDS.auto;
+  const engine = settings.model !== null && settings.effective.label ? shortName(settings.effective.label) : null;
+  const language = settings.language && settings.language !== "auto" ? settings.effective.languageLabel : null;
+  return [engine, language].filter(Boolean).join(" · ") || ENGINE_WORDS.auto;
+}
+
+/** The button's accessible label: the real engine and language, even while it shows Auto. */
+export function menuLabel(settings: DictationSettings | undefined): string {
+  const e = settings?.effective;
+  if (!e?.label) return `Engine and language: ${ENGINE_WORDS.auto}`;
+  const engine = settings!.model === null ? `${ENGINE_WORDS.auto}, now ${autoEngine(settings)?.label ?? e.label}` : e.label;
+  const language = !e.language || e.language === "auto" ? ENGINE_WORDS.detects : e.languageLabel ?? e.language;
+  return `Engine and language: ${engine}; language: ${language}`;
+}
+
+/**
+ * The change one engine pick makes: the engine, and the language too when the new engine doesn't handle the one in
+ * use (its own first choice, so there's never a mismatch to warn about). "auto" lets the plugin choose.
+ */
+export function pickEngine(settings: DictationSettings, id: string): { model: string; language?: string } {
+  if (id === "auto") return { model: "auto" };
+  const model = settings.models.find((item) => item.id === id);
+  const current = settings.effective.language;
+  if (!model || model.choices.some((choice) => choice.id === current)) return { model: id };
+  const first = model.choices.find((choice) => choice.id === "auto") ?? model.choices[0];
+  return first ? { model: id, language: first.id } : { model: id };
+}
+
+/** Why a recording left its preferred engine for the local one (data from the server; the words are built here). */
+export type EngineFallback = CloudFallbackInfo;
+
+/**
+ * The bar's one line while the local engine stands in: plain words, never wrapping. `host` is null when it runs on
+ * this device; `short` for phones and two-line bars; `done` once the text is in.
+ */
+export function fallbackWords(fallback: EngineFallback, where: { local: string; host: string | null; short?: boolean; done?: boolean }): string {
+  const at = fallback.localFromMs !== undefined ? clockWords(fallback.localFromMs) : null;
+  const local = where.host ? `${where.local} on ${where.host}` : where.local;
+  if (where.done) return at ? `From ${at} on, ${local} transcribed this` : `${local} transcribed this (${fallback.reason === "cap" ? "monthly cap reached" : `${fallback.provider} didn't answer`})`;
+  if (where.short) {
+    const short = shortName(where.local);
+    if (fallback.reason === "cap") return `Cap reached; ${short} now`;
+    // One phone line holds about 33 characters (NOTE_MAX): "didn't answer" pushed "now" off a 390 px phone.
+    return `${fallback.provider} ${fallback.reason === "dropped" ? "dropped" : "down"}; ${short} now`;
+  }
+  if (fallback.reason === "cap") return `Monthly cap reached, so ${local} is transcribing`;
+  const why = fallback.reason === "dropped" ? `dropped${at ? ` at ${at}` : ""}` : "didn't answer";
+  return `${fallback.provider} ${why}, so ${local} is finishing this`;
+}
+
+const clockWords = (ms: number) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
 /**
  * The provider the cloud key row is for, or null for no row at all. Built from the registered providers: with none,

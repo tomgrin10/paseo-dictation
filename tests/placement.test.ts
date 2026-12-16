@@ -75,11 +75,13 @@ describe("a narrow bar never draws over its buttons", () => {
     assert.match(bar, /<Meter [^>]*tone="live" fit \/>/, "the live line's meter fits; other rows keep theirs (a column's flex-basis is height)");
   });
 
-  test("the where-it-runs label can shrink", async () => {
+  test("where it runs shows only when it matters: no standing \"on <host>\", a fallback note names it", async () => {
+    // Item 4 (12-16): while talking the bar shows the meter, time, words, the menu, X and the actions. The host's name
+    // shows only in a note when a recording didn't go where you'd expect (where.note, the cloud fallback line).
     const bar = body(await read("client/mic.tsx"), "BarBody");
-    const place = bar.match(/const place = [^\n]*/)?.[0] ?? "";
-    assert.doesNotMatch(place, /flexShrink: 0[,\s}]/);
-    assert.match(place, /flexShrink: 0\.05/, "the meter gives up its bars first; the host's name is cut only when nothing else is left");
+    assert.doesNotMatch(bar, /`on \$\{where\.label\}`/);
+    assert.doesNotMatch(bar, /Transcribing on \$\{where\.label\}/);
+    assert.match(bar, /where\.note/);
   });
 });
 
@@ -147,5 +149,66 @@ describe("New workspace: the bar has a line of its own", () => {
   test("no squeezed or short form beside the setup fields", async () => {
     const item = body(await read("client/mic.tsx"), "MicNewWorkspace");
     assert.doesNotMatch(item, /FULL_BAR|tight|inline=/);
+  });
+});
+
+describe("no bar control is ever cut off", () => {
+  // 12-16: in a chat with a "N waiting" pill left of the bar, the bar took the whole pill rail's width, so the rail
+  // scrolled and X and the pencil sat past its right edge. The bar takes only the room the other pills leave; the
+  // controls (X and the actions) never shrink; everything else gives way in a set order.
+  test("the bar gets the room the other pills leave, never the whole rail", async () => {
+    const { roomForBar, MIN_BAR } = await import("../client/rail.ts");
+    assert.equal(roomForBar({ rail: 820, others: [], gap: 8 }), 820);
+    assert.equal(roomForBar({ rail: 820, others: [96], gap: 8 }), 716, "a pill and its gap come off");
+    assert.equal(roomForBar({ rail: 400, others: [120, 90], gap: 8 }), 174 < MIN_BAR ? MIN_BAR : 174);
+    assert.ok(MIN_BAR >= 44 + 44 + 100 + 24, "two lines still fit X, the pencil and Send");
+  });
+
+  test("the rail watch measures the other pills too", async () => {
+    const web = await read("client/web.ts");
+    assert.match(body(web, "watchRailWidth"), /railRoom\(/);
+  });
+
+  test("narrow bars drop parts in a set order; X and the actions never drop", async () => {
+    const { barParts, stackBar } = await import("../client/placement.ts");
+    assert.deepEqual(barParts({ width: 1200, compact: false }), { hint: true });
+    assert.equal(barParts({ width: 700, compact: false }).hint, false, "the Enter hint goes first");
+    assert.equal(barParts({ width: 1200, compact: true }).hint, false, "no Enter hint on touch screens");
+    assert.equal(stackBar({ compact: false, inline: false, width: 590 }), true, "below one row's needs (menu + actions + words), two lines");
+  });
+
+  test("the controls never shrink and the rest clips inside the bar", async () => {
+    const bar = body(await read("client/mic.tsx"), "BarBody");
+    assert.match(bar, /const line = <View style=\{\{[^}]*overflow: "hidden"/, "words, meter and time clip inside their part");
+    assert.match(bar, /\{cancel\}\{actions\}<\/View>/);
+    assert.match(bar, /<View style=\{\{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 \}\}>\{cancel\}\{actions\}/, "X and the actions keep their size");
+    assert.match(bar, /barParts\(\{ width, compact \}\)/);
+    assert.match(bar, /trailing=\{parts\.hint && enter === "send"/);
+  });
+});
+
+describe("the bar's menu (item 4)", () => {
+  test("one small menu replaces the chip and the choices row; no warning chips on the bar", async () => {
+    const mic = await read("client/mic.tsx");
+    const models = await read("client/models.tsx");
+    assert.match(mic, /<MenuButton /);
+    assert.match(mic, /<BarMenu /);
+    assert.doesNotMatch(mic + models, /ModelChip|BarChoices/);
+    assert.doesNotMatch(body(models, "BarMenu") + body(models, "MenuButton"), /TriangleAlert|mismatch/, "a model that can't run isn't offered, so nothing warns");
+  });
+
+  test("the menu takes its words and lists from client/choices.ts (Settings uses the same ones)", async () => {
+    const menu = body(await read("client/models.tsx"), "BarMenu");
+    assert.match(menu, /menuEngines\(/);
+    assert.match(menu, /menuLanguages\(/);
+    assert.match(menu, /pickEngine\(/);
+    assert.match(menu, /ENGINE_WORDS\./);
+    assert.match(body(await read("client/models.tsx"), "MenuButton"), /accessibilityLabel=\{menuLabel\(/);
+  });
+
+  test("phone rows are 44 pt and the menu sits in the flow above the bar, so it never covers the last message", async () => {
+    const menu = body(await read("client/models.tsx"), "BarMenu");
+    assert.match(menu, /const rowH = compact \? 44 : 30/);
+    assert.doesNotMatch(menu, /position: "absolute"/);
   });
 });

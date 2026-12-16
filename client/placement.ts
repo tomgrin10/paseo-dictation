@@ -40,11 +40,23 @@ export function micButton(view: Pick<SessionView, "phase" | "message">): MicButt
   }
 }
 
-/** Below this width (px) one row squeezes the time and where it runs away, so the live bar takes two lines. */
-export const NARROW_BAR = 520;
+/**
+ * Below this width (px) one row can't hold the controls, the menu button and some words (X, pencil and Send are about
+ * 230 px, the menu button up to 160, the dot, meter and time 100, words 60+), so the live bar takes two lines.
+ */
+export const NARROW_BAR = 600;
 
 /**
- * Whether the live bar takes two lines (the meter, time and words; then the choices and buttons): on phones, and in
+ * What a bar of this width shows besides its controls. X and the actions never drop and never shrink; the rest gives
+ * way in this order: the Enter hint, then (on two lines) the menu button's words ellipsize, the words, the meter's
+ * bars, and the time last. Where it runs isn't a standing part: a note says so only when it matters (item 4).
+ */
+export function barParts({ width, compact }: { width: number; compact: boolean }): { hint: boolean } {
+  return { hint: !compact && width >= 720 };
+}
+
+/**
+ * Whether the live bar takes two lines (the meter, time and words; then the menu and buttons): on phones, and in
  * any pane narrower than one row needs (a 600 px window with the sidebar open). The toolbar's inline bar never does.
  */
 export function stackBar({ compact, inline, width }: { compact: boolean; inline: boolean; width: number }): boolean {

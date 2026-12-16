@@ -40,6 +40,13 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   for the state it needs (`until`, `watch`) before the next step, and `failNext(n, fill)` names the audio that fails, so
   a failure never lands on an earlier recording still in line (the 12-15 macOS failure of "only inserted text older
   than 24 h is deleted"). Check new core tests with a slowed fake engine (a 30 ms wait in `transcribe`).
+- **Test files always exit.** With a name pattern that filters out every test, node starts a file's root `after` while
+  its `before` is still awaiting, so setup opened late (a socket server, a connection) outlived cleanup and the
+  process never exited (12-15: six filtered runs hung for 17 h). File-wide setup goes through `fileSetup` in
+  `tests/hooks.ts` (cleanup awaits the same setup), never bare root-level `before`/`after`. `tests/exits.test.ts` runs
+  every test file with a pattern that matches nothing and fails on one that doesn't exit cleanly within 20 s. The
+  runner gives each test 120 s (`--test-timeout` in `npm test`), so a hang fails fast; a test that truly needs longer
+  says so with its own `timeout`.
 - **RPC and subscription names pass the SDK's check.** Paseo validates every `defineRpc`/`defineSubscription` name
   (lowercase letters, digits, `.`, `_`, `-`) and refuses the whole plugin at install on a bad one
   (`dictation.queueWatch`, 2026-12-15). `tests/plugin.test.ts` loads `shared/contracts.ts` and runs each contract back
@@ -60,7 +67,11 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
 - **The cloud engine** (`server/dictation-core/cloud.ts`, provider-neutral). A provider is an adapter
   (`CloudProvider`: `open()` → `write`/`end`/`close`, `onText` with final + partial text, `onError`) listed in
   `server/cloud-providers.ts`; each one gets its own `NETWORK_EXCEPTIONS` row. Soniox (Q300, `server/soniox.ts`) is
-  registered only with `PASEO_DICTATION_SONIOX=1` until Tom's mixed Hebrew + English check passes. **No provider, no cloud anywhere**: everything a person or agent sees is built from the registered providers.
+  **staged** (`CloudProvider.staged`), all in stored settings that change live, never an env var (that needs a Paseo
+  restart): no key, nothing about it shows to a person (`dictation_settings` still takes `cloudKeyFile`); key saved,
+  it runs only when picked (`engine: "cloud"`, Settings' "Engine" row: Auto / the local engine / the provider), never by default and never routes Auto;
+  `cloudDefault` (set only after Tom OKs the mixed Hebrew + English numbers) makes it the default. Tests: "staged, stage
+  1/2/3" in `tests/cloud-service.test.ts`. **No provider, no cloud anywhere**: everything a person or agent sees is built from the providers a person may see.
   With none, settings and status carry no `cloud`, Settings has no key row (`cloudKeyProvider`), `dictation_settings`
   offers no cloud fields or words (a stray one hears "No cloud speech provider is available yet"), and the bar never
   gets a note. "no adapter, no cloud anywhere" in `tests/cloud-service.test.ts` holds this. With a provider chosen and its key saved it's the default engine: the core opens a stream at `start()`, feeds it
@@ -70,15 +81,20 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   restart) the saved parts go to the local model, and the bar says so only then. **A drop keeps the cloud's words for
   whole parts** (`fallBack`): the final tokens' `endMs` mark how many whole parts it finished; those parts keep its
   words, the rest go to the local model, stitched in order, and the note names the provider and where it dropped
-  (`FALLBACK_NOTE` when it finished none). Slow is never failed. Retry goes through the cloud engine when it's on
+  (`FALLBACK_NOTE` when it finished none). The bar and Settings build their words only from the data (`cloudFallback`: provider, reason, `localFromMs`) through `fallbackWords` in `client/choices.ts`, the same helper as the bar's Engine menu (one source of strings; `note` stays for agents and old clients). Slow is never failed. Retry goes through the cloud engine when it's on
   (every saved part from disk, usage kind `retry`), else local. The cap (`cloudCapUsd`, off by default) and any other
   reason `open()` says no reach the bar through `LiveEngine.why`. Words come with the cloud's language tags as `dir`
-  (rtl/ltr), which the live line follows. The endpoint (Use for Paseo's dictation) and the socket go through the
+  (rtl/ltr), which the live line follows. Every bar note fits one phone line (`NOTE_MAX`, 33 characters with the
+  provider's label; `fallbackWords`' short forms too, tested in `tests/choices.test.ts`; longer ones were cut off mid-word in the 12-16 renders). The endpoint (Use for Paseo's dictation) and the socket go through the
   same core, so they use it too. **The key** lives in `<PASEO_HOME>/dictation/cloud/<provider>.key` (0600, folder
   0700, `server/cloud-keys.ts`), is read only to open a stream, and is never in settings, status, RPC output, the audit
   line, a log or an error; agents set it from a key file (`dictation_settings` `cloudKeyFile`), never as text. Saving runs the provider's
-  no-audio `check`: `refused` (the provider says the key is wrong) isn't saved; one it couldn't reach is saved, and
-  Settings shows the answer. **Context is only the person's list** (`cloudTerms`, `CloudStreamOptions.terms`): never
+  `check` (100 ms of silence, no speech): `refused` (the provider says the key is wrong) isn't saved; one it couldn't reach is saved, and
+  Settings shows the answer. **A check reads auth, not the reply's shape** (`checkReply` in `server/soniox.ts`): only
+  401/403/unauthenticated refuse a key; 402, 429 and 5xx keep it with the provider's words; any other reply came past
+  auth, so the key works (12-16: Soniox's "No audio received." to the old empty check read as a failure). The mock
+  answers an empty stream the way Soniox does (`RECORDED.NO_AUDIO` in `tests/soniox-mock.ts`), and each reply has a
+  case in "the key check reads each of Soniox's replies" (`tests/soniox.test.ts`). **Context is only the person's list** (`cloudTerms`, `CloudStreamOptions.terms`): never
   workspace, file or chat content; none listed, none sent. **Every cloud call comes from the server**: the Mac copy and
   phones send audio to the server, which holds the key; Auto routes a recording to it while its cloud engine is on
   (`ChooseInput.hostCloud`), and `Router.stream` sends live frames only there. Logs
@@ -104,7 +120,7 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   Paseo home (`server/dictation-core/engine.ts`), never per agent and never a second copy per plugin. It runs
   `sherpa-onnx-node` from Paseo's own install (resolved from the plugin process's entry, `process.argv[1]`). 4 threads,
   loaded on first use, unloaded after 10 idle minutes. `PASEO_DICTATION_LAUNCH` (a command prefix) can start it in its
-  own cgroup; see README. A second model loads only as a language choice's `helper` (Hebrew + English), with the main
+  own cgroup; see README. A second model loads only as an offered language choice's `helper`, with the main
   one and in the same worker; never two main models, never one per plugin.
 - **Switching models.** Starts are serialized (`start()` in `engine.ts`). When the model or language in effect differs
   from the loaded worker's (`targetKey`), the old worker finishes the parts it was already sent, exits, and only then
@@ -114,15 +130,24 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
 - **The model list is data** (`server/dictation-core/catalog.ts`): id, label, engine family (Whisper, NeMo or zipformer
   transducers, streaming zipformer, SenseVoice, ...), files, the languages it handles, its language choices, size and
   where its files come from. A model is one or more files plus its languages. A new model is one entry; Settings, the
-  live bar and the tools list it with no other change. A language choice is `auto` (detect), one code (`he`), or a mix
-  (`he+en`) only where a benchmark backs it. Hebrew + English (12-15 benchmark: Hebrew WER 34.8% → 21.0%, English stays
-  4.3%) is Whisper plus a `helper` choice: ivrit.ai's Hebrew zipformer (72 MB, CC BY 4.0, credited wherever it's offered)
-  re-decodes the parts Whisper's routing sends it (`route`, measured and owned by the routing engine, never the UI).
-  Until the helper is downloaded, Whisper runs alone, detecting (`helperMissing`), so the mic never breaks; picking the
-  choice plans the helper's download (Settings: the size and a Download button; tools: a planId). Whisper can only force one code or detect among all its
-  languages. A model's `defaultChoice` is set only from benchmark data (the mixed Hebrew + English table), never by
-  guess; `tests/models.test.ts` checks there's none until then.
-- **Hebrew + English routing** (worker, `routeToHelper` in `server/dictation-core/worker-source.ts`). Whisper decodes
+  live bar and the tools list it with no other change. A language choice is `auto` (detect one language per part), one
+  code (`he`), or a mix (`he+en`). A mix carries a `helper` (a second model that re-decodes some parts, credited
+  wherever it's offered; until it's downloaded the main model runs alone, detecting, via `helperMissing`, and picking
+  the choice plans its download) and the `checks` that let it be offered (below). Whisper can only force one code or
+  detect among all its languages. A model's `defaultChoice` is set only from benchmark data, never by guess;
+  `tests/models.test.ts` checks there's none until then.
+- **Language options come from verified capabilities** (Tom, 12-16: "why is there an English+Hebrew option at all if
+  it's not actually feasable"). A choice that names more than one language is offered only when its `checks` pass
+  `MIXED_PASS` on both sets (mid-sentence switches and whole sentences back to back: WER <= 25%, the second
+  language's words kept >= 90%). `offeredChoices` in `catalog.ts` is the one filter: Settings, the live bar, the tools,
+  `setDictationSettings` and `pickChoice` see only what it returns, so a mix without passing numbers never shows,
+  can't be set, and never runs. Hebrew + English (Whisper + ivrit.ai's zipformer) failed (12-15 benchmark: mid-sentence
+  WER 63.1%, 3% of English terms kept; joined WER 56.5%, 53.7% kept), so no local model offers it; its numbers stay
+  in `HEBREW_ENGLISH`. A saved retired mix detects (forcing one of its languages garbles the other) and says so in
+  plain words. Tests: "every option that names more than one language carries a passing mixed-language check" and
+  the ones next to it in `tests/models.test.ts`. A new mix, or a new engine's, comes with its own numbers.
+- **Hebrew + English routing** (not offered: it failed the mixed check above; the worker keeps it for a mix that
+  passes) (worker, `routeToHelper` in `server/dictation-core/worker-source.ts`). Whisper decodes
   every part first. A part whose text has letters but no Latin word (two or more letters) is decoded again by the
   helper and the helper's text is used; any English word keeps Whisper's text. Measured 12-15 against "Latin share
   <= 50%" and "Hebrew share > X" on FLEURS he/en, 60 mixed clips and 30 synthetic mid-sentence clips: same English and
@@ -145,6 +170,11 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   catalog that Paseo already downloaded keep using Paseo's files, and the plugin never deletes those. A download
   resumes (Range) or restarts safely, checks the catalog's size and sha256, writes to a temp file and unpacks into a
   temp folder, then renames into place; one at a time; https only. `tests/models.test.ts` covers each of these.
+  **A download settles only after its file is closed** (`fetchResumable` in `download.ts`): a dropped connection
+  ends the `.part` write stream and waits for `close`, never rejects while the open or writes still wait in libuv's
+  queue, so "failed" means every byte counted is on disk and nothing writes after it (12-16: on a busy machine the
+  resume test read an empty `.part`). Tests that check files a download left read them after `settled`, never on a
+  timer. Guarded by "a cut download's bytes are on disk before it says it failed, even on a busy machine".
 - **Whisper never gets a part without trailing silence.** sherpa-onnx stops Whisper after 6 tokens per second of audio
   (`csrc/offline-whisper-greedy-search-decoder.cc:193`, v1.12.28), and Hebrew needs 7 to 10, so dense Hebrew was cut off
   mid-word. The worker adds 10 s of silence to every Whisper part (at most 29 s in all) and sets `tailPaddings` to 50, so
@@ -275,9 +305,22 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   only. Send never drops what's in the box: typed text goes with it, and with attachments (Paseo's
   `composer-attachment-tray` in the same pane, `paneHasAttachments` in `client/web.ts`; the plugin API lists only a
   plugin's own) the text goes in the box with a one-line notice instead. A send that fails puts the text back in the box (`tests/session.test.ts`), and a Retry never sends on its own.
-- **The live bar's choices** come from the same settings as Settings → Dictation (`client/models.tsx`, one store per
-  window): the chip shows the model and language in use and opens a slim row of choices above the bar (the language's
-  short list, the downloaded models). `mainAction` picks the big button (Send by default, like Paseo's), `enterKey` what
+- **The live bar is the meter, time, words, one menu, X and the actions; nothing else while you talk** (item 4,
+  12-16). The menu button says "Auto" until something is picked, then the engine's short name and/or the language; its
+  accessible name always names the real engine and language (`menuLabel`). The menu (`BarMenu` in `client/models.tsx`)
+  offers only what can run now: Engine = Auto plus downloaded engines (`menuEngines`), Language = the verified choices
+  of the engine in effect, Auto's resolved one included (`menuLanguages`; a choice needing a model that isn't on disk
+  isn't offered). So the bar never shows a warning chip or a mismatch: picking an engine that doesn't handle the
+  language also picks its own language (`pickEngine`). Everything else (downloads, More models) is in Settings. Where
+  it runs is no standing label: a note (`where.note`, the cloud fallback line from `fallbackWords`) names the host only
+  when a recording didn't go where you'd expect, in one line. The words Settings and the menu share (Auto, the local
+  engine, the fallback line) live once in `client/choices.ts` (`ENGINE_WORDS`, `autoEngine`, `fallbackWords`); the
+  cloud engine answers through `autoEngine` too. "auto" is a `dictation_settings` value for the engine (no pick, the
+  plugin chooses) as for the language. The menu sits in the flow above the bar (never over the chat), side by side on
+  phones with 44 pt rows. Tests: "the bar's menu" in `tests/placement.test.ts`, `tests/choices.test.ts`, the agent
+  parity test in `tests/models.test.ts`.
+- **The live bar's settings** come from the same store as Settings → Dictation (`client/models.tsx`, one per
+  window). `mainAction` picks the big button (Send by default, like Paseo's), `enterKey` what
   Enter does while recording; the accessible names stay "Stop and send" and "Stop and insert the text to edit". Settings lists the models you can use now
   first and folds the rest under one More models row (`splitModels` in `client/choices.ts`; open or closed is
   `moreModels` in settings.json, settable by `dictation_settings`).
@@ -312,6 +355,14 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   composer with no such surface (a draft agent tab) gets the button's states only. The watch subscription is mounted
   by `MicItem` too, so text arrives with no bar on screen. A new composer context in Paseo gets a row in `LIVE_BAR`;
   `tests/placement.test.ts` holds this.
+- **No bar control is ever cut off or pushed out, at any width** (phone 360, a ~400 px panel, a chat with pills
+  beside the bar, 1440, 2560). Paseo's composer pills sit in a scrolling track whose items are content-sized, so the
+  bar takes only the room the other pills leave (`railRoom` in `client/rail.ts`, watched by `watchRailWidth`; 12-16: beside a
+  "N waiting" pill a rail-wide bar scrolled X and the pencil past the edge). X and the actions keep their size
+  (`flexShrink: 0`); everything else clips inside its own part and gives way in a set order (`barParts`): the Enter
+  hint, then two lines below `NARROW_BAR`, where the menu button ellipsizes, then the words, the meter's bars,
+  and the time last. Cancel and Send/Edit never drop. Tests: "no bar control is ever cut off" in
+  `tests/placement.test.ts` and `tests/rail.test.ts`; renders check it beside a pill at every width.
 - **New workspace: the bar has a line of its own**, last among the setup fields, right above the box, at every width
   (ruling 12-16). Paseo has no slot there, so the item wraps the fields' row and takes a whole line (stacked fields:
   it only moves last), through `ownSetupLine` (`client/web.ts`, logic in `client/setup-line.ts`), only while it shows

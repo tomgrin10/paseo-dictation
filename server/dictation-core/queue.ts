@@ -1,6 +1,7 @@
 // The line of recordings waiting to reach their text box or chat: one rule for its order and for who may deliver
 // next. Pure, so it's tested without disks or engines. Imports only its own files (moves to the plugin kit as is).
 import type { Recording } from "./index.ts";
+import type { CloudFallback } from "./cloud.ts";
 
 export type QueueState = "uploading" | "waiting" | "transcribing" | "failed" | "ready";
 export type QueueIntent = "send" | "edit";
@@ -27,6 +28,7 @@ export interface QueueItem {
   error?: string;
   /** Only when the cloud engine fell back to the local model (Recording.note). */
   note?: string;
+  cloudFallback?: CloudFallback;
   source: string;
   createdAt: number;
   /** The starting client's clock (Recording.stampedAt), for ordering several hosts' lines as one. */
@@ -76,6 +78,7 @@ export function queueItems(recordings: Iterable<Recording>, claims: ReadonlyMap<
       ...(rec.fallback ? { fallback: rec.fallback } : {}),
       ...(rec.error ? { error: rec.error } : {}),
       ...(rec.note ? { note: rec.note } : {}),
+      ...(rec.cloudFallback ? { cloudFallback: rec.cloudFallback } : {}),
       source: rec.source,
       createdAt: rec.createdAt,
       ...(rec.stampedAt !== undefined ? { stampedAt: rec.stampedAt } : {}),

@@ -9,7 +9,7 @@ import { watchDeviceLine, type LineItem, type QueueApi } from "./across.ts";
 import { MergedLine } from "./merged.ts";
 import { Router, type HostApi, type Where } from "./route";
 import { canRecord, openMic } from "./capture";
-import { micButton, stackBar } from "./placement";
+import { barParts, micButton, stackBar } from "./placement";
 import { Button, IconButton, text } from "./kit";
 import { Spinner } from "./motion";
 import { Clock, Landing, LevelDot, LiveWords, Meter, Notes, QueuedRows, Shell, useLanding, type Note } from "./bar";
@@ -17,8 +17,9 @@ import type { Destination, LandedItem } from "./line.ts";
 import { doneFraction } from "./wave.ts";
 import { DictationSession, randomId, type SendResult, type SessionView } from "./session";
 import { clock, joinPrompt } from "./text";
-import { withAlpha, type Theme } from "./theme";
-import { BarChoices, ModelChip, useDictationSettings } from "./models";
+import type { Theme } from "./theme";
+import { BarMenu, MenuButton, useDictationSettings } from "./models";
+import { fallbackWords } from "./choices";
 import { WatchLeases, type Lease } from "./watch";
 import { canSaveFiles, captureEnter, desktopHost, downloadFile, insertNearBox, mirror, paneHasAttachments, TOOLBAR_MIC, ownSetupLine, watchRailWidth, watchToolbarMic, whenOnline, whenPageHides } from "./web";
 
@@ -487,12 +488,16 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, width
   const compact = layout.compact;
   const bars = inline ? (compact ? 12 : 20) : compact ? 18 : 36;
   const watch = !landing && view.id && !where.onDevice && view.phase !== "idle" && view.phase !== "error" ? <SharedWatch entry={entry} id={view.id} /> : null;
-  // The model and language in use, between the words and the actions; it opens the choices row above the bar.
+  // Engine and language: one small menu between the words and the actions ("Auto" until you pick), opening above the bar.
   const settings = useDictationSettings();
   const [choosing, setChoosing] = useState(false);
-  const slot = landing || inline ? null : <ModelChip theme={theme} settings={settings.data} compact={compact} open={choosing} onPress={() => setChoosing(!choosing)} />;
-  const panel = choosing && !landing && (view.phase === "recording" || view.phase === "starting" || view.phase === "transcribing")
-    ? <BarChoices theme={theme} api={settings} compact={compact} onClose={() => setChoosing(false)} /> : null;
+  const slot = landing || inline ? null : <MenuButton theme={theme} settings={settings.data} compact={compact} open={choosing} onPress={() => setChoosing(!choosing)} />;
+  const panel = choosing && !landing && (view.phase === "recording" || view.phase === "starting")
+    ? <BarMenu theme={theme} api={settings} compact={compact} onClose={() => setChoosing(false)} /> : null;
+  // The cloud fallback in words (one helper with Settings): the local model and the host by name; short on a phone.
+  const fellBack = view.cloudFallback
+    ? fallbackWords(view.cloudFallback, { local: settings.data?.effective.label ?? "the local model", host: where.onDevice ? null : where.label, short: inline || compact })
+    : view.fallback;
   const main = settings.data?.mainAction ?? "send";
   const enter = settings.data?.enterKey ?? "send";
 
@@ -501,16 +506,15 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, width
     const offline = (view as SessionView & Mobile).offline;
     // Phones get two lines: what you're saying on top, the actions under your thumb (44pt each).
     const stacked = stackBar({ compact, inline, width });
-    // Where it runs, unless a note already says so (the note names the host).
-    const place = where.note ? null : <Text numberOfLines={1} style={{ ...t.meta, color: c.foregroundMuted, flexShrink: 0.05, minWidth: 0 }}>{`on ${where.label}`}</Text>;
-    const line = <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 8 : 10, minHeight: stacked ? 36 : undefined, flex: stacked ? undefined : 1, minWidth: 0 }}>
+    // What gives way first when it's narrow; X and the actions never do (tests/placement.test.ts).
+    const parts = barParts({ width, compact });
+    const line = <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 8 : 10, minHeight: stacked ? 36 : undefined, flex: stacked ? undefined : 1, minWidth: 0, overflow: "hidden" }}>
       <LevelDot theme={theme} level={view.level} live={live} />
       <Meter theme={theme} levels={live ? view.levels : []} count={stacked ? 14 : bars} tone="live" fit />
       <Clock theme={theme} value={clock(view.seconds)} />
-      {stacked || inline ? null : place}
       <View accessibilityLiveRegion="polite" style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>
         {offline ? <Icon name="CloudOff" size={12} color={c.foregroundMuted} /> : null}
-        <LiveWords theme={theme} value={offline ? ((view as SessionView & Mobile).unsaved ? UNSAVED : OFFLINE) : view.message ?? view.text} max={inline || compact ? 40 : 96} dir={offline || view.message ? null : view.dir} placeholder={view.fallback ?? where.note ?? (view.phase === "starting" ? "Starting the mic…" : "Listening…")} />
+        <LiveWords theme={theme} value={offline ? ((view as SessionView & Mobile).unsaved ? UNSAVED : OFFLINE) : view.message ?? view.text} max={inline || compact ? 40 : 96} dir={offline || view.message ? null : view.dir} placeholder={fellBack ?? where.note ?? (view.phase === "starting" ? "Starting the mic…" : "Listening…")} />
       </View>
     </View>;
     // Which one is the big button, and which one Enter presses, are in Settings; Send by default, like Paseo's own.
@@ -518,11 +522,11 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, width
       ? main === "send"
         ? <>
           <IconButton icon="Pencil" label="Stop and insert the text to edit" onPress={stop} theme={theme} compact={compact} />
-          <Button title="Send" icon="ArrowUp" kind="primary" small inRow compact={compact} trailing={enter === "send" ? "↵" : undefined} onPress={send} theme={theme} accessibilityLabel="Stop and send" />
+          <Button title="Send" icon="ArrowUp" kind="primary" small inRow compact={compact} trailing={parts.hint && enter === "send" ? "↵" : undefined} onPress={send} theme={theme} accessibilityLabel="Stop and send" />
         </>
         : <>
           <IconButton icon="ArrowUp" label="Stop and send" onPress={send} theme={theme} compact={compact} />
-          <Button title="Edit" icon="Pencil" kind="primary" small inRow compact={compact} trailing={enter === "edit" ? "↵" : undefined} onPress={stop} theme={theme} accessibilityLabel="Stop and insert the text to edit" />
+          <Button title="Edit" icon="Pencil" kind="primary" small inRow compact={compact} trailing={parts.hint && enter === "edit" ? "↵" : undefined} onPress={stop} theme={theme} accessibilityLabel="Stop and insert the text to edit" />
         </>
       : <Button title="Insert" icon="Pencil" kind="primary" small inRow compact={compact} onPress={stop} theme={theme} accessibilityLabel="Stop and insert the text to edit" />;
     const cancel = <IconButton icon="X" label="Cancel dictation" onPress={() => void session.cancel()} theme={theme} compact={compact} />;
@@ -530,8 +534,8 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, width
       {line}
       {stacked ? null : slot}
       {stacked
-        ? <View style={{ flexDirection: "row", alignItems: "center", marginLeft: -12 }}>{cancel}<View style={{ flex: 1, minWidth: 0, paddingHorizontal: 4 }}>{place}</View>{slot ?? null}{actions}</View>
-        : <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>{cancel}{actions}</View>}
+        ? <View style={{ flexDirection: "row", alignItems: "center", marginLeft: -12 }}>{cancel}<View style={{ flex: 1, minWidth: 0 }} />{slot ?? null}{actions}</View>
+        : <View style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 }}>{cancel}{actions}</View>}
     </Shell></Landing></>;
   }
 
@@ -539,7 +543,7 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, width
     const landed = landing === "inserted";
     const fill = landed ? 1 : doneFraction(view.parts, view.pending);
     const left = view.pending > 1 ? ` · ${view.pending} parts left` : "";
-    const words = landed ? (view.sending ? "Sent" : "In the message box") : view.ended ?? (view.offline ? (view.unsaved ? UNSAVED : OFFLINE) : !view.saved ? "Saving your recording…" : view.fallback ?? where.note ?? (view.sending ? `Transcribing on ${where.label}, then it sends${left}` : `Transcribing on ${where.label}${left}`));
+    const words = landed ? (view.sending ? "Sent" : "In the message box") : view.ended ?? (view.offline ? (view.unsaved ? UNSAVED : OFFLINE) : !view.saved ? "Saving your recording…" : fellBack ?? where.note ?? (view.sending ? `Transcribing, then it sends${left}` : `Transcribing${left}`));
     return <>{watch}{panel}<Landing motion={motion} landing={landing}><Shell theme={theme} tone="working" compact={compact}>
       <View style={{ width: 16, alignItems: "center" }}>{landed ? <Icon name={view.sending ? "ArrowUp" : "Check"} size={14} color={c.foreground} /> : <Spinner color={c.foregroundMuted} size={12} label="Transcribing" />}</View>
       <View accessibilityRole="progressbar" accessibilityLabel="Transcribed" accessibilityValue={{ min: 0, max: 100, now: Math.round(fill * 100) }}>
@@ -548,10 +552,9 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, width
       <Clock theme={theme} value={clock(view.seconds)} />
       <View accessibilityLiveRegion="polite" style={{ flex: 1, minWidth: 0, flexDirection: "row" }}>
         <Text numberOfLines={view.ended && !landed ? 2 : 1} style={{ ...t.meta, flexShrink: 1 }} accessibilityHint={view.saved && !landed ? "Your recording is saved. Slow is never lost." : undefined}>
-          {words}{view.saved && !landed && !compact && !inline ? <Text style={{ color: withAlpha(c.foregroundMuted, 0.75) }}>{" · saved"}</Text> : null}
+          {words}
         </Text>
       </View>
-      {slot}
     </Shell></Landing></>;
   }
 

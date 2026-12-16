@@ -1,8 +1,10 @@
+import { NOTE_MAX } from "../server/dictation-core/cloud.ts";
 import { strict as assert } from "node:assert";
 import { describe, test } from "node:test";
-import { chipWords, languageHint, recommendWords, splitModels, transcribeOnRow, downloadFraction, downloading, downloadWords, hasMoreLanguages, languageOptions, languagesWords } from "../client/choices.ts";
+import { ENGINE_WORDS, autoEngine, fallbackWords, menuEngines, menuLabel, menuLanguages, menuWords, pickEngine, languageHint, recommendWords, splitModels, transcribeOnRow, downloadFraction, downloading, downloadWords, languageOptions, languagesWords } from "../client/choices.ts";
 import type { DictationSettings, ModelInfo } from "../shared/contracts.ts";
 
+// A made-up verified mix ("he+en" with a helper, recommended): the client shows whatever the server offers.
 const whisper: ModelInfo = {
   id: "whisper-turbo", label: "Whisper Turbo", description: "", bytes: 563_790_207, handles: ["en", "he", "fr", "de", "es", "ru", "ar"], handlesChoice: true, files: "paseo",
   choices: [{ id: "auto", label: "Detect" }, { id: "he+en", label: "Hebrew + English", needs: "ivrit-zipformer-he", recommended: true }, { id: "en", label: "English" }, { id: "fr", label: "French" }, { id: "he", label: "Hebrew" }, { id: "ar", label: "Arabic" }],
@@ -19,11 +21,9 @@ describe("model and language words", () => {
     assert.deepEqual(languageOptions(whisper, "fr").map((choice) => choice.id), ["he+en", "auto", "he", "en", "fr"]);
     assert.deepEqual(languageOptions(whisper, null, true).map((choice) => choice.id), ["he+en", "auto", "he", "en", "ar", "fr"], "all: pinned first, then by name");
     assert.equal(languageOptions(whisper, null)[0].id, "he+en");
-    assert.equal(recommendWords(whisper, null, 72_316_960), "Hebrew + English: best for Hebrew, keeps the English you mix in (72 MB more).");
+    assert.equal(recommendWords(whisper, null, 72_316_960), "Hebrew + English is recommended (72 MB more).");
     assert.equal(recommendWords(whisper, "he+en", 72_316_960), null);
-    assert.equal(hasMoreLanguages(whisper, "auto"), true);
     assert.deepEqual(languageOptions(parakeet, "en").map((choice) => choice.id), ["en"]);
-    assert.equal(hasMoreLanguages(parakeet, "en"), false);
   });
 
   test("languages a model handles, in a few words", () => {
@@ -38,12 +38,6 @@ describe("model and language words", () => {
     assert.equal(downloadWords({ state: "failed", received: 0, total: 1, error: "The download stopped early. Start it again to resume." }), "The download stopped early. Start it again to resume.");
     assert.equal(downloadFraction({ state: "downloading", received: 50, total: 200 }), 0.25);
     assert.equal(downloadFraction({ state: "unpacking", received: 200, total: 200 }), 1);
-  });
-
-  test("the bar's chip: model and language on a desktop, the language on a phone", () => {
-    assert.equal(chipWords(settings("he")), "Whisper Turbo · Hebrew");
-    assert.equal(chipWords(settings("he"), true), "Hebrew");
-    assert.equal(chipWords(undefined), null);
   });
 
   test("the screen refreshes often only while a download runs", () => {
@@ -78,7 +72,7 @@ describe("the model list up front and under More models", () => {
 
 describe("the language hint", () => {
   test("one short sentence: the recommendation, else how to pick", () => {
-    assert.equal(languageHint(settings(null), whisper, 72_316_960), "Hebrew + English: best for Hebrew, keeps the English you mix in (72 MB more).");
+    assert.equal(languageHint(settings(null), whisper, 72_316_960), "Hebrew + English is recommended (72 MB more).");
     assert.equal(languageHint(settings("he+en"), whisper), "Name the language you speak, or pick Detect.");
     assert.equal(languageHint({ ...settings("he+en"), effective: { ...settings("he+en").effective, helper: "Hebrew (ivrit.ai)" } }, whisper), "Whisper Turbo hears both; the Hebrew parts go through Hebrew (ivrit.ai) too.");
     assert.equal(languageHint(settings("he", "Parakeet v2 doesn't handle Hebrew; it uses English."), parakeet), "Parakeet v2 doesn't handle Hebrew; it uses English.");
@@ -97,5 +91,78 @@ describe("Transcribe on row", () => {
     assert.deepEqual(row?.options.map((option) => option.label), ["Auto", "This Mac", "dev-box"]);
     for (const value of ["auto", "this-device", "host"] as const) assert.doesNotMatch(row!.hint(value), /\bhost\b/i);
     assert.match(row!.hint("auto"), /isn't installed in your Mac's Paseo/);
+  });
+});
+
+describe("the bar's menu: engine and language", () => {
+  const tiny: ModelInfo = { id: "whisper-tiny-en", label: "Whisper Tiny (English)", description: "", bytes: 118_071_777, handles: ["en"], handlesChoice: true, files: "plugin", choices: [{ id: "en", label: "English" }] };
+  const ivrit: ModelInfo = { id: "ivrit-zipformer-he", label: "Hebrew (ivrit.ai)", description: "", bytes: 72_316_960, handles: ["he"], handlesChoice: false, files: "none", choices: [{ id: "he", label: "Hebrew" }] };
+  const pulling: ModelInfo = { ...parakeet, id: "parakeet-tdt-0.6b-v3-int8", label: "Parakeet v3", files: "none", download: { state: "downloading", received: 1, total: 2 } };
+  const on = (patch: Partial<DictationSettings>, effective: Partial<DictationSettings["effective"]> = {}): DictationSettings => {
+    const base = settings(null);
+    return { ...base, models: [whisper, { ...parakeet, files: "plugin" }, tiny, ivrit, pulling], ...patch, effective: { ...base.effective, ...effective } };
+  };
+
+  test("the button says Auto until something is picked, then the engine's short name and the language", () => {
+    assert.equal(menuWords(on({})), ENGINE_WORDS.auto);
+    assert.equal(menuWords(on({ language: "auto" })), "Auto", "Auto language is still Auto");
+    assert.equal(menuWords(on({ model: "whisper-tiny-en" }, { model: "whisper-tiny-en", label: "Whisper Tiny (English)", language: "en", languageLabel: "English" })), "Whisper Tiny", "short name, no parenthesis");
+    assert.equal(menuWords(on({ language: "he" }, { language: "he", languageLabel: "Hebrew" })), "Hebrew");
+    assert.equal(menuWords(on({ model: "parakeet-tdt-0.6b-v2-int8", language: "en" }, { model: "parakeet-tdt-0.6b-v2-int8", label: "Parakeet v2", language: "en", languageLabel: "English" })), "Parakeet v2 · English");
+  });
+
+  test("its accessible label names the real engine and language, even when it shows Auto", () => {
+    assert.equal(menuLabel(on({})), "Engine and language: Auto, now Whisper Turbo; language: detects it");
+    assert.equal(menuLabel(on({ language: "he" }, { language: "he", languageLabel: "Hebrew" })), "Engine and language: Auto, now Whisper Turbo; language: Hebrew");
+    assert.equal(menuLabel(on({ model: "parakeet-tdt-0.6b-v2-int8" }, { model: "parakeet-tdt-0.6b-v2-int8", label: "Parakeet v2", language: "en", languageLabel: "English" })), "Engine and language: Parakeet v2; language: English");
+  });
+
+  test("Auto resolves to the keyed cloud provider, else the local engine in effect", () => {
+    assert.equal(autoEngine(on({}))?.label, "Whisper Turbo");
+    const cloud = (hasKey: boolean, isDefault = true) => on({ cloud: { providers: [{ id: "acme", label: "Acme Speech", languages: ["he", "en"] }], provider: "acme", hasKey, terms: [], cap: null, engine: null, isDefault, active: hasKey && isDefault } });
+    assert.equal(autoEngine(cloud(false))?.label, "Whisper Turbo", "no key: local");
+    assert.equal(autoEngine(cloud(true, false))?.label, "Whisper Turbo", "keyed but staged (not the default yet): local");
+    assert.equal(autoEngine(cloud(true))?.label, "Acme Speech");
+    assert.deepEqual(autoEngine(cloud(true))?.choices.map((choice) => choice.id), ["auto", "he", "en"], "the provider's own languages");
+    assert.match(menuLabel(cloud(true)), /Auto, now Acme Speech/);
+    const capped = on({ cloud: { ...cloud(true).cloud!, cap: { usd: 10, spentUsd: 10 } } });
+    assert.equal(autoEngine(capped)?.label, "Whisper Turbo", "at the monthly cap Auto runs the local engine");
+    assert.equal(autoEngine(on({ model: "whisper-base" })), null, "a pick isn't Auto");
+  });
+
+  test("engines: only the ones that can run now (downloaded, not mid-download); the rest live in Settings", () => {
+    assert.deepEqual(menuEngines(on({})).map((model) => model.id), ["whisper-turbo", "parakeet-tdt-0.6b-v2-int8", "whisper-tiny-en"]);
+  });
+
+  test("languages follow the engine in effect, Auto's resolved one included; a choice needing a missing model isn't offered", () => {
+    assert.deepEqual(menuLanguages(on({})).map((choice) => choice.id), ["auto", "he", "en"], "Whisper: no Hebrew + English until ivrit.ai is downloaded");
+    const withIvrit = on({ models: [whisper, { ...ivrit, files: "plugin" }] });
+    assert.deepEqual(menuLanguages(withIvrit).map((choice) => choice.id), ["he+en", "auto", "he", "en"]);
+    const parakeetOn = on({ model: "parakeet-tdt-0.6b-v2-int8" }, { model: "parakeet-tdt-0.6b-v2-int8", label: "Parakeet v2", language: "en", languageLabel: "English" });
+    assert.deepEqual(menuLanguages(parakeetOn).map((choice) => choice.id), ["en"], "Parakeet: English only");
+  });
+
+  test("picking an engine keeps the language when it handles it, otherwise its own first choice (no mismatch warning)", () => {
+    const hebrew = on({ language: "he" }, { language: "he", languageLabel: "Hebrew" });
+    assert.deepEqual(pickEngine(hebrew, "parakeet-tdt-0.6b-v2-int8"), { model: "parakeet-tdt-0.6b-v2-int8", language: "en" });
+    assert.deepEqual(pickEngine(on({ language: "en" }, { language: "en" }), "parakeet-tdt-0.6b-v2-int8"), { model: "parakeet-tdt-0.6b-v2-int8" });
+    assert.deepEqual(pickEngine(hebrew, "auto"), { model: "auto" });
+  });
+
+  test("the fallback line is plain words, one line: the full sentence on wide bars, a short one on phones", () => {
+    const where = { local: "Whisper Turbo", host: "dev-box" };
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "no-answer" }, where), "Soniox didn't answer, so Whisper Turbo on dev-box is finishing this");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "dropped", localFromMs: 42_000 }, where), "Soniox dropped at 0:42, so Whisper Turbo on dev-box is finishing this");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "cap" }, where), "Monthly cap reached, so Whisper Turbo on dev-box is transcribing");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "dropped", localFromMs: 42_000 }, { ...where, done: true }), "From 0:42 on, Whisper Turbo on dev-box transcribed this");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "no-answer" }, { ...where, done: true }), "Whisper Turbo on dev-box transcribed this (Soniox didn't answer)", "done without a start time says why, never 'is finishing'");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "cap" }, { ...where, done: true }), "Whisper Turbo on dev-box transcribed this (monthly cap reached)");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "no-answer" }, { local: "Whisper Turbo", host: null }), "Soniox didn't answer, so Whisper Turbo is finishing this", "no host when it runs here");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "no-answer" }, { ...where, short: true }), "Soniox down; Whisper Turbo now");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "dropped", localFromMs: 42_000 }, { ...where, short: true }), "Soniox dropped; Whisper Turbo now");
+    for (const reason of ["no-answer", "dropped", "cap"] as const) {
+      const short = fallbackWords({ provider: "Soniox", reason, localFromMs: 42_000 }, { ...where, short: true });
+      assert.ok(short.length <= NOTE_MAX && !short.includes("\n"), `fits one phone line (NOTE_MAX; at 40 the 12-16 phone render cut "now" off): ${short}`);
+    }
   });
 });

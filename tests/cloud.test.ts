@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
-import { FALLBACK_NOTE, type LiveEngine, type UsageLine } from "../server/dictation-core/cloud.ts";
+import { FALLBACK_NOTE, NOTE_MAX, type LiveEngine, type UsageLine } from "../server/dictation-core/cloud.ts";
 import { fakeCloud, type FakeCloud } from "../server/dictation-core/fake-cloud.ts";
 import { createDictationCore, type DictationCore, type DictationEvent, type Engine } from "../server/dictation-core/index.ts";
 
@@ -100,6 +100,8 @@ describe("the cloud engine", () => {
     await until(() => core.get(rec.id)!.state === "done", "done");
     assert.equal(core.get(rec.id)!.text, "local1 local2");
     assert.equal(core.get(rec.id)!.note, FALLBACK_NOTE);
+    assert.deepEqual(core.get(rec.id)!.cloudFallback, { provider: "The cloud engine", reason: "no-answer" }, "data for the bar's words (fallbackWords)");
+    assert.ok(FALLBACK_NOTE.length <= NOTE_MAX, "the bar's note fits one line on a phone");
     assert.ok(events.some((event) => event.note === FALLBACK_NOTE), "the bar hears about it");
     assert.ok(cloud.opened[0]!.closed, "the stream is closed");
     await until(() => usage.length === 1, "a dropped stream still bills what it streamed");
@@ -179,7 +181,7 @@ describe("the cloud engine", () => {
 
   test("a drop mid-recording keeps the cloud's words up to the last whole part and stitches the rest from the local model, in order", async () => {
     cloud.failAfterWrites = 2;
-    core = make({ ...liveFor(cloud), label: () => "Invented Cloud" });
+    core = make({ ...liveFor(cloud), label: () => "Soniox" });
     const rec = await core.start({ id: "cloud-stitch-1" });
     const events = watch(core, rec.id);
     // Three parts of 2 s each (64,000 bytes): the cloud makes the first two final, then drops.
@@ -190,8 +192,11 @@ describe("the cloud engine", () => {
     await until(() => core.get(rec.id)!.state === "done", "done");
     assert.equal(core.get(rec.id)!.text, "amber kettle local2");
     assert.deepEqual(local.calls, [2], "only the part after the drop ran locally");
-    const note = "Invented Cloud dropped at 0:04, so the local model transcribed the rest.";
+    const note = "Local from 0:04 (Soniox dropped)";
     assert.equal(core.get(rec.id)!.note, note);
+    assert.deepEqual(core.get(rec.id)!.cloudFallback, { provider: "Soniox", reason: "dropped", localFromMs: 4000 });
+    assert.ok(events.some((event) => event.cloudFallback?.localFromMs === 4000));
+    assert.ok(note.length <= NOTE_MAX, "fits one phone line");
     assert.ok(events.some((event) => event.note === note));
   });
 
@@ -224,12 +229,13 @@ describe("the cloud engine", () => {
   });
 
   test("when the engine says why it stays local (the monthly cap), the bar says so", async () => {
-    const why = "This month's cloud spend reached its $5.00 cap, so the local model is transcribing.";
-    core = make({ open: () => null, why: () => why });
+    const why = "Monthly cap reached; local now";
+    core = make({ open: () => null, why: () => ({ provider: "Soniox", reason: "cap" as const }) });
     const rec = await core.start({ id: "cloud-cap-1" });
     await core.addChunk(rec.id, 0, pcm(5));
     await core.finish(rec.id, 1);
     await until(() => core.get(rec.id)!.state === "done", "done");
     assert.equal(core.get(rec.id)!.note, why);
+    assert.deepEqual(core.get(rec.id)!.cloudFallback, { provider: "Soniox", reason: "cap" });
   });
 });

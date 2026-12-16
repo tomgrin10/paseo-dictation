@@ -87,7 +87,7 @@ cancels.
 ## Models and languages
 
 Settings → Plugins → Dictation lists the models the plugin can run, with their size, the languages each one handles,
-and whether it's downloaded. The ones you can use now (and Hebrew (ivrit.ai), for Hebrew + English) come first; the
+and whether it's downloaded. The ones you can use now come first; the
 rest are under More models, which stays open or closed the way you left it.
 
 - **Pick a model.** Your pick overrides Paseo's dictation setting for this plugin; until you pick one, it uses Paseo's.
@@ -98,6 +98,10 @@ rest are under More models, which stays open or closed the way you left it.
   English, ...) or detects the language by itself. It can't be told "Hebrew or English": with two languages, it
   detects. Naming the language matters: when Whisper detects on its own, it can drop or translate one language when
   you mix two. A model that doesn't understand your language says so (Parakeet v2 is English only).
+- **Only what's been checked.** A choice of two languages at once (like Hebrew + English) shows only for a model that
+  passed a mixed-language check: English words kept inside a Hebrew sentence, and a whole English sentence after a
+  Hebrew one. No local model passes it yet (on our check they lost nearly all English terms inside Hebrew sentences),
+  so none offers it. For Hebrew, pick Hebrew, or the Hebrew (ivrit.ai) model, which is more accurate on Hebrew.
 - **From the live bar.** While you dictate, the bar shows the model and language in use (on a phone, the language).
   Tap it to switch either one for what you say next.
 - **One model in memory.** When you switch, whatever's already being transcribed finishes on the old model, the old one
@@ -161,7 +165,7 @@ is ready as soon as you stop. Every recording is still saved on your host first,
   drops mid-recording, its words up to the drop stay and the local model transcribes the rest, in order; the bar says
   where it dropped. **Retry** sends a saved recording through the cloud engine again.
 - **The key** is saved on your host (readable only by Paseo's user) and is never shown again, sent to the app or
-  logged. Saving it checks it with a call that sends no audio and shows "Key works." or the provider's answer. A key the
+  logged. Saving it checks it with a call that sends a moment of silence (no speech) and shows "Key works." or the provider's answer. A key the
   provider refuses isn't saved. **Remove key** goes back to local only.
 - **Words it should know:** names and jargon you list are sent as context with your audio. Nothing else is: no
   workspace, file or chat content.
@@ -173,8 +177,9 @@ is ready as soon as you stop. Every recording is still saved on your host first,
   provider reports the cost itself, it's an estimate (billed time × price), and you can change the price there. With a
   monthly cap on, it shows what's spent of it. The plugin keeps only times and amounts for this, never words or audio.
 - **Soniox** (real-time `stt-rt-v6`, about $0.12 per hour of audio; Hebrew and English hinted, the language of each
-  word tagged so mixed text reads the right way). It's hidden until it passes the mixed Hebrew + English check: set
-  `PASEO_DICTATION_SONIOX=1` in Paseo's environment to show it. Soniox's terms (read 2026-12-16): no audio or
+  word tagged so mixed text reads the right way). It shows once its key is saved (`dictation_settings` from a key
+  file). Until it passes the mixed Hebrew + English check it runs only when you pick it under **Engine**;
+  **Make default** (or `cloudDefault`) makes it the default. Soniox's terms (read 2026-12-16): no audio or
   transcripts kept for real-time, never used for training; only usage metadata (model, duration) is logged. The socket
   opens when you press the mic and closes right after the final words, so idle time isn't billed.
 
@@ -227,7 +232,7 @@ See [docs/socket.md](docs/socket.md).
 
 ### Credits
 
-The Hebrew model used for Hebrew + English is
+The Hebrew (ivrit.ai) model is
 [zipformer2-66m-streaming-he](https://huggingface.co/ivrit-ai/zipformer2-66m-streaming-he) by Yakov Kolani and
 [ivrit.ai](https://www.ivrit.ai), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The plugin
-downloads it unchanged from ivrit.ai's page when you pick Hebrew + English. See [NOTICE](NOTICE).
+downloads it unchanged from ivrit.ai's page when you pick it. See [NOTICE](NOTICE).

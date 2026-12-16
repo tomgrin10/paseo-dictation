@@ -1,7 +1,7 @@
 {
   "name": "paseo-dictation",
-  "version": "0.1.0-beta.5",
-  "description": "Local dictation for Paseo that never loses a recording.",
+  "version": "0.1.0-beta.8",
+  "description": "Dictation for Paseo that never loses a recording: local models, or a cloud engine you add.",
   "type": "module",
   "license": "MIT",
   "author": "Tom Gringauz",
@@ -37,7 +37,7 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test --experimental-strip-types tests/*.test.ts",
+    "test": "node --test --test-timeout=120000 --experimental-strip-types tests/*.test.ts",
     "verify": "npm run typecheck && npm test"
   },
   "devDependencies": {

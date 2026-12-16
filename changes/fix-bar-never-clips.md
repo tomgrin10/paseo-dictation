@@ -1,0 +1,1 @@
+- The live bar's buttons are never cut off: beside other pills in a chat (like "2 waiting") the bar takes only the room left, and on narrow widths it drops the Enter hint, then where it runs, before anything else. Cancel and Send/Edit always stay.
