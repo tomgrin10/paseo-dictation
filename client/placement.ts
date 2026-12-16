@@ -46,13 +46,19 @@ export function micButton(view: Pick<SessionView, "phase" | "message">): MicButt
  */
 export const NARROW_BAR = 600;
 
+/** On two lines, "on <host>" shows from this width (X, the chip, the actions and the name, whole). */
+export const TWO_LINE_PLACE = 480;
+
 /**
  * What a bar of this width shows besides its controls. X and the actions never drop and never shrink; the rest gives
  * way in this order: the Enter hint, where it runs, then (on two lines) the chip ellipsizes, the words, the meter's
  * bars, and the time last.
  */
 export function barParts({ width, compact }: { width: number; compact: boolean }): { hint: boolean; place: boolean } {
-  return { hint: !compact && width >= 720, place: width >= 660 || width < NARROW_BAR || compact };
+  // One row: it goes below 660. Two lines: it shares the second with X, the chip and the actions, so it shows only
+  // where it fits whole (a sliver like "o·" says nothing).
+  const twoLines = compact || width < NARROW_BAR;
+  return { hint: !compact && width >= 720, place: twoLines ? width >= TWO_LINE_PLACE : width >= 660 };
 }
 
 /**

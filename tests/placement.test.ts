@@ -175,6 +175,10 @@ describe("no bar control is ever cut off", () => {
     assert.equal(barParts({ width: 700, compact: false }).place, true);
     assert.equal(barParts({ width: 640, compact: false }).place, false, "then where it runs");
     assert.equal(barParts({ width: 1200, compact: true }).hint, false, "no Enter hint on touch screens");
+    // On two lines it shares the second line with X, the chip and the actions: whole or gone, never a sliver ("o·").
+    assert.equal(barParts({ width: 300, compact: true }).place, false);
+    assert.equal(barParts({ width: 400, compact: false }).place, false);
+    assert.equal(barParts({ width: 520, compact: true }).place, true);
     assert.equal(stackBar({ compact: false, inline: false, width: 590 }), true, "below one row's needs (chip + actions + words), two lines");
   });
 
