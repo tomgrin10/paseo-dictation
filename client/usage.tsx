@@ -98,6 +98,7 @@ function CapMeter({ theme, cap }: { theme: Theme; cap: NonNullable<UsageInfo["ca
     <View style={{ height: 6, borderRadius: 3, backgroundColor: c.surface2, overflow: "hidden" }}>
       <View style={{ width: `${Math.round(share * 100)}%`, height: 6, borderRadius: 3, backgroundColor: over ? c.statusWarning : c.accent }} />
     </View>
+    {over ? <Text style={t.meta}>The cap is reached: the local model transcribes until next month.</Text> : null}
   </View>;
 }
 

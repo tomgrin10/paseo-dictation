@@ -110,7 +110,7 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   `cloudRateUsdPerHour`, else the adapter's published `rate`); anything worked out is labelled an estimate, and the
   rate it used is always shown with it. Buckets are UTC (midnight, Monday, the 1st): 14 days, 8 weeks or 6 months,
   the period a view choice saved on the server (`usagePeriod`). The monthly cap (`cloudCapUsd`, off by default) is
-  the spend cap's; the page only shows spend vs cap while it's on, and the cap reads `spentUsd` with `usageRate()`.
+  the spend cap's; the page only shows spend vs cap while it's on, and only in the Cloud cost meter (the cap row in Engine is just the control, `tests/usage.test.ts` "spend vs cap shows once"); the cap reads `spentUsd` with `usageRate()`.
   **Hidden entirely while no cloud key is saved**: `dictationUsage()` is null and the section renders nothing; with no
   provider registered there's no `dictation_usage` tool either; with a provider but no key the tool says so with no
   numbers. Agent parity: `dictation_usage` reads it and sets the period and rate, audited like Settings. Tests:

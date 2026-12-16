@@ -135,3 +135,12 @@ describe("the section follows the key", () => {
     assert.match(source, /\}, \[keyed\]\);/);
   });
 });
+
+describe("spend vs cap shows once", () => {
+  test("the cap row is only the control; this month's spend is the Cloud cost meter's", async () => {
+    const capRow = await readFile(new URL("../client/cloud-key.tsx", import.meta.url), "utf8");
+    assert.doesNotMatch(capRow, /spentUsd/);
+    const page = await readFile(new URL("../client/usage.tsx", import.meta.url), "utf8");
+    assert.match(page, /cap\.spentUsd/);
+  });
+});
