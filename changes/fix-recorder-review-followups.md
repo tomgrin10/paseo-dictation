@@ -1,0 +1,1 @@
+- Dictation: a recording a closed tab left is sent once that tab's claim runs out, without a reload. The bar says it couldn't save whenever the latest seconds aren't on your device.
