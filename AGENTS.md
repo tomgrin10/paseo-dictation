@@ -227,6 +227,12 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   `persist()` turns what's only in memory into a stored part when the page hides (a phone freezes it). Done while
   offline retries `finish` until the host answers: slow, never failed. Cancel drops this device's copies.
   `SessionView.offline` and `SessionView.local` show it. Tests: `tests/session.test.ts` ("a dropped connection...").
+  **The bar never goes blank over a recording the host doesn't have yet** (phone test A4, 12-16: airplane mode drops
+  Paseo's own connection, so the host's line can't list a recording stopped offline, and the session is idle once it
+  hands off). A recording handed to the line stays in `handoffs` until the host accepts `finish`; its first failed
+  upload or finish puts it in `local`, so every bar (chat and New workspace) shows "Saved on this device" with its
+  length until then, and a reachable host never flashes it. Anything new that shows the line also shows `local`.
+  Tests: "queue mode: Done while the host is unreachable..." and "...never flashes the offline note".
 - **The mic can end on its own** (a phone locks, a call, Siri or another app takes it, a headset goes, the permission is
   revoked, Paseo's app goes to the background). Every mic source reports that through `openMic`'s `onEnded`, and
   `DictationSession.ended()` stops there and keeps and transcribes what was said (`SessionView.ended` says why, until

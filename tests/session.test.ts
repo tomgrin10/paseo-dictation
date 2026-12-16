@@ -714,6 +714,41 @@ describe("dictation session", () => {
       await until(() => h.calls.some((call) => call.startsWith("finish 1 edit box-1")));
       assert.equal(h.calls.filter((call) => call === "finish failed").length, 3);
     });
+
+    test("queue mode: Done while the host is unreachable shows it as saved on this device until the host has it", async () => {
+      // Phone test A4 (12-16): airplane mode drops Paseo's own connection, so the host's line can't list the recording
+      // yet; the session went idle at the hand-off and the bar showed nothing. It stays in `local` (the bar's
+      // "Saved on this device" note) until the host accepted finish.
+      const h = harness({ queue: true, ids: ["recA00001", "recB00001"], chunkFailures: 1e9, finishFailures: 1e9 });
+      await h.session.start();
+      h.speak(6);
+      const stopped = h.session.stop({ intent: "edit", target: "box-1" });
+      try {
+        assert.equal(h.session.state.phase, "idle", "the mic is free at once");
+        await until(() => h.session.state.offline && h.session.state.local.length > 0);
+        assert.deepEqual(h.session.state.local.map((item) => item.id), ["recA00001"]);
+        assert.ok(h.session.state.local[0]!.seconds >= 5, "with its length, like the bar showed");
+        await h.session.start();
+        assert.deepEqual(h.session.state.local.map((item) => item.id), ["recA00001"], "a new recording keeps the note");
+        await h.session.cancel();
+      } finally {
+        // Back online either way, so the hand-off's retries end and the file exits.
+        h.online();
+        await stopped;
+      }
+      assert.deepEqual(h.session.state.local, [], "gone once the host has it (its line row takes over)");
+      assert.equal(h.session.state.offline, false);
+    });
+
+    test("queue mode: Done with the host reachable never flashes the offline note", async () => {
+      const h = harness({ queue: true, ids: ["recA00001"] });
+      const seen: number[] = [];
+      h.session.subscribe(() => seen.push(h.session.state.local.length));
+      await h.session.start();
+      h.speak(6);
+      await h.session.stop({ intent: "edit", target: "box-1" });
+      assert.ok(seen.every((count) => count === 0));
+    });
   });
 });
 
