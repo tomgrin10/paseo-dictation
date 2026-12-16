@@ -50,6 +50,14 @@ describe("the line delivers in order, through the claim", () => {
     assert.equal(line.landed[0]?.kind, "inserted");
   });
 
+  test("the box learns which recording it gets, so one from an earlier page can go at the end", async () => {
+    const { d, calls } = deps();
+    const line = new Line(d);
+    line.update([item("r1", { intent: "edit" })], [{ ...here(calls), insert: (text: string, id: string) => { calls.push(`insert ${id}: ${text}`); return true; } }]);
+    await wait();
+    assert.deepEqual(calls, ["claim r1", "insert r1: text of r1", "inserted r1"]);
+  });
+
   test("no claim, no delivery: another window has it, or an earlier one goes first", async () => {
     const { d, calls } = deps({ async claim({ id }) { return { ok: false }; } });
     const line = new Line(d);

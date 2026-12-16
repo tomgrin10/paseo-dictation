@@ -9,7 +9,8 @@ export type Landed = "sent" | "inserted" | "attachments" | "send-failed";
 export interface Destination {
   target: string;
   send?: (text: string) => Promise<SendResult>;
-  insert: (text: string) => boolean;
+  /** `id` is the recording, so a box can place one from an earlier page after its draft (`fromEarlierPage`). */
+  insert: (text: string, id: string) => boolean;
 }
 
 export interface LineDeps {
@@ -83,7 +84,7 @@ export class Line {
           }
         }
         // Never lost: a box that can't take it leaves it in the line (and in Settings) for another try.
-        if (kind !== "sent" && !box.insert(text)) return;
+        if (kind !== "sent" && !box.insert(text, item.id)) return;
       }
       await this.deps.inserted({ id: item.id }).catch(() => undefined);
       this.items = this.items.filter((other) => other.id !== item.id);

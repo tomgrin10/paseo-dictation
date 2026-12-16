@@ -1,0 +1,1 @@
+- After a reload, a recording's text goes after your draft in the message box, a space apart, instead of glued in front of it.

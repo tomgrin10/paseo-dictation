@@ -1,0 +1,1 @@
+- Whisper no longer fills a part with the same phrase over and over (most often when the language doesn't match what you said).

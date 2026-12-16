@@ -18,6 +18,7 @@ import { doneFraction } from "./wave.ts";
 import { DictationSession, randomId, type SendResult, type SessionView } from "./session";
 import { clock, joinPrompt } from "./text";
 import { withAlpha, type Theme } from "./theme";
+import { WatchLeases, type Lease } from "./watch";
 import { canSaveFiles, captureEnter, desktopHost, downloadFile, insertNearBox, mirror, paneHasAttachments, TOOLBAR_MIC, ownSetupLine, watchRailWidth, watchToolbarMic, whenOnline, whenPageHides } from "./web";
 
 export const TOGGLE_ACTION = "toggle";
@@ -31,6 +32,18 @@ export const RECORDING_SCOPE = "recording";
 function Watch({ id, onEvent }: { id: string; onEvent: (event: DictationEventInfo) => void }) {
   useSubscription(watchSubscription, { id }, onEvent);
   return null;
+}
+
+/** A recording's events, once per window however many views ask (client/watch.ts): only the lease holder subscribes. */
+function SharedWatch({ entry, id }: { entry: Shared; id: string }) {
+  const [lease, setLease] = useState<Lease | null>(null);
+  useEffect(() => {
+    const claimed = entry.watches.claim(id);
+    setLease(claimed);
+    return () => claimed.release();
+  }, [entry, id]);
+  useSyncExternalStore((listener) => entry.watches.subscribe(listener), () => entry.watches.revision, () => entry.watches.revision);
+  return lease && lease.id === id && entry.watches.holds(lease) ? <Watch id={id} onEvent={(event) => entry.session.apply(event)} /> : null;
 }
 
 type Api = HostApi;
@@ -47,6 +60,8 @@ interface Shared {
   /** A box to fall back on when that one is gone (the chat footer's agent). */
   fallback: { current: PluginComposer | null };
   views: number;
+  /** One watch per recording in this window, shared by the mic button and the bar. */
+  watches: WatchLeases;
   /**
    * The line of stopped recordings across the host and this computer's copy (client/merged.ts), and the boxes in this
    * window it can deliver to.
@@ -69,6 +84,25 @@ interface Shared {
 }
 /** One session per host, shared by the toolbar mic, the features-sheet row and the chat footer bar. */
 const shared = new Map<string, Shared>();
+
+/**
+ * Puts a recording's text in a box: at the cursor, or after the draft for a recording an earlier page left (after a
+ * reload the cursor is at the start of the restored draft, so the cursor would glue it in front: "eyes.Yes, and").
+ */
+function place(entry: Shared, box: PluginComposer | null, value: string, id: string): boolean {
+  return entry.session.fromEarlierPage(id) ? appendTo(box, value) : insertInto(box, value);
+}
+
+/** After what the box holds, a space or a line apart. */
+function appendTo(box: PluginComposer | null, value: string): boolean {
+  if (!box) return false;
+  try {
+    box.setPrompt(joinPrompt(box.prompt, value));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function insertInto(box: PluginComposer | null, value: string): boolean {
   if (!box) return false;
@@ -135,7 +169,7 @@ function sharedFor(hostId: string): Shared {
     mirror,
     insert: (value) => insertInto(target.current, value) || insertInto(fallback.current, value),
   });
-  entry = { session, router, api, setting, label, target, fallback, views: 0, merged, lineApi, device, destinations, chatStop: { current: null }, chatTarget: { current: null }, endTarget: { current: null }, newBox: { current: null }, onNewWorkspace: { current: false } };
+  entry = { session, router, api, setting, label, target, fallback, views: 0, watches: new WatchLeases(), merged, lineApi, device, destinations, chatStop: { current: null }, chatTarget: { current: null }, endTarget: { current: null }, newBox: { current: null }, onNewWorkspace: { current: false } };
   shared.set(hostId, entry);
   // Never only in memory when a phone freezes the page; parts an earlier page left go to the host by themselves.
   whenPageHides(() => entry!.session.persist());
@@ -221,7 +255,7 @@ function useLine(entry: Shared, target: string | null, destination: Omit<Destina
   useEffect(() => {
     if (!key) return;
     // A stable entry that always calls this render's send and insert.
-    const proxy: Destination = { target: key, insert: (value) => current.current?.insert(value) ?? false, ...(destination?.send ? { send: (value: string) => current.current!.send!(value) } : {}) };
+    const proxy: Destination = { target: key, insert: (value, id) => current.current?.insert(value, id) ?? false, ...(destination?.send ? { send: (value: string) => current.current!.send!(value) } : {}) };
     entry.destinations.set(key, proxy);
     entry.merged.refresh();
     return () => { if (entry.destinations.get(key) === proxy) entry.destinations.delete(key); };
@@ -265,7 +299,7 @@ export function MicItem({ theme, host, layout }: PluginComposerItemProps) {
   const target = inChat ? null : composer.context === "new-workspace" ? NEW_WORKSPACE_BOX : targetKey({ composer: boxId });
   // Delivery for this box happens here, bar or no bar (a draft tab has none). The New workspace screen's bar does it
   // there, since phones don't mount this item.
-  useLine(entry, target, target && target !== NEW_WORKSPACE_BOX ? { insert: (value) => insertInto(box.current, value) } : null);
+  useLine(entry, target, target && target !== NEW_WORKSPACE_BOX ? { insert: (value, id) => place(entry, box.current, value, id) } : null);
   useEffect(() => {
     if (composer.context !== "new-workspace") return;
     entry.newBox.current = composer;
@@ -310,7 +344,7 @@ export function MicNewWorkspace({ theme, host, layout }: PluginNewWorkspaceItemP
   // Always on screen (zero size, out of the fields' flow): finds this screen's box and its toolbar mic.
   const probe = useRef<View>(null);
   // This screen's box: through its composer when the toolbar mic is mounted, else found next to this item (phones).
-  const { items, landed } = useLine(entry, NEW_WORKSPACE_BOX, { insert: (value) => entry.newBox.current ? insertInto(entry.newBox.current, value) : insertNearBox(probe.current, value) });
+  const { items, landed } = useLine(entry, NEW_WORKSPACE_BOX, { insert: (value, id) => entry.newBox.current ? place(entry, entry.newBox.current, value, id) : insertNearBox(probe.current, value) });
   const [toolbarMic, setToolbarMic] = useState(true);
   useEffect(() => watchToolbarMic(probe.current, setToolbarMic), []);
   // Only for a recording that started in a New workspace composer; a chat's has its own bar.
@@ -351,7 +385,7 @@ function OneTap({ theme, onPress }: { theme: Theme; onPress: () => void }) {
 
 /** This host's recordings come through its subscription; the router reads this computer's on a timer (client/route.ts). */
 function SessionWatch({ entry, view }: { entry: Shared; view: SessionView }) {
-  return view.id && !entry.router.where(view.id).onDevice && view.phase !== "idle" && view.phase !== "error" ? <Watch id={view.id} onEvent={(event) => entry.session.apply(event)} /> : null;
+  return view.id && !entry.router.where(view.id).onDevice && view.phase !== "idle" && view.phase !== "error" ? <SharedWatch entry={entry} id={view.id} /> : null;
 }
 
 /** The live bar above an agent chat's message box: always on screen while you dictate. */
@@ -382,7 +416,7 @@ export function MicFooter({ theme, host, layout, agentId }: Pick<PluginChatFoote
       throw error;
     }
   };
-  const { items, landed } = useLine(entry, target, { send, insert: (value) => insertInto(box.current, value) });
+  const { items, landed } = useLine(entry, target, { send, insert: (value, id) => place(entry, box.current, value, id) });
   // Where the text goes is fixed when you stop; the line delivers it, in order, while you record the next one.
   // `send` is for a recording on this Mac, which sends its own text (the line does it for the host's).
   const stopAndSend = () => { void session.stop({ intent: "send", target, send }); };
@@ -443,7 +477,7 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, send,
   const t = text(c);
   const compact = layout.compact;
   const bars = inline ? (compact ? 12 : 20) : compact ? 18 : 36;
-  const watch = !landing && view.id && !where.onDevice && view.phase !== "idle" && view.phase !== "error" ? <Watch id={view.id} onEvent={(event) => session.apply(event)} /> : null;
+  const watch = !landing && view.id && !where.onDevice && view.phase !== "idle" && view.phase !== "error" ? <SharedWatch entry={entry} id={view.id} /> : null;
   // PR B's model and language control sits here, between the words and the actions.
   const slot = null;
 

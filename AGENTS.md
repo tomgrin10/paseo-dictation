@@ -102,6 +102,11 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   then cuts at the quietest window of the next 0.5 s, so a word's fading end stays with the word. Cut at the first quiet
   window, the next part held a scrap of the fade: not silent enough for `isSilent`, and Whisper made up text for it
   ("Thank you.", "… … …"). Tests: "a word's fading end stays with the word" in `tests/audio.test.ts`.
+- **Whisper repeat loops are cut to one copy.** Whisper sometimes repeats a phrase until its token cap ("תודה רבה.
+  תודה רבה. …"), most often when the language is forced and the speech is in another one (19 of 100 FLEURS parts
+  forced to Hebrew, 1 of 260 on auto). The worker keeps one copy of a phrase of up to 8 words repeated 4+ times in a row
+  and drops a cut-off copy at the end (`dropRepeatLoops`); 3 repeats ("no, no, no") are speech and stay. Tests:
+  "whisper repeat loops" in `tests/engine.test.ts`.
 - **Whisper text never ends in dots on their own.** Whisper fills silence with standalone dots ("The end. … … …"),
   and every Whisper part ends in silence (`padForWhisper`). The worker drops dots standing alone at the very end
   (`dropTrailingDots`); dots attached to a word or inside the text are the speaker's and stay. Any new Whisper decode
@@ -114,7 +119,9 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   the line target of the box it's for (`Target`, from `endTarget`) before it's uploaded, and dropped only once the host
   has it. `DictationSession.recover()` sends parts an earlier page left (reload, crash, dropped connection) on page load
   and when the browser is back online, then finishes the recording into the line as "edit" to that target: the line
-  puts the text in that box, never sends it. The target is stored, never the intent.
+  puts the text in that box, never sends it. The target is stored, never the intent. Its text goes **after** the box's draft
+  (`fromEarlierPage` → `appendTo`, joined by `joinPrompt`), never at the cursor: after a reload the cursor sits at the
+  start of the restored draft. The line hands every `insert` the recording id for this (`tests/line.test.ts`).
   `persist()` turns what's only in memory into a stored part when the page hides (a phone freezes it). Done while
   offline retries `finish` until the host answers: slow, never failed. Cancel drops this device's copies.
   `SessionView.offline` and `SessionView.local` show it. Tests: `tests/session.test.ts` ("a dropped connection...").
@@ -207,9 +214,12 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   only. Send never drops what's in the box: typed text goes with it, and with attachments (Paseo's
   `composer-attachment-tray` in the same pane, `paneHasAttachments` in `client/web.ts`; the plugin API lists only a
   plugin's own) the text goes in the box with a one-line notice instead. A send that fails puts the text back in the box (`tests/session.test.ts`), and a Retry never sends on its own.
-- **`DictationSession.apply` takes the same event more than once.** Several watches can be mounted for one recording
-  (the mic button's and the bar's), so every event arrives once per watch. Each state change must be safe to repeat:
-  while Send is delivering, further copies are ignored (`delivering`), or the text would also land in the box.
+- **One watch per recording per window.** The mic button and the bar both mount `SharedWatch`; they share a lease
+  (`client/watch.ts`, `Shared.watches`) and only the holder subscribes. Never render `<Watch>` anywhere else
+  (`tests/watch.test.ts`). A new holder resubscribes, and the server pushes the current state on subscribe.
+- **`DictationSession.apply` stays safe to repeat** all the same (a resubscribe replays the current state): every state
+  change must survive the same event twice. While Send is delivering, further copies are ignored (`delivering`), or
+  the text would also land in the box.
 - **The live bar moves only with data.** The meter is the mic's real levels (`client/wave.ts`), the fill is parts done
   over parts sent; nothing loops on its own, and the meter freezes when the mic stops. Reduced motion stills the glow and
   the landing. A landing runs on a phase change only (`useLanding` keys on `phase`): an idle view changes often, and an
