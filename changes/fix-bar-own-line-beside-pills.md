@@ -1,0 +1,1 @@
+- The live bar never shares a line with Paseo's subagent pills ("2 working", "3 waiting"): while it shows it takes its own line right above the box, as wide as the message box, so it never runs past the box or cuts its words.

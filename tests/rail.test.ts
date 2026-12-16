@@ -1,40 +1,61 @@
 import { strict as assert } from "node:assert";
 import { describe, test } from "node:test";
-import { railRoom, type RailElement } from "../client/rail.ts";
+import { ownRow, railRoom, type RailElement } from "../client/rail.ts";
 
-// Stand-ins for the few DOM fields railRoom reads.
-type Css = { maxWidth: string; overflowX: string; columnGap: string };
+// Stand-ins for the few DOM fields rail.ts reads.
+type Css = { maxWidth: string; overflowX: string; columnGap: string; display: string };
 type Fake = RailElement & { css: Css };
 function el(width: number, css: Partial<Css> = {}, children: Fake[] = []): Fake {
-  const node: Fake = { parentElement: null, children, clientWidth: width, width, css: { maxWidth: "none", overflowX: "visible", columnGap: "normal", ...css } };
+  const node: Fake = { parentElement: null, children, clientWidth: width, width, style: {}, css: { maxWidth: "none", overflowX: "visible", columnGap: "normal", display: "flex", ...css } };
   for (const child of children) child.parentElement = node;
   return node;
 }
 const computed = (node: RailElement) => (node as Fake).css;
 
-describe("the bar's room in Paseo's pill rail", () => {
-  test("beside a pill in the scrolling track (which has max-width 100%), the pill and gap come off", () => {
-    // Paseo 0.21: rail (max-width 820px) > track (overflow-x auto, max-width 100%) > content-sized pill wrappers.
-    const bar = el(820);
-    const mine = el(820, {}, [el(820, {}, [bar])]);
-    const pill = el(75);
-    const track = el(820, { overflowX: "auto", maxWidth: "100%", columnGap: "8px" }, [pill, mine]);
-    el(820, { maxWidth: "820px" }, [track]);
-    assert.equal(railRoom(bar, computed), 820 - 75 - 8);
+/**
+ * Paseo 0.21's composer track (ComposerTrackBar), as the DOM has it: the rail's viewport (max-width: the content
+ * width) > the ScrollView (overflow-x auto) > its content container (one child) > the track row (gap 4px) > one
+ * display: contents wrapper per item: Paseo's subagent pills ("2 working", "3 waiting"), then plugin items.
+ */
+function paseoTrack(rail: number, pills: number[]) {
+  const bar = el(rail);
+  const box = el(rail, {}, [bar]);
+  const mine = el(0, { display: "contents" }, [box]);
+  const row = el(rail, { columnGap: "4px" }, [...pills.map((w) => el(0, { display: "contents" }, [el(w)])), mine]);
+  const scroller = el(rail, { overflowX: "auto", maxWidth: "100%" }, [el(rail, {}, [row])]);
+  const viewport = el(rail, { maxWidth: `${rail}px` }, [scroller]);
+  return { bar, box, mine, row, scroller, viewport };
+}
+
+describe("the live bar in Paseo's pill track", () => {
+  for (const pills of [[], [96, 104], [96, 104, 88, 120, 92]]) {
+    test(`with ${pills.length} Paseo pills the bar is as wide as the composer, never wider`, () => {
+      const { bar } = paseoTrack(820, pills);
+      assert.equal(railRoom(bar, computed), 820);
+    });
+  }
+
+  test("beside Paseo's pills the bar takes a row of its own, last, and gives the row back after", () => {
+    // 12-16 (beta.9): "2 working" and "3 waiting" sat left of the bar in the same row; the bar ran past the composer.
+    const { bar, box, row } = paseoTrack(820, [96, 104]);
+    const undo = ownRow(bar, computed, 820);
+    assert.equal(row.style.flexWrap, "wrap");
+    assert.equal(row.style.width, "820px");
+    // The wrapper is display: contents (no box); the box under it is the flex item.
+    assert.equal(box.style.flexBasis, "100%");
+    assert.equal(box.style.order, "999");
+    undo();
+    assert.equal(row.style.flexWrap, "");
+    assert.equal(row.style.width, "");
+    assert.equal(box.style.flexBasis, "");
+    assert.equal(box.style.order, "");
   });
 
-  test("alone in the track: the whole track", () => {
-    const bar = el(600);
-    const track = el(700, { overflowX: "auto", maxWidth: "100%" }, [el(600, {}, [bar])]);
-    el(700, { maxWidth: "700px" }, [track]);
-    assert.equal(railRoom(bar, computed), 700);
-  });
-
-  test("a display: contents pill wrapper is measured by what it holds", () => {
-    const bar = el(600);
-    const pill = el(0, {}, [el(90)]);
-    const track = el(700, { overflowX: "auto", maxWidth: "100%" }, [pill, el(600, {}, [bar])]);
-    assert.equal(railRoom(bar, computed), 610);
+  test("alone in the track: nothing to move", () => {
+    const { bar, row, box } = paseoTrack(700, []);
+    ownRow(bar, computed, 700)();
+    assert.equal(row.style.flexWrap, undefined);
+    assert.equal(box.style.flexBasis, undefined);
   });
 
   test("no track: the nearest max-width ancestor, as before", () => {
