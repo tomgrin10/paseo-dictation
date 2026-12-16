@@ -58,7 +58,7 @@ async function everythingButTheKey(): Promise<string> {
 describe("the cloud engine's key", () => {
   test("stored 0600 on the server, never in settings, status, the audit log or the logs", async () => {
     const settings = await service.setCloudKey("fake", KEY, "settings");
-    assert.deepEqual(settings.cloud, { providers: [{ id: "fake", label: "Invented Cloud" }], provider: "fake", hasKey: true, check: { ok: true, message: "Key works." }, terms: [], cap: null });
+    assert.deepEqual(settings.cloud, { providers: [{ id: "fake", label: "Invented Cloud" }], provider: "fake", hasKey: true, check: { ok: true, message: "Key works." }, terms: [], cap: null, engine: null, isDefault: true, active: true });
     const file = join(home, "dictation", "cloud", "fake.key");
     assert.equal((await stat(file)).mode & 0o777, 0o600);
     assert.equal((await stat(join(home, "dictation", "cloud"))).mode & 0o777, 0o700);
@@ -120,11 +120,11 @@ describe("the cloud engine's key", () => {
 });
 
 describe("the cloud providers", () => {
-  test("none ships until Tom picks one (Q299); the invented stand-in only with PASEO_DICTATION_FAKE_CLOUD=1", async () => {
+  test("Soniox is the one real provider (Q300); the invented stand-in only with PASEO_DICTATION_FAKE_CLOUD=1", async () => {
     const { cloudProviders } = await import("../server/cloud-providers.ts");
-    assert.deepEqual(cloudProviders({}), []);
-    assert.deepEqual(cloudProviders({ PASEO_DICTATION_FAKE_CLOUD: "1" }).map((provider) => provider.id), ["fake"]);
-    assert.deepEqual(cloudProviders({ PASEO_DICTATION_FAKE_CLOUD: "yes" }), []);
+    assert.deepEqual(cloudProviders({}).map((provider) => provider.id), ["soniox"]);
+    assert.deepEqual(cloudProviders({ PASEO_DICTATION_FAKE_CLOUD: "1" }).map((provider) => provider.id), ["soniox", "fake"]);
+    assert.deepEqual(cloudProviders({ PASEO_DICTATION_FAKE_CLOUD: "yes" }).map((provider) => provider.id), ["soniox"]);
   });
 });
 
@@ -170,10 +170,69 @@ describe("no adapter, no cloud anywhere (ships dark)", () => {
 });
 
 describe("Soniox in the service", () => {
-  test("Soniox ships hidden: registered only with PASEO_DICTATION_SONIOX=1 until Tom's mixed He+En check", async () => {
+  test("Soniox is always registered and staged; the stand-in only with PASEO_DICTATION_FAKE_CLOUD", async () => {
     const { cloudProviders } = await import("../server/cloud-providers.ts");
-    assert.deepEqual(cloudProviders({}).map((provider) => provider.id), []);
-    assert.deepEqual(cloudProviders({ PASEO_DICTATION_SONIOX: "1" }).map((provider) => provider.id), ["soniox"]);
+    assert.deepEqual(cloudProviders({}).map((provider) => [provider.id, provider.staged ?? false]), [["soniox", true]]);
+    assert.deepEqual(cloudProviders({ PASEO_DICTATION_FAKE_CLOUD: "1" }).map((provider) => provider.id), ["soniox", "fake"]);
+  });
+
+  test("staged, stage 1: no key, nothing cloud shows to a person; the tool still takes a key file (agent parity)", async () => {
+    await service.stop();
+    cloud = Object.assign(fakeCloud(), { staged: true });
+    service = make();
+    await service.start();
+    assert.equal("cloud" in service.dictationSettings(), false);
+    assert.equal("cloud" in (await service.status()), false);
+    const { cloudKeyProvider } = await import("../client/choices.ts");
+    assert.equal(cloudKeyProvider(service.dictationSettings()), null, "no key row in Settings");
+    const keyFile = join(home, "invented.key");
+    await writeFile(keyFile, `${KEY}\n`, { mode: 0o600 });
+    const result = await tool("dictation_settings").execute({ cloudProvider: "fake", cloudKeyFile: keyFile });
+    assert.ok(!JSON.stringify(result).includes(KEY));
+    assert.equal(service.dictationSettings().cloud!.hasKey, true);
+  });
+
+  test("staged, stage 2: with a key it runs only when picked (never by default); stage 3: one setting makes it the default", async () => {
+    await service.stop();
+    cloud = Object.assign(fakeCloud(), { staged: true });
+    service = make();
+    await service.start();
+    await service.setCloudKey("fake", KEY, "settings");
+    let n = 0;
+    const go = async () => {
+      const rec = await service.core.start({ id: `staged-${++n}` });
+      await service.core.addChunk(rec.id, 0, new Uint8Array(3200).fill(1));
+      await service.core.finish(rec.id, 1);
+      await until(() => service.core.get(rec.id)!.state === "done", "done");
+      return service.core.get(rec.id)!.text;
+    };
+    // Stage 2: saved, not the default. Settings shows it (to pick); status says local, so Auto never routes for it.
+    let settings = service.dictationSettings();
+    assert.deepEqual([settings.cloud!.engine, settings.cloud!.isDefault, settings.cloud!.active], [null, false, false]);
+    assert.equal((await service.status()).cloud, null);
+    assert.equal(await go(), "local1");
+    assert.equal(cloud.opened.length, 0);
+    settings = await service.setDictationSettings({ engine: "cloud" });
+    assert.equal(settings.cloud!.active, true);
+    assert.equal((await service.status()).cloud, "Invented Cloud");
+    assert.equal(await go(), "kettle", "picked: the cloud engine");
+    await service.setDictationSettings({ engine: null });
+    assert.equal(await go(), "local1", "the pick undone: local again");
+    // Stage 3: the numbers are OK'd; one stored setting makes it the default, live (no restart).
+    settings = await service.setDictationSettings({ cloudDefault: true });
+    assert.deepEqual([settings.cloud!.engine, settings.cloud!.isDefault, settings.cloud!.active], [null, true, true]);
+    assert.equal(await go(), "kettle");
+    await service.setDictationSettings({ engine: "local" });
+    assert.equal(await go(), "local1", "a person can still pick the local model");
+    // The tool sets both (agent parity).
+    const result = await tool("dictation_settings").execute({ engine: "cloud", cloudDefault: false });
+    assert.match(result.text, /Cloud engine: Invented Cloud .*picked/);
+  });
+
+  test("a provider that isn't staged (the stand-in) is the default once its key is saved, as in #35", async () => {
+    await service.setCloudKey("fake", KEY, "settings");
+    const settings = service.dictationSettings();
+    assert.deepEqual([settings.cloud!.isDefault, settings.cloud!.active], [true, true]);
   });
 
   test("saving a key checks it first: a refused key isn't saved, and neither answer repeats the key", async () => {

@@ -264,5 +264,5 @@ export function sonioxProvider(options: SonioxOptions = {}): CloudProvider & { c
     });
   }
 
-  return { id: SONIOX.id, label: SONIOX.label, languages: [...SONIOX.languages], rate: SONIOX.rate, open, check };
+  return { id: SONIOX.id, label: SONIOX.label, languages: [...SONIOX.languages], rate: SONIOX.rate, staged: true, open, check };
 }

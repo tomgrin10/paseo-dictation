@@ -1,6 +1,6 @@
 // Settings → Dictation, Engine: the cloud engine's key (opt-in, AGENTS.md "The cloud engine"). Shown only when the
 // plugin has a cloud provider. The key goes to the host once and never comes back: the row only knows "saved".
-import { SettingsRow } from "@getpaseo/plugin/client/ui";
+import { SettingsRow, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, TextInput, View } from "react-native";
 import { Button, text } from "./kit";
@@ -26,10 +26,22 @@ export function CloudKeyRow({ theme, compact, hostLabel }: { theme: Theme; compa
   };
   if (cloud.hasKey && cloud.provider === provider.id) {
     const check = cloud.check;
+    // Not the default yet (a provider still being checked): it runs only when picked here.
+    const hint = cloud.active
+      ? `Your key is saved on ${hostLabel}. Live text comes from ${provider.label} while you talk; the local model takes over when it doesn't answer.`
+      : `Your key is saved on ${hostLabel}. ${cloud.isDefault ? "You picked the local model." : `${provider.label} isn't the default yet, so it runs only when you pick it.`}`;
     return <View style={{ gap: 8 }}>
-      <SettingsRow label={`Cloud engine: ${provider.label}`} hint={`Your key is saved on ${hostLabel}. Live text comes from the cloud while you talk; the local model takes over when it doesn't answer.`}>
+      <SettingsRow label={`Cloud engine: ${provider.label}`} hint={hint}>
         <Button title="Remove key" theme={theme} compact={compact} small loading={busy} onPress={() => act(() => api.setCloudKey(provider.id, null))} accessibilityLabel={`Remove the ${provider.label} key`} />
       </SettingsRow>
+      <SettingsSelect label="Transcribe with" value={cloud.active ? "cloud" : "local"}
+        options={[{ label: "The local model", value: "local" as const }, { label: provider.label, value: "cloud" as const }]}
+        onValueChange={(value) => act(() => api.change({ engine: value === (cloud.isDefault ? "cloud" : "local") ? null : value }))} />
+      {!cloud.isDefault
+        ? <SettingsRow label={`Make ${provider.label} the default`} hint="Every recording goes to it unless you pick the local model.">
+          <Button title="Make default" theme={theme} compact={compact} small loading={busy} onPress={() => act(() => api.change({ cloudDefault: true, engine: null }))} accessibilityLabel={`Make ${provider.label} the default`} />
+        </SettingsRow>
+        : null}
       {check ? <Text testID="dictation-cloud-check" style={{ ...t.meta, color: check.ok ? c.statusSuccess : c.statusDanger }}>{check.message}</Text> : null}
       {problem ? <Text style={{ ...t.meta, color: c.statusDanger }}>{problem}</Text> : null}
       <CloudTerms theme={theme} compact={compact} label={provider.label} />
