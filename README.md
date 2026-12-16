@@ -172,6 +172,10 @@ is ready as soon as you stop. Every recording is still saved on your host first,
 - **Monthly cap** (off by default): set an amount and Settings shows this month's estimated spend against it. At the
   cap the local model transcribes and the bar says why.
 - **Paseo's own dictation** ("Use for Paseo's dictation", the phone apps too) uses the cloud engine as well.
+- **What it costs:** with a key saved, Settings → Plugins → Dictation shows **Cloud cost**: the total so far, a small
+  chart per day, week or month (it remembers your pick), and the price per hour it was worked out with. Unless the
+  provider reports the cost itself, it's an estimate (billed time × price), and you can change the price there. With a
+  monthly cap on, it shows what's spent of it. The plugin keeps only times and amounts for this, never words or audio.
 - **Soniox** (real-time `stt-rt-v6`, about $0.12 per hour of audio; Hebrew and English hinted, the language of each
   word tagged so mixed text reads the right way). It shows once its key is saved (`dictation_settings` from a key
   file); saving the key makes it the default, and the bar's menu reads "Auto, now Soniox". Picking the local engine
@@ -193,6 +197,8 @@ is ready as soon as you stop. Every recording is still saved on your host first,
 - `dictation_settings`: change the model, the language, the main button (Send or the pencil) and what Enter does.
   It can also save the cloud engine's key from a key file (`cloudProvider` + `cloudKeyFile`; never shown back) or
   remove it (`cloudKeyClear`), set the words it should know (`cloudTerms`) and the monthly cap (`cloudCapUsd`).
+- `dictation_usage`: what the cloud engine has cost per day, week or month, the total and the price it used; it can
+  also set the period and the price per hour. Only when a cloud provider is set up.
 - `dictation_model_delete`: delete a model the plugin downloaded, after a confirm step. The model in use stays until
   another is picked.
 - `dictation_transcribe_on`: show or change where dictation is transcribed (auto, this-device or host).

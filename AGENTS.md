@@ -103,6 +103,20 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   never carry audio, transcripts, provider errors or keys. `PASEO_DICTATION_FAKE_CLOUD=1` adds an invented stand-in
   (`fake-cloud.ts`, no network) for renders. Tests: `tests/cloud.test.ts`, `tests/cloud-service.test.ts`,
   `tests/cloud-session.test.ts`.
+- **Cloud usage** (`server/usage.ts`, `client/usage.tsx`, Tom 12-16: "I want to also see the billing cost over time
+  in the plugin page"). The core calls `onUsage` once per closed cloud stream (ok or fallback); the service appends
+  that line to `<PASEO_HOME>/dictation/usage.jsonl` (0600, folder 0700). A line holds numbers and ids only (`clean()`
+  keeps the known fields): never text, audio or a key. `seconds` is the provider's own number (`source: "provider"`)
+  or the stream's open-to-close time (`"metered"`: providers bill the session). Dollars are worked out when read:
+  `costUsd` where the provider reported it, else seconds x the rate (Settings' price per hour,
+  `cloudRateUsdPerHour`, else the adapter's published `rate`); anything worked out is labelled an estimate, and the
+  rate it used is always shown with it. Buckets are UTC (midnight, Monday, the 1st): 14 days, 8 weeks or 6 months,
+  the period a view choice saved on the server (`usagePeriod`). The monthly cap (`cloudCapUsd`, off by default) is
+  the spend cap's; the page only shows spend vs cap while it's on, and only in the Cloud cost meter (the cap row in Engine is just the control, `tests/usage.test.ts` "spend vs cap shows once"); the cap reads `spentUsd` with `usageRate()`.
+  **Hidden entirely while no cloud key is saved**: `dictationUsage()` is null and the section renders nothing; with no
+  provider registered there's no `dictation_usage` tool either; with a provider but no key the tool says so with no
+  numbers. Agent parity: `dictation_usage` reads it and sets the period and rate, audited like Settings. Tests:
+  `tests/usage.test.ts`, `tests/usage-service.test.ts`.
 - **One engine, memory budget about one Whisper Turbo + 70 MB** (coordinator, 12-15: Turbo plus ivrit.ai's Hebrew
   model for Hebrew + English). One shared worker process per
   Paseo home (`server/dictation-core/engine.ts`), never per agent and never a second copy per plugin. It runs

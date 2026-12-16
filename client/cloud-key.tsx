@@ -114,7 +114,7 @@ function CloudTerms({ theme, compact, label }: { theme: Theme; compact: boolean;
 
 const dollars = (value: number) => `$${value.toFixed(2)}`;
 
-/** The monthly spend cap: off by default; on, it shows this month's spend against it. */
+/** The monthly spend cap, off by default: only the control. This month's spend against it is the Cloud cost meter (client/usage.tsx). */
 function CloudCap({ theme, compact, label }: { theme: Theme; compact: boolean; label: string }) {
   const api = useDictationSettings();
   const cap = api.data?.cloud?.cap ?? null;
@@ -131,8 +131,7 @@ function CloudCap({ theme, compact, label }: { theme: Theme; compact: boolean; l
   const amount = Number(draft.replace(/^\$/, ""));
   const valid = draft.trim() !== "" && Number.isFinite(amount) && amount >= 0;
   if (cap) {
-    const reached = cap.spentUsd >= cap.usd;
-    return <SettingsRow label="Monthly cap" hint={`${dollars(cap.spentUsd)} of ${dollars(cap.usd)} this month (estimated).${reached ? " The cap is reached: the local model transcribes until next month." : ` At the cap the local model transcribes instead of ${label}.`}`}>
+    return <SettingsRow label="Monthly cap" hint={`${dollars(cap.usd)} a month. At the cap the local model transcribes instead of ${label} until next month.`}>
       <Button title="Turn off" theme={theme} compact={compact} small loading={busy} onPress={() => set(null)} accessibilityLabel="Turn off the monthly cap" />
     </SettingsRow>;
   }

@@ -16,6 +16,7 @@ import { SettingsFile } from "./settings-file.ts";
 import type { CloudFallback, CloudProvider, CloudStreamOptions, KeyCheck, UsageLine } from "./dictation-core/cloud.ts";
 import { CloudKeys, keyShape } from "./cloud-keys.ts";
 import { cloudProviders } from "./cloud-providers.ts";
+import { PERIODS, UsageStore, startOf, usageSummary, type UsagePeriod, type UsageSummary } from "./usage.ts";
 
 const SWEEP_MS = 30 * 60_000;
 /** A recording with no new chunk for this long is treated as abandoned for keeping the engine warm. */
@@ -75,6 +76,10 @@ interface Choices extends PluginChoice {
   moreModels: boolean;
   /** The cloud provider whose key was saved last: with its key, it's the default engine. */
   cloudProvider?: string;
+  /** The cost page's period (a view choice, kept on the server). */
+  usagePeriod: UsagePeriod;
+  /** The price per hour set in Settings; absent: the provider's published one. */
+  cloudRateUsdPerHour?: number;
   /** Words to help the cloud engine (names, jargon), sent as its context; nothing else is ever sent. */
   cloudTerms?: string[];
   /** The monthly spend cap in US dollars; absent: off. */
@@ -101,12 +106,14 @@ export class DictationService {
   readonly downloads: Downloader;
   readonly catalog: CatalogEntry[];
   /** Read from settings.json at start and kept current by every change, so the engine reads it without a disk hit. */
-  private choices: Choices = { mainAction: "send", enterKey: "send", moreModels: false };
+  private choices: Choices = { mainAction: "send", enterKey: "send", moreModels: false, usagePeriod: "day" };
 
   private readonly options: DictationServiceOptions;
   readonly link: PaseoLink;
   readonly providers: CloudProvider[];
   private readonly keys: CloudKeys;
+  /** One line per closed cloud stream (server/usage.ts). */
+  readonly usage: UsageStore;
   /**
    * This month's cloud spend in US dollars, for the cap. The cost store (server/usage.ts) sets it; until then 0.
    * Read at start, after every usage line and on every cap change, so opening a stream never waits on disk.
@@ -139,6 +146,9 @@ export class DictationService {
     const engine = this.engine;
     this.providers = options.providers ?? cloudProviders(process.env, this.log);
     this.keys = new CloudKeys(this.root);
+    this.usage = new UsageStore(join(this.root, "usage.jsonl"));
+    // The spend cap reads this month's spend from the cost store, at the rate the page shows.
+    this.monthSpend = () => this.usage.spentUsd(startOf("month", Date.now()), this.usageRate()?.usdPerHour ?? 0);
     this.core = createDictationCore({
       root: this.root,
       live: {
@@ -214,7 +224,9 @@ export class DictationService {
   }
 
   /** Keeps a usage line; the cost store (server/usage.ts) replaces this. */
-  protected async recordUsage(_line: UsageLine): Promise<void> {}
+  protected async recordUsage(line: UsageLine): Promise<void> {
+    await this.usage.append(line);
+  }
 
   /**
    * Saves (or with null, deletes) a provider's key. Saving makes it the default engine. The key is checked for shape
@@ -238,6 +250,42 @@ export class DictationService {
     }
     await this.audit({ what: "cloud-key", provider: provider.id, key: key === null ? "cleared" : "set", by });
     return this.dictationSettings();
+  }
+
+  /**
+   * The rate costs are worked out with: Settings' price, else the provider's published one; null with neither. The
+   * spend cap reads the same one.
+   */
+  usageRate(): UsageView["rate"] {
+    if (this.choices.cloudRateUsdPerHour !== undefined) return { usdPerHour: this.choices.cloudRateUsdPerHour, source: "user" };
+    const rate = this.cloudEngine()?.rate;
+    return rate ? { usdPerHour: rate.usdPerHour, source: "published", from: rate.source } : null;
+  }
+
+  /** Cost over time for the plugin page and dictation_usage; null (hidden) while no cloud key is saved. */
+  async dictationUsage(now = Date.now()): Promise<UsageView | null> {
+    const provider = this.cloudEngine();
+    if (!provider) return null;
+    const rate = this.usageRate();
+    // The monthly cap is the spend cap's setting (cloudCapUsd, absent: off).
+    const capUsd = this.choices.cloudCapUsd ?? null;
+    const summary = usageSummary(await this.usage.read(), { period: this.choices.usagePeriod, now, rate: rate ? { usdPerHour: rate.usdPerHour, source: rate.source } : { usdPerHour: 0, source: "published" }, capUsd });
+    return { ...summary, provider: provider.label, rate };
+  }
+
+  /** The cost page's period and the price per hour (null: back to the published one). Audited like other settings. */
+  async setUsage(patch: { period?: UsagePeriod; usdPerHour?: number | null }, by = "settings"): Promise<UsageView | null> {
+    if (patch.period !== undefined && !PERIODS.includes(patch.period)) throw new Error(`The period is one of ${PERIODS.join(", ")}.`);
+    if (typeof patch.usdPerHour === "number" && (!Number.isFinite(patch.usdPerHour) || patch.usdPerHour < 0 || patch.usdPerHour > 1000)) throw new Error("The rate is a price per hour of 0 or more, in US dollars (at most 1000).");
+    const saved = await this.settings.update({
+      ...(patch.period ? { usagePeriod: patch.period } : {}),
+      ...(patch.usdPerHour !== undefined ? { cloudRateUsdPerHour: patch.usdPerHour ?? undefined } : {}),
+    });
+    this.choices = parseChoices(saved);
+    await this.audit({ what: "usage", ...patch, by });
+    // The spend cap counts at the same rate.
+    if (patch.usdPerHour !== undefined) await this.refreshSpend();
+    return this.dictationUsage();
   }
 
   /** Why the engine can't transcribe right now, or null. With the cloud engine set, the local model is only its fallback. */
@@ -551,10 +599,15 @@ export function parseChoices(values: Record<string, unknown>): Choices {
   const model = text(values.model);
   const language = text(values.language);
   const cloudProvider = text(values.cloudProvider);
+  const rate = typeof values.cloudRateUsdPerHour === "number" && Number.isFinite(values.cloudRateUsdPerHour) && values.cloudRateUsdPerHour >= 0 ? values.cloudRateUsdPerHour : undefined;
+  const usagePeriod = PERIODS.includes(values.usagePeriod as UsagePeriod) ? (values.usagePeriod as UsagePeriod) : "day";
   const cloudTerms = Array.isArray(values.cloudTerms) ? values.cloudTerms.filter((term): term is string => typeof term === "string" && term.trim() !== "").slice(0, MAX_TERMS) : [];
   const engine = values.engine === "cloud" || values.engine === "local" ? values.engine : undefined;
   const cap = typeof values.cloudCapUsd === "number" && Number.isFinite(values.cloudCapUsd) && values.cloudCapUsd >= 0 ? values.cloudCapUsd : undefined;
-  return { ...(model ? { model } : {}), ...(language ? { language } : {}), ...(cloudProvider ? { cloudProvider } : {}), ...(cloudTerms.length ? { cloudTerms } : {}), ...(cap !== undefined ? { cloudCapUsd: cap } : {}), ...(engine ? { engine } : {}), mainAction: action(values.mainAction), enterKey: action(values.enterKey), moreModels: values.moreModels === true };
+  return { ...(model ? { model } : {}), ...(language ? { language } : {}), ...(cloudProvider ? { cloudProvider } : {}), ...(cloudTerms.length ? { cloudTerms } : {}), ...(cap !== undefined ? { cloudCapUsd: cap } : {}), ...(engine ? { engine } : {}), mainAction: action(values.mainAction), enterKey: action(values.enterKey), moreModels: values.moreModels === true, usagePeriod, ...(rate !== undefined ? { cloudRateUsdPerHour: rate } : {}) };
 }
 
 export { megabytes };
+
+/** What the plugin page and dictation_usage show: the summary, the provider and the rate it used (null: none known). */
+export type UsageView = Omit<UsageSummary, "rate"> & { provider: string; rate: { usdPerHour: number; source: "published" | "user"; from?: string } | null };

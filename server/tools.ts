@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { barAction, transcribeOn, type DictationSettings, type RecordingSummary } from "../shared/contracts.ts";
 import { readKeyFile } from "./cloud-keys.ts";
-import { megabytes, type DictationService } from "./service.ts";
+import { megabytes, type DictationService, type UsageView } from "./service.ts";
 
 const STATE_WORDS: Record<RecordingSummary["state"], string> = {
   recording: "recording",
@@ -257,5 +257,38 @@ export function dictationTools(service: DictationService, now: () => number = Da
         return { text: lines.join("\n"), structuredContent: status };
       },
     }),
+    // Built from the registered providers, like the cloud fields above: with none, there's no usage tool at all.
+    ...(cloud ? [defineAgentTool({
+      name: "dictation_usage",
+      title: "Cloud dictation cost over time",
+      description: "Shows what the cloud speech engine has cost: per day, week or month, the total, and the price per hour it was worked out with (an estimate unless the provider reported the cost). Can also set what the plugin page shows (period: day, week or month) and the price per hour (usdPerHour; null goes back to the provider's published price), only when the user asks.",
+      input: z.object({
+        period: z.enum(["day", "week", "month"]).optional(),
+        usdPerHour: z.number().min(0).max(1000).nullable().optional().describe("Price per hour of audio in US dollars; null: the provider's published price"),
+      }),
+      async execute({ period, usdPerHour }, context) {
+        const changed = period !== undefined || usdPerHour !== undefined;
+        const usage = changed ? await service.setUsage({ ...(period ? { period } : {}), ...(usdPerHour !== undefined ? { usdPerHour } : {}) }, `agent ${context?.agent?.id ?? "unknown"}`) : await service.dictationUsage();
+        if (!usage) return { text: "No cloud engine key is saved, so dictation runs on the local model and costs nothing." };
+        return { text: `${changed ? "Saved.\n" : ""}${describeUsage(usage)}`, structuredContent: usage };
+      },
+    })] : []),
   ];
+}
+
+const dollars = (usd: number) => (usd > 0 && usd < 0.01 ? "under $0.01" : `$${usd.toFixed(2)}`);
+const duration = (seconds: number) => (seconds >= 3600 ? `${(seconds / 3600).toFixed(1)} h` : `${Math.round(seconds / 60)} min`);
+
+/** The cost summary in words, for agents. */
+export function describeUsage(usage: UsageView): string {
+  const name = { day: "Days", week: "Weeks (from Monday, UTC)", month: "Months" }[usage.period];
+  const rate = usage.rate ? `${dollars(usage.rate.usdPerHour)} per hour (${usage.rate.source === "user" ? "set in Settings" : `published${usage.rate.from ? `: ${usage.rate.from}` : ""}`})` : "no price known: set one with usdPerHour";
+  return [
+    `Cloud engine: ${usage.provider}`,
+    `Total: ${dollars(usage.total.usd)} for ${duration(usage.total.seconds)}${usage.estimate ? " (estimate: billed time x rate)" : ""}`,
+    `This month: ${dollars(usage.monthUsd)}${usage.cap ? ` of a ${dollars(usage.cap.usd)} monthly cap` : ""}`,
+    `Rate: ${rate}`,
+    `${name}, oldest first:`,
+    ...usage.buckets.map((bucket) => `  ${bucket.start.slice(0, 10)}: ${dollars(bucket.usd)} (${duration(bucket.seconds)})`),
+  ].join("\n");
 }

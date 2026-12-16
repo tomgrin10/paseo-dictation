@@ -282,3 +282,28 @@ export const transcribeOn = z.enum(["auto", "this-device", "host"]);
 export type TranscribeOn = z.infer<typeof transcribeOn>;
 export const transcribeOnGetRpc = defineRpc({ name: "dictation.transcribe_on.get", input: z.object({}), output: z.object({ transcribeOn }) });
 export const transcribeOnSetRpc = defineRpc({ name: "dictation.transcribe_on.set", input: z.object({ transcribeOn }), output: z.object({ transcribeOn }) });
+
+// Cloud usage: what the cloud engine cost over time (server/usage.ts, AGENTS.md "Cloud usage"). `usage` is null, and
+// the page shows nothing, while no cloud key is saved.
+export const usagePeriod = z.enum(["day", "week", "month"]);
+export const usageView = z.object({
+  provider: z.string(),
+  period: usagePeriod,
+  /** Oldest first; the last one is the current period (UTC: midnight, Monday, the 1st). */
+  buckets: z.array(z.object({ start: z.string(), seconds: z.number(), usd: z.number() })),
+  total: z.object({ seconds: z.number(), usd: z.number() }),
+  monthUsd: z.number(),
+  /** The price per hour the dollars come from; null when none is known yet. */
+  rate: z.object({ usdPerHour: z.number(), source: z.enum(["published", "user"]), from: z.string().optional() }).nullable(),
+  /** Seconds x rate (true), or every line's cost came from the provider (false). */
+  estimate: z.boolean(),
+  /** Only while the monthly cap is on. */
+  cap: z.object({ usd: z.number(), spentUsd: z.number() }).optional(),
+});
+export type UsageInfo = z.infer<typeof usageView>;
+export const usageGetRpc = defineRpc({ name: "dictation.usage.get", input: z.object({}), output: z.object({ usage: usageView.nullable() }) });
+export const usageSetRpc = defineRpc({
+  name: "dictation.usage.set",
+  input: z.object({ period: usagePeriod.optional(), usdPerHour: z.number().min(0).max(1000).nullable().optional() }),
+  output: z.object({ usage: usageView.nullable() }),
+});
