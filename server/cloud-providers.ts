@@ -14,7 +14,8 @@ export function cloudProviders(env: NodeJS.ProcessEnv = process.env, log?: (line
   providers.push(sonioxProvider({ ...(log ? { log } : {}) }));
   const mode = env.PASEO_DICTATION_FAKE_CLOUD;
   if (mode === "1" || mode === "drop" || mode === "staged") {
-    const fake = fakeCloud();
+    // An invented name as short as a real one ("Soniox"), so the bar's notes render as they will.
+    const fake = fakeCloud("fake", "Zorbel");
     if (mode === "drop") fake.failAfterWrites = 8;
     if (mode === "staged") fake.staged = true;
     providers.push(fake);
