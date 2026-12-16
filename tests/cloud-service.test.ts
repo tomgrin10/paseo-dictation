@@ -7,6 +7,7 @@ import { fakeCloud, type FakeCloud } from "../server/dictation-core/fake-cloud.t
 import { transcribe } from "../server/endpoint.ts";
 import { DictationService } from "../server/service.ts";
 import { dictationTools } from "../server/tools.ts";
+import { menuLabel, menuWords } from "../client/choices.ts";
 
 // Invented, never a real key.
 const KEY = "sk-invented-key-7f3a9c";
@@ -263,6 +264,81 @@ describe("Soniox in the service", () => {
     assert.deepEqual(cloud.opened[1]!.terms, ["Paseo", "Sherpa"]);
     const tooMany = service.setDictationSettings({ cloudTerms: Array.from({ length: 201 }, (_, index) => `term${index}`) });
     await assert.rejects(tooMany, /at most 200/);
+  });
+
+  test("the engine the bar names is the one that transcribes: settings' engine now and every recording's via agree", async () => {
+    // Tom on beta.9 (12-16): a model picked before #43 (no stored engine) left the bar saying "Whisper Turbo · Detect"
+    // while Soniox transcribed. Every state: the bar's words come from the same decision the recording takes.
+    let spent = 0;
+    service.monthSpend = async () => spent;
+    let n = 0;
+    const check = async (state: string) => {
+      const settings = service.dictationSettings();
+      const now = settings.effective.now!;
+      const rec = await service.core.start({ id: `agree-${++n}` });
+      const via = service.core.get(rec.id)!.via ?? "local";
+      await service.core.cancel(rec.id);
+      assert.equal(now.via, via, `${state}: settings say ${now.via}, the recording went ${via}`);
+      const engine = via === "cloud" ? "Invented Cloud" : settings.effective.label;
+      assert.equal(now.label, engine, `${state}: the engine named`);
+      if (engine) assert.match(menuLabel(settings), new RegExp(engine.replace(/[()]/g, ".")), `${state}: the bar's accessible label names it`);
+      if (engine && settings.model !== null) assert.match(menuWords(settings), new RegExp(engine.split(" (")[0]!), `${state}: the bar's words name it`);
+      return settings;
+    };
+    await check("no key");
+    await service.setCloudKey("fake", KEY, "settings");
+    await check("keyed, Auto");
+    const local = service.dictationSettings().models[0]!.id;
+    await service.setDictationSettings({ model: local, language: "he" });
+    await check("keyed, the local engine picked");
+    // The 12-16 state: a model stored before picks meant the engine (settings.json with no engine field).
+    await service.stop();
+    const file = join(home, "dictation", "settings.json");
+    const stored = JSON.parse(await readFile(file, "utf8"));
+    delete stored.engine;
+    await writeFile(file, JSON.stringify(stored));
+    service = make();
+    service.monthSpend = async () => spent;
+    await service.start();
+    const old = await check("keyed, a model stored before #43");
+    assert.equal(old.effective.now!.via, "cloud", "the cloud engine runs it (#43), so the bar says so");
+    assert.equal(old.effective.now!.languageLabel, "Hebrew", "and the language it sends");
+    await service.setDictationSettings({ model: "auto", cloudCapUsd: 1 });
+    spent = 1;
+    await service.refreshSpend();
+    await check("keyed, at the monthly cap");
+  });
+
+  test("never an empty done for audio: an empty cloud answer goes to the local model, and only its silence is empty", async () => {
+    // 12-16, Tom on beta.9: 9 s of quiet speech, Soniox answered "", and the recording ended done with no text.
+    await service.setCloudKey("fake", KEY, "settings");
+    cloud.silent = true;
+    const go = async (id: string, byte: number) => {
+      const rec = await service.core.start({ id });
+      assert.equal(service.core.get(rec.id)!.via, "cloud");
+      await service.core.addChunk(rec.id, 0, new Uint8Array(3200).fill(byte));
+      await service.core.finish(rec.id, 1);
+      await until(() => service.core.get(rec.id)!.state === "done", "done");
+      return service.core.get(rec.id)!;
+    };
+    const heard = await go("empty-one", 3);
+    assert.equal(heard.text, "local3", "the local model's words, not the cloud's nothing");
+    assert.equal(heard.via, undefined);
+    assert.deepEqual(heard.cloudFallback, { provider: "Invented Cloud", reason: "empty" });
+    assert.equal(heard.note, "Invented Cloud heard no words; local now");
+    // Real silence: the local model hears nothing too, and then an empty done is the truth.
+    await service.stop();
+    service = new DictationService({ home, serveSocket: false, providers: [cloud], log: (line) => logs.push(line), engine: { transcribe: async () => { localCalls++; return ""; } } });
+    await service.start();
+    const before = localCalls;
+    const quiet = await go("empty-two", 4);
+    assert.equal(quiet.text, "");
+    assert.equal(localCalls, before + 1, "the local model listened once");
+    // Words from the cloud: no second listen.
+    cloud.silent = false;
+    const spoken = await go("words-spoken", 1);
+    assert.equal(spoken.text, "kettle");
+    assert.equal(localCalls, before + 1);
   });
 
   test("a monthly spend cap, off by default: at the cap the local model transcribes and the bar says why", async () => {

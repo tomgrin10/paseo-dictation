@@ -187,14 +187,35 @@ export class DictationService {
 
   /** A stream for a new recording when the cloud engine is set (read the key now, never kept in memory). */
   private openCloud(callbacks: Pick<CloudStreamOptions, "onText" | "onError">) {
-    const provider = this.cloudEngine();
-    if (!provider || this.capReached()) return null;
+    const provider = this.cloudNow();
+    if (!provider) return null;
     // Keeps the cap current for the next one (a new month starts at 0).
     void this.refreshSpend();
     const terms = this.choices.cloudTerms;
-    const chosen = this.choices.language;
-    const language = chosen && provider.languages.includes(chosen) ? chosen : provider.languages.includes("auto") ? "auto" : provider.languages[0] ?? "auto";
+    const language = this.cloudLanguage(provider);
     return this.keys.read(provider.id).then((key) => provider.open({ key, language, sampleRate: 16_000, ...(terms?.length ? { terms } : {}), ...callbacks }));
+  }
+
+  /** The provider a new recording streams to: the cloud engine, unless the cap keeps it local. One decision for both. */
+  private cloudNow(): CloudProvider | null {
+    const provider = this.cloudEngine();
+    return provider && !this.capReached() ? provider : null;
+  }
+
+  /** The language sent to a provider: the person's, when it takes it; else its own detection. */
+  private cloudLanguage(provider: CloudProvider): string {
+    const chosen = this.choices.language;
+    return chosen && provider.languages.includes(chosen) ? chosen : provider.languages.includes("auto") ? "auto" : provider.languages[0] ?? "auto";
+  }
+
+  /** What settings' `effective.now` says: the engine and language openCloud (or else the local model) runs next. */
+  private engineNow(resolved: ResolvedModel): NonNullable<DictationSettings["effective"]["now"]> {
+    const provider = this.cloudNow();
+    if (provider) {
+      const language = this.cloudLanguage(provider);
+      return { via: "cloud", label: provider.label, language, languageLabel: choiceLabel(language) };
+    }
+    return { via: "local", label: resolved.spec?.label ?? null, language: resolved.choice ?? null, languageLabel: resolved.choice ? choiceLabel(resolved.choice) : null };
   }
 
   private chosenProvider(): CloudProvider | null {
@@ -447,6 +468,7 @@ export class DictationService {
         ...(resolved.problem ? { problem: resolved.problem } : {}),
         ...(needs ? { needs: { id: needs.id, label: needs.label, bytes: needs.bytes } } : {}),
         ...(resolved.helper ? { helper: resolved.helper.label } : {}),
+        now: this.engineNow(resolved),
       },
       models,
       // Built from the providers a person may see: none, and there's no cloud anything (no key field, no words).

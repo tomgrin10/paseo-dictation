@@ -1,7 +1,7 @@
 import { NOTE_MAX } from "../server/dictation-core/cloud.ts";
 import { strict as assert } from "node:assert";
 import { describe, test } from "node:test";
-import { ENGINE_WORDS, autoEngine, fallbackWords, menuEngines, menuLabel, menuLanguages, menuWords, pickEngine, languageHint, recommendWords, splitModels, transcribeOnRow, downloadFraction, downloading, downloadWords, languageOptions, languagesWords } from "../client/choices.ts";
+import { ENGINE_WORDS, autoEngine, checkedEngine, fallbackWords, menuEngines, menuLabel, menuLanguages, menuWords, pickEngine, languageHint, recommendWords, splitModels, transcribeOnRow, downloadFraction, downloading, downloadWords, languageOptions, languagesWords } from "../client/choices.ts";
 import type { DictationSettings, ModelInfo } from "../shared/contracts.ts";
 
 // A made-up verified mix ("he+en" with a helper, recommended): the client shows whatever the server offers.
@@ -119,7 +119,8 @@ describe("the bar's menu: engine and language", () => {
 
   test("Auto resolves to the keyed cloud provider, else the local engine in effect", () => {
     assert.equal(autoEngine(on({}))?.label, "Whisper Turbo");
-    const cloud = (hasKey: boolean, isDefault = true) => on({ cloud: { providers: [{ id: "acme", label: "Acme Speech", languages: ["he", "en"] }], provider: "acme", hasKey, terms: [], cap: null, engine: null, isDefault, active: hasKey && isDefault } });
+    // As the server sends it: effective.now names the provider while it's the one transcribing.
+    const cloud = (hasKey: boolean, isDefault = true) => on({ cloud: { providers: [{ id: "acme", label: "Acme Speech", languages: ["he", "en"] }], provider: "acme", hasKey, terms: [], cap: null, engine: null, isDefault, active: hasKey && isDefault } }, hasKey && isDefault ? { now: { via: "cloud", label: "Acme Speech", language: "auto", languageLabel: "Detect" } } : {});
     assert.equal(autoEngine(cloud(false))?.label, "Whisper Turbo", "no key: local");
     assert.equal(autoEngine(cloud(true))?.label, "Acme Speech");
     assert.deepEqual(autoEngine(cloud(true))?.choices.map((choice) => choice.id), ["auto", "he", "en"], "the provider's own languages");
@@ -129,6 +130,25 @@ describe("the bar's menu: engine and language", () => {
     const capped = on({ cloud: { ...cloud(true).cloud!, cap: { usd: 10, spentUsd: 10 } } });
     assert.equal(autoEngine(capped)?.label, "Whisper Turbo", "at the monthly cap Auto runs the local engine");
     assert.equal(autoEngine(on({ model: "whisper-base" })), null, "a pick isn't Auto");
+  });
+
+  test("the bar names the engine transcribing (settings' engine now), and the local one while it stands in", () => {
+    // 12-16, Tom on beta.9: Whisper Turbo picked before #43, Soniox keyed and transcribing; the bar said "Whisper Turbo · Detect".
+    const soniox = { via: "cloud" as const, label: "Soniox", language: "he+en", languageLabel: "Hebrew + English" };
+    const keyed = on({ model: "whisper-turbo", language: "he+en", cloud: { providers: [{ id: "soniox", label: "Soniox", languages: ["auto", "en", "he", "he+en"] }], provider: "soniox", hasKey: true, terms: [], cap: null, engine: null, isDefault: true, active: true } }, { now: soniox });
+    assert.equal(menuWords(keyed), "Soniox · Hebrew + English");
+    assert.equal(menuLabel(keyed), "Engine and language: Soniox; language: Hebrew + English");
+    assert.deepEqual(menuLanguages(keyed).map((choice) => choice.id).sort(), ["auto", "en", "he", "he+en"], "the languages Soniox takes, not Whisper's");
+    const auto = { ...keyed, model: null };
+    assert.equal(menuWords(auto), "Hebrew + English", "Auto: the language only");
+    assert.equal(menuLabel(auto), "Engine and language: Auto, now Soniox; language: Hebrew + English");
+    // Falling back: the local engine and its own language, never the provider.
+    const fallback = { provider: "Soniox", reason: "dropped" as const, localFromMs: 4000 };
+    assert.equal(menuWords(keyed, fallback), "Whisper Turbo");
+    assert.equal(menuLabel(keyed, fallback), "Engine and language: Whisper Turbo; language: detects it");
+    // The menu's check follows what runs: Auto (now Soniox), not the stored Whisper Turbo.
+    assert.deepEqual(checkedEngine(keyed), "auto");
+    assert.deepEqual(checkedEngine(on({ model: "whisper-turbo" }, { now: { via: "local", label: "Whisper Turbo", language: "auto", languageLabel: "Detect" } })), "whisper-turbo");
   });
 
   test("engines: only the ones that can run now (downloaded, not mid-download); the rest live in Settings", () => {
@@ -161,7 +181,11 @@ describe("the bar's menu: engine and language", () => {
     assert.equal(fallbackWords({ provider: "Soniox", reason: "no-answer" }, { local: "Whisper Turbo", host: null }), "Soniox didn't answer, so Whisper Turbo is finishing this", "no host when it runs here");
     assert.equal(fallbackWords({ provider: "Soniox", reason: "no-answer" }, { ...where, short: true }), "Soniox down; Whisper Turbo now");
     assert.equal(fallbackWords({ provider: "Soniox", reason: "dropped", localFromMs: 42_000 }, { ...where, short: true }), "Soniox dropped; Whisper Turbo now");
-    for (const reason of ["no-answer", "dropped", "cap"] as const) {
+    // An empty answer for audio (12-16: 9 s of quiet speech came back as nothing): the local model has another listen.
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "empty" }, where), "Soniox heard no words, so Whisper Turbo on dev-box is finishing this");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "empty" }, { ...where, done: true }), "Whisper Turbo on dev-box transcribed this (Soniox heard no words)");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "empty" }, { ...where, short: true }), "Soniox silent; Whisper Turbo now");
+    for (const reason of ["no-answer", "dropped", "cap", "empty"] as const) {
       const short = fallbackWords({ provider: "Soniox", reason, localFromMs: 42_000 }, { ...where, short: true });
       assert.ok(short.length <= NOTE_MAX && !short.includes("\n"), `fits one phone line (NOTE_MAX; at 40 the 12-16 phone render cut "now" off): ${short}`);
     }
