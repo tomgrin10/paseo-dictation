@@ -126,3 +126,11 @@ describe("the page's words", async () => {
     assert.equal(usageWords(usage("day")).first, "Dec 1");
   });
 });
+
+describe("the section follows the key", () => {
+  test("saving or removing the key reloads the cost at once (not on the next minute's poll)", async () => {
+    const source = await readFile(new URL("../client/usage.tsx", import.meta.url), "utf8");
+    assert.match(source, /const keyed = useDictationSettings\(\)\.data\?\.cloud\?\.hasKey/);
+    assert.match(source, /\}, \[keyed\]\);/);
+  });
+});

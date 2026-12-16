@@ -7,6 +7,7 @@ import { Pressable, Text, TextInput, View } from "react-native";
 import { usageGetRpc, usageSetRpc, type UsageInfo } from "../shared/contracts";
 import { Button, errorText, text } from "./kit";
 import { usageWords } from "./choices";
+import { useDictationSettings } from "./models";
 import { tabular, withAlpha, type Theme } from "./theme";
 
 const PERIODS = [{ value: "day" as const, label: "Days" }, { value: "week" as const, label: "Weeks" }, { value: "month" as const, label: "Months" }];
@@ -17,13 +18,15 @@ export function UsageSection({ theme, compact }: { theme: Theme; compact: boolea
   const set = useRpc(usageSetRpc);
   const [usage, setUsage] = useState<UsageInfo | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  // Saving or removing the key shows or hides this section at once, not on the next poll.
+  const keyed = useDictationSettings().data?.cloud?.hasKey ?? false;
   useEffect(() => {
     let live = true;
     const load = () => get({}).then((data) => { if (live) { setUsage(data.usage); setProblem(null); } }).catch((error) => { if (live) setProblem(errorText(error)); });
     void load();
     const timer = setInterval(load, 60_000);
     return () => { live = false; clearInterval(timer); };
-  }, []);
+  }, [keyed]);
   // Hidden entirely while no cloud key is saved.
   if (!usage) return null;
   const change = (patch: { period?: UsageInfo["period"]; usdPerHour?: number | null }) =>
