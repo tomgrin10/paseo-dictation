@@ -40,6 +40,13 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   for the state it needs (`until`, `watch`) before the next step, and `failNext(n, fill)` names the audio that fails, so
   a failure never lands on an earlier recording still in line (the 12-15 macOS failure of "only inserted text older
   than 24 h is deleted"). Check new core tests with a slowed fake engine (a 30 ms wait in `transcribe`).
+- **Test files always exit.** With a name pattern that filters out every test, node starts a file's root `after` while
+  its `before` is still awaiting, so setup opened late (a socket server, a connection) outlived cleanup and the
+  process never exited (12-15: six filtered runs hung for 17 h). File-wide setup goes through `fileSetup` in
+  `tests/hooks.ts` (cleanup awaits the same setup), never bare root-level `before`/`after`. `tests/exits.test.ts` runs
+  every test file with a pattern that matches nothing and fails on one that doesn't exit cleanly within 20 s. The
+  runner gives each test 120 s (`--test-timeout` in `npm test`), so a hang fails fast; a test that truly needs longer
+  says so with its own `timeout`.
 - **RPC and subscription names pass the SDK's check.** Paseo validates every `defineRpc`/`defineSubscription` name
   (lowercase letters, digits, `.`, `_`, `-`) and refuses the whole plugin at install on a bad one
   (`dictation.queueWatch`, 2026-12-15). `tests/plugin.test.ts` loads `shared/contracts.ts` and runs each contract back
