@@ -63,6 +63,10 @@ export interface CloudProvider {
 export interface LiveEngine {
   open(callbacks: Pick<CloudStreamOptions, "onText" | "onError">): Promise<CloudStream> | null;
   endTimeoutMs?: number;
+  /** The provider's name, for the bar's fallback words ("Soniox dropped at 0:42, ..."). */
+  label?: () => string;
+  /** When open() says no although a provider is set (the monthly cap): the plain words for the bar. */
+  why?: () => string | null;
 }
 
 /**

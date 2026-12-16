@@ -29,6 +29,8 @@ export const recordingSummary = z.object({
   via: z.literal("cloud").optional(),
   /** Plain words for the bar, only when the cloud engine fell back to the local model. */
   note: z.string().optional(),
+  /** From the cloud's language tags: the text reads right to left. */
+  dir: z.enum(["rtl", "ltr"]).optional(),
 });
 export type RecordingSummary = z.infer<typeof recordingSummary>;
 
@@ -149,6 +151,7 @@ export const dictationEvent = z.object({
   pending: z.number(),
   error: z.string().optional(),
   note: z.string().optional(),
+  dir: z.enum(["rtl", "ltr"]).optional(),
 });
 export type DictationEventInfo = z.infer<typeof dictationEvent>;
 export const watchSubscription = defineSubscription({ name: "dictation.watch", input: byId, event: dictationEvent });

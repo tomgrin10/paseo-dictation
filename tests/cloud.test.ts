@@ -176,4 +176,60 @@ describe("the cloud engine", () => {
     assert.ok(logs.length > 0, "the fallback is logged");
     for (const secret of ["sk-invented-secret-4242", "amber", "kettle", "local0", "invented provider"]) assert.ok(!all.includes(secret), `log has ${secret}`);
   });
+
+  test("a drop mid-recording keeps the cloud's words up to the last whole part and stitches the rest from the local model, in order", async () => {
+    cloud.failAfterWrites = 2;
+    core = make({ ...liveFor(cloud), label: () => "Invented Cloud" });
+    const rec = await core.start({ id: "cloud-stitch-1" });
+    const events = watch(core, rec.id);
+    // Three parts of 2 s each (64,000 bytes): the cloud makes the first two final, then drops.
+    await core.addChunk(rec.id, 0, pcm(0, 64_000));
+    await core.addChunk(rec.id, 1, pcm(1, 64_000));
+    await core.addChunk(rec.id, 2, pcm(2, 64_000));
+    await core.finish(rec.id, 3);
+    await until(() => core.get(rec.id)!.state === "done", "done");
+    assert.equal(core.get(rec.id)!.text, "amber kettle local2");
+    assert.deepEqual(local.calls, [2], "only the part after the drop ran locally");
+    const note = "Invented Cloud dropped at 0:04, so the local model transcribed the rest.";
+    assert.equal(core.get(rec.id)!.note, note);
+    assert.ok(events.some((event) => event.note === note));
+  });
+
+  test("Retry runs a saved recording through the cloud engine when it's on", async () => {
+    let on = false;
+    core = make({ open: (callbacks) => (on ? cloud.open({ key: "sk-invented-0000", language: "auto", sampleRate: 16_000, ...callbacks }) : null), endTimeoutMs: 200 });
+    const rec = await core.start({ id: "cloud-retry-1" });
+    await core.addChunk(rec.id, 0, pcm(3));
+    await core.addChunk(rec.id, 1, pcm(4));
+    await core.finish(rec.id, 2);
+    await until(() => core.get(rec.id)!.state === "done", "done locally");
+    assert.equal(core.get(rec.id)!.text, "local3 local4");
+    on = true;
+    await core.retry(rec.id);
+    await until(() => core.get(rec.id)!.state === "done" && core.get(rec.id)!.text === "velvet lantern", "done through the cloud");
+    assert.deepEqual(local.calls, [3, 4], "the local model didn't run again");
+    await until(() => usage.length === 1, "usage");
+    assert.equal(usage[0]!.kind, "retry");
+  });
+
+  test("the cloud's language tags set the text direction", async () => {
+    core = make(liveFor(cloud));
+    const rec = await core.start({ id: "cloud-dir-1" });
+    const events = watch(core, rec.id);
+    await core.addChunk(rec.id, 0, pcm(200));
+    await core.finish(rec.id, 1);
+    await until(() => core.get(rec.id)!.state === "done", "done");
+    assert.equal(core.get(rec.id)!.dir, "rtl");
+    assert.ok(events.some((event) => event.dir === "rtl"));
+  });
+
+  test("when the engine says why it stays local (the monthly cap), the bar says so", async () => {
+    const why = "This month's cloud spend reached its $5.00 cap, so the local model is transcribing.";
+    core = make({ open: () => null, why: () => why });
+    const rec = await core.start({ id: "cloud-cap-1" });
+    await core.addChunk(rec.id, 0, pcm(5));
+    await core.finish(rec.id, 1);
+    await until(() => core.get(rec.id)!.state === "done", "done");
+    assert.equal(core.get(rec.id)!.note, why);
+  });
 });

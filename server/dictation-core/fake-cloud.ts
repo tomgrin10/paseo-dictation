@@ -30,7 +30,9 @@ export function fakeCloud(id = "fake", label = "Invented Cloud"): FakeCloud {
       const record = { key: options.key, language: options.language, writes: [] as Uint8Array[], ended: false, closed: false };
       fake.opened.push(record);
       const final: string[] = [];
-      let partial: string[] = [];
+      const finalTokens: { text: string; endMs: number }[] = [];
+      let partial: { text: string; endMs: number }[] = [];
+      let ms = 0;
       return {
         meta: { provider: id, model: "invented-1" },
         write(pcm) {
@@ -40,14 +42,17 @@ export function fakeCloud(id = "fake", label = "Invented Cloud"): FakeCloud {
             queueMicrotask(() => options.onError(new Error("invented provider dropped the stream")));
             return;
           }
-          partial.push(wordFor(pcm));
-          if (partial.length >= 2) { final.push(...partial); partial = []; }
-          options.onText({ final: final.join(" "), partial: partial.join(" ") });
+          ms += pcm.length / 32;
+          partial.push({ text: wordFor(pcm), endMs: ms });
+          // Tokens carry their own spacing, like the real thing: joined with "" they read right.
+          if (partial.length >= 2) { final.push(...partial.map((word) => word.text)); finalTokens.push(...partial.map((word) => ({ text: ` ${word.text}`, endMs: word.endMs }))); partial = []; }
+          // Bytes of 200 and up stand for Hebrew words: the language tags say right to left.
+          options.onText({ final: final.join(" "), partial: partial.map((word) => word.text).join(" "), finalTokens: [...finalTokens], dir: pcm[0]! >= 200 ? "rtl" : "ltr" });
         },
         async end() {
           record.ended = true;
           if (fake.hangEnd) return new Promise<string>(() => undefined);
-          return [...final, ...partial].join(" ");
+          return [...final, ...partial.map((word) => word.text)].join(" ");
         },
         close() { record.closed = true; },
       };

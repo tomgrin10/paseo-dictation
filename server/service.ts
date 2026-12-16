@@ -38,6 +38,7 @@ export function summarize(rec: Recording, retentionMs = RETENTION_MS): Recording
     ...(since !== undefined ? { deletesAt: since + retentionMs } : {}),
     ...(rec.via ? { via: rec.via } : {}),
     ...(rec.note ? { note: rec.note } : {}),
+    ...(rec.dir ? { dir: rec.dir } : {}),
   };
 }
 
