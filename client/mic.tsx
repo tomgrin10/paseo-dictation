@@ -19,6 +19,7 @@ import { DictationSession, randomId, type SendResult, type SessionView } from ".
 import { clock, joinPrompt } from "./text";
 import { withAlpha, type Theme } from "./theme";
 import { BarChoices, ModelChip, useDictationSettings } from "./models";
+import { fallbackWords } from "./choices";
 import { WatchLeases, type Lease } from "./watch";
 import { canSaveFiles, captureEnter, desktopHost, downloadFile, insertNearBox, mirror, paneHasAttachments, TOOLBAR_MIC, ownSetupLine, watchRailWidth, watchToolbarMic, whenOnline, whenPageHides } from "./web";
 
@@ -493,6 +494,10 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, width
   const slot = landing || inline ? null : <ModelChip theme={theme} settings={settings.data} compact={compact} open={choosing} onPress={() => setChoosing(!choosing)} />;
   const panel = choosing && !landing && (view.phase === "recording" || view.phase === "starting" || view.phase === "transcribing")
     ? <BarChoices theme={theme} api={settings} compact={compact} onClose={() => setChoosing(false)} /> : null;
+  // The cloud fallback in words (one helper with Settings): the local model and the host by name; short on a phone.
+  const fellBack = view.cloudFallback
+    ? fallbackWords(view.cloudFallback, { local: settings.data?.effective.label ?? "the local model", host: where.onDevice ? null : where.label, short: inline || compact })
+    : view.fallback;
   const main = settings.data?.mainAction ?? "send";
   const enter = settings.data?.enterKey ?? "send";
 
@@ -512,7 +517,7 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, width
       {stacked || inline ? null : place}
       <View accessibilityLiveRegion="polite" style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>
         {offline ? <Icon name="CloudOff" size={12} color={c.foregroundMuted} /> : null}
-        <LiveWords theme={theme} value={offline ? ((view as SessionView & Mobile).unsaved ? UNSAVED : OFFLINE) : view.message ?? view.text} max={inline || compact ? 40 : 96} dir={offline || view.message ? null : view.dir} placeholder={view.fallback ?? where.note ?? (view.phase === "starting" ? "Starting the mic…" : "Listening…")} />
+        <LiveWords theme={theme} value={offline ? ((view as SessionView & Mobile).unsaved ? UNSAVED : OFFLINE) : view.message ?? view.text} max={inline || compact ? 40 : 96} dir={offline || view.message ? null : view.dir} placeholder={fellBack ?? where.note ?? (view.phase === "starting" ? "Starting the mic…" : "Listening…")} />
       </View>
     </View>;
     // Which one is the big button, and which one Enter presses, are in Settings; Send by default, like Paseo's own.
@@ -541,7 +546,7 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, width
     const landed = landing === "inserted";
     const fill = landed ? 1 : doneFraction(view.parts, view.pending);
     const left = view.pending > 1 ? ` · ${view.pending} parts left` : "";
-    const words = landed ? (view.sending ? "Sent" : "In the message box") : view.ended ?? (view.offline ? (view.unsaved ? UNSAVED : OFFLINE) : !view.saved ? "Saving your recording…" : view.fallback ?? where.note ?? (view.sending ? `Transcribing on ${where.label}, then it sends${left}` : `Transcribing on ${where.label}${left}`));
+    const words = landed ? (view.sending ? "Sent" : "In the message box") : view.ended ?? (view.offline ? (view.unsaved ? UNSAVED : OFFLINE) : !view.saved ? "Saving your recording…" : fellBack ?? where.note ?? (view.sending ? `Transcribing on ${where.label}, then it sends${left}` : `Transcribing on ${where.label}${left}`));
     return <>{watch}{panel}<Landing motion={motion} landing={landing}><Shell theme={theme} tone="working" compact={compact}>
       <View style={{ width: 16, alignItems: "center" }}>{landed ? <Icon name={view.sending ? "ArrowUp" : "Check"} size={14} color={c.foreground} /> : <Spinner color={c.foregroundMuted} size={12} label="Transcribing" />}</View>
       <View accessibilityRole="progressbar" accessibilityLabel="Transcribed" accessibilityValue={{ min: 0, max: 100, now: Math.round(fill * 100) }}>

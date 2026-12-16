@@ -100,3 +100,23 @@ describe("Transcribe on row", () => {
     assert.match(row!.hint("auto"), /isn't installed in your Mac's Paseo/);
   });
 });
+
+describe("the cloud fallback's words (one helper, the bar and Settings)", () => {
+  const local = "Whisper Turbo";
+  test("no answer, a drop and the cap, full and short, with the host's name or none on this device", async () => {
+    const { fallbackWords } = await import("../client/choices.ts");
+    const host = "dev-box";
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "no-answer" }, { local, host }), "Soniox didn't answer, so Whisper Turbo on dev-box is finishing this");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "no-answer" }, { local, host, short: true }), "Soniox didn't answer; Whisper Turbo now");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "dropped", localFromMs: 42_500 }, { local, host }), "Soniox dropped at 0:42, so Whisper Turbo on dev-box is finishing this");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "dropped", localFromMs: 42_500 }, { local, host, short: true }), "Soniox dropped; Whisper Turbo now");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "cap" }, { local, host }), "Monthly cap reached, so Whisper Turbo on dev-box is transcribing");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "cap" }, { local, host, short: true }), "Cap reached; Whisper Turbo now");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "no-answer" }, { local, host: null }), "Soniox didn't answer, so Whisper Turbo is finishing this");
+  });
+
+  test("once it's done, it says which part the local model transcribed", async () => {
+    const { fallbackWords } = await import("../client/choices.ts");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "dropped", localFromMs: 42_000 }, { local, host: "dev-box", done: true }), "From 0:42 on, Whisper Turbo on dev-box transcribed this");
+  });
+});

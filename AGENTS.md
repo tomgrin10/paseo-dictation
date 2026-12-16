@@ -69,7 +69,7 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   `server/cloud-providers.ts`; each one gets its own `NETWORK_EXCEPTIONS` row. Soniox (Q300, `server/soniox.ts`) is
   **staged** (`CloudProvider.staged`), all in stored settings that change live, never an env var (that needs a Paseo
   restart): no key, nothing about it shows to a person (`dictation_settings` still takes `cloudKeyFile`); key saved,
-  it runs only when picked (`engine: "cloud"`, Settings' "Transcribe with"), never by default and never routes Auto;
+  it runs only when picked (`engine: "cloud"`, Settings' "Engine" row: Auto / the local engine / the provider), never by default and never routes Auto;
   `cloudDefault` (set only after Tom OKs the mixed Hebrew + English numbers) makes it the default. Tests: "staged, stage
   1/2/3" in `tests/cloud-service.test.ts`. **No provider, no cloud anywhere**: everything a person or agent sees is built from the providers a person may see.
   With none, settings and status carry no `cloud`, Settings has no key row (`cloudKeyProvider`), `dictation_settings`
@@ -81,7 +81,7 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   restart) the saved parts go to the local model, and the bar says so only then. **A drop keeps the cloud's words for
   whole parts** (`fallBack`): the final tokens' `endMs` mark how many whole parts it finished; those parts keep its
   words, the rest go to the local model, stitched in order, and the note names the provider and where it dropped
-  (`FALLBACK_NOTE` when it finished none). Slow is never failed. Retry goes through the cloud engine when it's on
+  (`FALLBACK_NOTE` when it finished none). The bar and Settings build their words only from the data (`cloudFallback`: provider, reason, `localFromMs`) through `fallbackWords` in `client/choices.ts`, the same helper as the bar's Engine menu (one source of strings; `note` stays for agents and old clients). Slow is never failed. Retry goes through the cloud engine when it's on
   (every saved part from disk, usage kind `retry`), else local. The cap (`cloudCapUsd`, off by default) and any other
   reason `open()` says no reach the bar through `LiveEngine.why`. Words come with the cloud's language tags as `dir`
   (rtl/ltr), which the live line follows. Every bar note fits one phone line (`NOTE_MAX`, 33 characters with the

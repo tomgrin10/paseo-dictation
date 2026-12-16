@@ -1,5 +1,5 @@
 // Plain words and short lists for the model and language choices (Settings and the live bar). No React, so it's tested.
-import type { DictationSettings, ModelInfo } from "../shared/contracts.ts";
+import type { CloudFallbackInfo, DictationSettings, ModelInfo } from "../shared/contracts.ts";
 
 /**
  * A recommended choice (benchmark-backed) and Detect first, then Hebrew and English, then the one in effect. The list
@@ -127,3 +127,36 @@ export function cloudKeyProvider(settings: DictationSettings | undefined): { id:
   if (!cloud?.providers.length) return null;
   return cloud.providers.find((item) => item.id === cloud.provider) ?? cloud.providers[0]!;
 }
+
+/**
+ * The engine words Settings and the live bar's menu both use, so they always match. A cloud provider shows by its own
+ * label (from settings.cloud), never a generic word.
+ */
+export const ENGINE_WORDS = { auto: "Auto", local: "Local engine", detects: "detects it" } as const;
+
+/** A model's name without its parenthesis, for the bar's button: "Whisper Tiny (English)" → "Whisper Tiny". */
+const shortName = (label: string) => label.replace(/\s*\(.*\)\s*$/, "");
+
+/** Why a recording left its preferred engine for the local one (data from the server; the words are built here). */
+export type EngineFallback = CloudFallbackInfo;
+
+/**
+ * The bar's one line while the local engine stands in: plain words, never wrapping. `host` is null when it runs on
+ * this device; `short` for phones and two-line bars; `done` once the text is in. Same code as the bar's Engine menu
+ * (#41), so Settings and the bar say the same thing.
+ */
+export function fallbackWords(fallback: EngineFallback, where: { local: string; host: string | null; short?: boolean; done?: boolean }): string {
+  const at = fallback.localFromMs !== undefined ? clockWords(fallback.localFromMs) : null;
+  const local = where.host ? `${where.local} on ${where.host}` : where.local;
+  if (where.done && at) return `From ${at} on, ${local} transcribed this`;
+  if (where.short) {
+    const short = shortName(where.local);
+    if (fallback.reason === "cap") return `Cap reached; ${short} now`;
+    return `${fallback.provider} ${fallback.reason === "dropped" ? "dropped" : "didn't answer"}; ${short} now`;
+  }
+  if (fallback.reason === "cap") return `Monthly cap reached, so ${local} is transcribing`;
+  const why = fallback.reason === "dropped" ? `dropped${at ? ` at ${at}` : ""}` : "didn't answer";
+  return `${fallback.provider} ${why}, so ${local} is finishing this`;
+}
+
+const clockWords = (ms: number) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };

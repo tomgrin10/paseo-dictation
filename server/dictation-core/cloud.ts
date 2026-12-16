@@ -83,7 +83,7 @@ export interface LiveEngine {
   /** The provider's name, for the bar's fallback words ("Local from 0:42 (Soniox dropped)"). */
   label?: () => string;
   /** When open() says no although a provider is set (the monthly cap): the plain words for the bar. */
-  why?: () => string | null;
+  why?: () => CloudFallback | null;
 }
 
 /**
@@ -109,3 +109,28 @@ export const END_TIMEOUT_MS = 15_000;
 /** The bar shows a note on one line; on a phone that's about 33 characters, so every note fits in NOTE_MAX. */
 export const NOTE_MAX = 33;
 export const FALLBACK_NOTE = "Cloud didn't answer; local now";
+
+/**
+ * Why a recording (or part of it) went to the local model, as data. The client builds the bar's words from it
+ * (`fallbackWords` in client/choices.ts: it knows the local model's name and the host's); `note` stays the server's
+ * one-line text for agents and older clients.
+ */
+export interface CloudFallback {
+  provider: string;
+  reason: "no-answer" | "dropped" | "cap";
+  /** Dropped: where the local model took over (the cloud's words before it are kept). */
+  localFromMs?: number;
+}
+
+/** The server's one line for a fallback (NOTE_MAX): what agents read and what older clients show. */
+export function fallbackNote(fallback: CloudFallback): string {
+  if (fallback.reason === "cap") return "Monthly cap reached; local now";
+  if (fallback.reason === "dropped" && fallback.localFromMs !== undefined) {
+    const seconds = Math.floor(fallback.localFromMs / 1000);
+    return `Local from ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} (${fallback.provider} dropped)`;
+  }
+  return fallback.provider === UNNAMED ? FALLBACK_NOTE : `${fallback.provider} didn't answer; local now`;
+}
+
+/** The provider's name when the engine doesn't give one. */
+export const UNNAMED = "The cloud engine";

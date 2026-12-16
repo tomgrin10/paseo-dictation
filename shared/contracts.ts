@@ -13,6 +13,10 @@ export const recordingId = z.string().regex(/^[A-Za-z0-9_-]{6,64}$/);
 export const recordingState = z.enum(["recording", "transcribing", "done", "failed", "cancelled"]);
 export type RecordingStateName = z.infer<typeof recordingState>;
 
+/** Why a recording (or its rest) went to the local model: the provider, the reason, and where it took over. */
+export const cloudFallback = z.object({ provider: z.string(), reason: z.enum(["no-answer", "dropped", "cap"]), localFromMs: z.number().optional() });
+export type CloudFallbackInfo = z.infer<typeof cloudFallback>;
+
 export const recordingSummary = z.object({
   id: z.string(),
   createdAt: z.number(),
@@ -29,6 +33,8 @@ export const recordingSummary = z.object({
   via: z.literal("cloud").optional(),
   /** Plain words for the bar, only when the cloud engine fell back to the local model. */
   note: z.string().optional(),
+  /** The same as data, for the bar's words (fallbackWords in client/choices.ts). */
+  cloudFallback: cloudFallback.optional(),
   /** From the cloud's language tags: the text reads right to left. */
   dir: z.enum(["rtl", "ltr"]).optional(),
 });
@@ -94,6 +100,8 @@ export const queueItem = z.object({
   error: z.string().optional(),
   /** Only when the cloud engine fell back to the local model. */
   note: z.string().optional(),
+  /** The same as data, for the bar's words (fallbackWords in client/choices.ts). */
+  cloudFallback: cloudFallback.optional(),
   source: z.string(),
   createdAt: z.number(),
   /** The starting client's clock; order several hosts' lines by it (createdAt is each host's own clock). */
@@ -151,6 +159,8 @@ export const dictationEvent = z.object({
   pending: z.number(),
   error: z.string().optional(),
   note: z.string().optional(),
+  /** The same as data, for the bar's words (fallbackWords in client/choices.ts). */
+  cloudFallback: cloudFallback.optional(),
   dir: z.enum(["rtl", "ltr"]).optional(),
 });
 export type DictationEventInfo = z.infer<typeof dictationEvent>;

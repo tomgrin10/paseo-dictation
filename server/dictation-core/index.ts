@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isSilent, pcm16ToWav } from "../../shared/audio.ts";
-import { END_TIMEOUT_MS, FALLBACK_NOTE, type CloudStream, type CloudText, type LiveEngine, type UsageLine } from "./cloud.ts";
+import { END_TIMEOUT_MS, UNNAMED, fallbackNote, type CloudFallback, type CloudStream, type CloudText, type LiveEngine, type UsageLine } from "./cloud.ts";
 import { lineOrder, queueItems, type Claim, type QueueFallback, type QueueIntent, type QueueItem } from "./queue.ts";
 
 export type { QueueFallback, QueueIntent, QueueItem, QueueState } from "./queue.ts";
@@ -58,6 +58,8 @@ export interface Recording {
   via?: "cloud";
   /** Plain words for the bar: set only when the cloud engine fell back to the local model. */
   note?: string;
+  /** The same as data, for the bar's words (`fallbackWords`). */
+  cloudFallback?: CloudFallback;
   /** From the cloud's per-word language tags: the text reads right to left (mostly Hebrew). */
   dir?: "rtl" | "ltr";
 }
@@ -70,6 +72,7 @@ export interface DictationEvent {
   /** Chunks still waiting for the engine. */
   pending: number;
   note?: string;
+  cloudFallback?: CloudFallback;
   dir?: "rtl" | "ltr";
 }
 
@@ -133,6 +136,11 @@ const chunkFile = (seq: number) => `${String(seq).padStart(4, "0")}.pcm`;
 
 export function defaultBackoffMs(attempt: number): number {
   return Math.min(60_000, 1000 * 2 ** (attempt - 1));
+}
+
+function setFallback(rec: Recording, fallback: CloudFallback) {
+  rec.cloudFallback = fallback;
+  rec.note = fallbackNote(fallback);
 }
 
 /** m:ss for a place in a recording. */
@@ -236,6 +244,7 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
       pending: rec.chunks.filter((chunk) => chunk.state === "pending").length,
       ...(rec.error ? { error: rec.error } : {}),
       ...(rec.note ? { note: rec.note } : {}),
+      ...(rec.cloudFallback ? { cloudFallback: rec.cloudFallback } : {}),
       ...(rec.dir ? { dir: rec.dir } : {}),
     };
     for (const listener of listeners) if (listener.id === null || listener.id === rec.id) {
@@ -349,7 +358,7 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
     }
     if (!stream) {
       const why = options.live?.why?.();
-      if (why) rec.note = why;
+      if (why) setFallback(rec, why);
       return false;
     }
     const live: Live = { id: rec.id, stream, final: "", partial: "", finalTokens: [], fed: 0, held: new Map(), parts: new Map(), chain: Promise.resolve(), ending: false, openedAt: Date.now(), kind };
@@ -357,6 +366,7 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
     lives.set(rec.id, live);
     rec.via = "cloud";
     delete rec.note;
+    delete rec.cloudFallback;
     return true;
   }
 
@@ -494,7 +504,7 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
     }
     const label = options.live?.label?.();
     // Short enough for one phone line (NOTE_MAX with a short label like "Soniox"): which part is local, and why.
-    rec.note = keep >= 0 && label ? `Local from ${clock(keptMs)} (${label} dropped)` : label ? `${label} didn't answer; local now` : FALLBACK_NOTE;
+    setFallback(rec, keep >= 0 ? { provider: label ?? UNNAMED, reason: "dropped", localFromMs: Math.round(keptMs) } : { provider: label ?? UNNAMED, reason: "no-answer" });
     settle(rec);
     void save(rec).catch((error) => log(`save ${rec.id}: ${error.message}`)).then(() => emit(rec));
     for (const chunk of rec.chunks) if (chunk.state === "pending") enqueue(id, chunk.seq);
@@ -543,7 +553,7 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
       // A stream doesn't survive a restart: what it hadn't finished goes to the local model.
       if (rec.via === "cloud") {
         delete rec.via;
-        if (rec.chunks.some((chunk) => chunk.state === "pending")) rec.note = FALLBACK_NOTE;
+        if (rec.chunks.some((chunk) => chunk.state === "pending")) setFallback(rec, { provider: options.live?.label?.() ?? UNNAMED, reason: "no-answer" });
       }
       settle(rec);
       if (rec.state === "cancelled") continue;

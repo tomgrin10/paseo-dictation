@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Text, TextInput, View } from "react-native";
 import { Button, text } from "./kit";
 import { useDictationSettings } from "./models";
-import { cloudKeyProvider } from "./choices";
+import { cloudKeyProvider, ENGINE_WORDS } from "./choices";
 import type { Theme } from "./theme";
 
 export function CloudKeyRow({ theme, compact, hostLabel }: { theme: Theme; compact: boolean; hostLabel: string }) {
@@ -26,6 +26,10 @@ export function CloudKeyRow({ theme, compact, hostLabel }: { theme: Theme; compa
   };
   if (cloud.hasKey && cloud.provider === provider.id) {
     const check = cloud.check;
+    const local = api.data?.effective.label ?? ENGINE_WORDS.local;
+    const engineHint = cloud.active
+      ? `Live text from ${provider.label}; ${local} takes over when it doesn't answer.`
+      : `${local} transcribes on ${hostLabel}.`;
     // Not the default yet (a provider still being checked): it runs only when picked here.
     const hint = cloud.active
       ? `Your key is saved on ${hostLabel}. Live text comes from ${provider.label} while you talk; the local model takes over when it doesn't answer.`
@@ -34,13 +38,15 @@ export function CloudKeyRow({ theme, compact, hostLabel }: { theme: Theme; compa
       <SettingsRow label={`Cloud engine: ${provider.label}`} hint={hint}>
         <Button title="Remove key" theme={theme} compact={compact} small loading={busy} onPress={() => act(() => api.setCloudKey(provider.id, null))} accessibilityLabel={`Remove the ${provider.label} key`} />
       </SettingsRow>
-      <SettingsSelect label="Transcribe with" value={cloud.active ? "cloud" : "local"}
-        options={[{ label: "The local model", value: "local" as const }, { label: provider.label, value: "cloud" as const }]}
-        onValueChange={(value) => act(() => api.change({ engine: value === (cloud.isDefault ? "cloud" : "local") ? null : value }))} />
+      <SettingsSelect label="Engine" hint={engineHint} value={cloud.engine ?? "auto"}
+        options={[
+          { label: `${ENGINE_WORDS.auto} (now ${cloud.isDefault ? provider.label : local})`, value: "auto" as const },
+          { label: local, value: "local" as const },
+          { label: provider.label, value: "cloud" as const },
+        ]}
+        onValueChange={(value) => act(() => api.change({ engine: value === "auto" ? null : value }))} />
       {!cloud.isDefault
-        ? <SettingsRow label={`Make ${provider.label} the default`} hint="Every recording goes to it unless you pick the local model.">
-          <Button title="Make default" theme={theme} compact={compact} small loading={busy} onPress={() => act(() => api.change({ cloudDefault: true, engine: null }))} accessibilityLabel={`Make ${provider.label} the default`} />
-        </SettingsRow>
+        ? <Text style={{ ...t.meta }}>Auto runs {local} until you make {provider.label} the default. <Text testID="dictation-cloud-default" accessibilityRole="button" onPress={() => act(() => api.change({ cloudDefault: true, engine: null }))} style={{ color: c.foreground, textDecorationLine: "underline" }}>Make {provider.label} the default</Text></Text>
         : null}
       {check ? <Text testID="dictation-cloud-check" style={{ ...t.meta, color: check.ok ? c.statusSuccess : c.statusDanger }}>{check.message}</Text> : null}
       {problem ? <Text style={{ ...t.meta, color: c.statusDanger }}>{problem}</Text> : null}
@@ -131,14 +137,14 @@ function CloudCap({ theme, compact, label }: { theme: Theme; compact: boolean; l
     </SettingsRow>;
   }
   return <View style={{ gap: 8 }}>
-    <SettingsRow label="Monthly cap" hint={`Off. Set an amount in US dollars and at it the local model transcribes instead of ${label}.`} />
+    <SettingsRow label="Monthly cap" hint={`Not set. Set an amount in US dollars and at it the local model transcribes instead of ${label}.`} />
     <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
       <TextInput
         testID="dictation-cloud-cap"
         value={draft}
         onChangeText={setDraft}
         keyboardType="decimal-pad"
-        placeholder="10"
+        placeholder="e.g. 10"
         placeholderTextColor={c.foregroundMuted}
         accessibilityLabel="Monthly cap in US dollars"
         style={{ ...t.meta, flex: 1, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 8, color: c.foreground, backgroundColor: c.surface1, borderWidth: 1, borderColor: c.surface2 }}

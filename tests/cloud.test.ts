@@ -100,6 +100,7 @@ describe("the cloud engine", () => {
     await until(() => core.get(rec.id)!.state === "done", "done");
     assert.equal(core.get(rec.id)!.text, "local1 local2");
     assert.equal(core.get(rec.id)!.note, FALLBACK_NOTE);
+    assert.deepEqual(core.get(rec.id)!.cloudFallback, { provider: "The cloud engine", reason: "no-answer" }, "data for the bar's words (fallbackWords)");
     assert.ok(FALLBACK_NOTE.length <= NOTE_MAX, "the bar's note fits one line on a phone");
     assert.ok(events.some((event) => event.note === FALLBACK_NOTE), "the bar hears about it");
     assert.ok(cloud.opened[0]!.closed, "the stream is closed");
@@ -193,6 +194,8 @@ describe("the cloud engine", () => {
     assert.deepEqual(local.calls, [2], "only the part after the drop ran locally");
     const note = "Local from 0:04 (Soniox dropped)";
     assert.equal(core.get(rec.id)!.note, note);
+    assert.deepEqual(core.get(rec.id)!.cloudFallback, { provider: "Soniox", reason: "dropped", localFromMs: 4000 });
+    assert.ok(events.some((event) => event.cloudFallback?.localFromMs === 4000));
     assert.ok(note.length <= NOTE_MAX, "fits one phone line");
     assert.ok(events.some((event) => event.note === note));
   });
@@ -227,11 +230,12 @@ describe("the cloud engine", () => {
 
   test("when the engine says why it stays local (the monthly cap), the bar says so", async () => {
     const why = "Monthly cap reached; local now";
-    core = make({ open: () => null, why: () => why });
+    core = make({ open: () => null, why: () => ({ provider: "Soniox", reason: "cap" as const }) });
     const rec = await core.start({ id: "cloud-cap-1" });
     await core.addChunk(rec.id, 0, pcm(5));
     await core.finish(rec.id, 1);
     await until(() => core.get(rec.id)!.state === "done", "done");
     assert.equal(core.get(rec.id)!.note, why);
+    assert.deepEqual(core.get(rec.id)!.cloudFallback, { provider: "Soniox", reason: "cap" });
   });
 });

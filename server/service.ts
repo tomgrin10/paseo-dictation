@@ -13,7 +13,7 @@ import { PaseoLink, type SttSetting } from "./paseo-link.ts";
 import { serveSocket, type SocketServer } from "./dictation-core/socket.ts";
 import { secondsOf } from "./dictation-core/queue.ts";
 import { SettingsFile } from "./settings-file.ts";
-import type { CloudProvider, CloudStreamOptions, KeyCheck, UsageLine } from "./dictation-core/cloud.ts";
+import type { CloudFallback, CloudProvider, CloudStreamOptions, KeyCheck, UsageLine } from "./dictation-core/cloud.ts";
 import { CloudKeys, keyShape } from "./cloud-keys.ts";
 import { cloudProviders } from "./cloud-providers.ts";
 
@@ -38,6 +38,7 @@ export function summarize(rec: Recording, retentionMs = RETENTION_MS): Recording
     ...(since !== undefined ? { deletesAt: since + retentionMs } : {}),
     ...(rec.via ? { via: rec.via } : {}),
     ...(rec.note ? { note: rec.note } : {}),
+    ...(rec.cloudFallback ? { cloudFallback: rec.cloudFallback } : {}),
     ...(rec.dir ? { dir: rec.dir } : {}),
   };
 }
@@ -201,12 +202,11 @@ export class DictationService {
     return cap !== undefined && this.spentUsd >= cap;
   }
 
-  /** The bar's words when the cap keeps a recording local; null when it doesn't. */
-  private capWords(): string | null {
+  /** Why the cap keeps a recording local (the bar builds its words from it); null when it doesn't. */
+  private capWords(): CloudFallback | null {
     const provider = this.cloudEngine();
     if (!provider || !this.capReached()) return null;
-    // One phone line (NOTE_MAX); Settings shows the amounts.
-    return "Monthly cap reached; local now";
+    return { provider: provider.label, reason: "cap" };
   }
 
   /** Reads this month's spend again (the cap). */
