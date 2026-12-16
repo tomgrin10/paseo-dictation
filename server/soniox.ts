@@ -58,6 +58,22 @@ function direction(tokens: Token[]): "rtl" | "ltr" | undefined {
   return he > other ? "rtl" : "ltr";
 }
 
+/** The key check's audio: 100 ms of silence (16 kHz PCM16). */
+const CHECK_SILENCE_BYTES = 3200;
+
+/**
+ * What an error reply to the key check means. Only an auth reply (401, 403, unauthenticated) says the key is wrong, so
+ * it isn't saved; 402 and 429 are about the account and 5xx is Soniox's own trouble, so the key is kept and Settings shows Soniox's words. Anything else
+ * came after the key passed auth (12-16: "No audio received." was read as a failure), so the key works.
+ */
+export function checkReply(response: { error_code?: number; error_type?: string; error_message?: string }, key: string): KeyCheck {
+  const code = response.error_code;
+  const words = `Soniox: ${plain(response.error_message, key)}`;
+  if (code === 401 || code === 403 || response.error_type === "unauthenticated") return { ok: false, message: words, refused: true };
+  if (code === 402 || code === 429 || (code !== undefined && code >= 500)) return { ok: false, message: words };
+  return { ok: true, message: "Key works." };
+}
+
 export function sonioxProvider(options: SonioxOptions = {}): CloudProvider & { check(key: string): Promise<KeyCheck> } {
   const url = options.url ?? SONIOX.url;
   if (!/^wss:\/\/stt-rt\.soniox\.com\//.test(url) && !/^ws:\/\/127\.0\.0\.1:\d+\//.test(url)) throw new Error("Soniox's address is fixed.");
@@ -251,12 +267,16 @@ export function sonioxProvider(options: SonioxOptions = {}): CloudProvider & { c
       let settled = false;
       const done = (result: KeyCheck) => { if (settled) return; settled = true; clearTimeout(timer); try { socket.close(); } catch { /* closed */ } resolve(result); };
       const timer = setTimeout(() => done({ ok: false, message: "Soniox didn't answer in 10 seconds." }), 10_000);
-      socket.onopen = () => { socket.send(JSON.stringify({ model: SONIOX.model, audio_format: "pcm_s16le", sample_rate: 16000, num_channels: 1 })); socket.send(""); };
+      // 100 ms of silence, then the end: Soniox finishes a stream only when it got some audio (an empty one is refused).
+      socket.onopen = () => {
+        socket.send(JSON.stringify({ model: SONIOX.model, audio_format: "pcm_s16le", sample_rate: 16000, num_channels: 1 }));
+        socket.send(new Uint8Array(CHECK_SILENCE_BYTES));
+        socket.send("");
+      };
       socket.onmessage = (event) => {
         let response: Response;
         try { response = JSON.parse(String(event.data)) as Response; } catch { return; }
-        // 401: Soniox says the key is wrong, so it isn't saved. Anything else (402 billing, 429) keeps it.
-        if (response.error_code) done({ ok: false, message: `Soniox: ${plain(response.error_message, key)}`, ...(response.error_code === 401 || response.error_type === "unauthenticated" ? { refused: true } : {}) });
+        if (response.error_code) done(checkReply(response, key));
         else if (response.finished) done({ ok: true, message: "Key works." });
       };
       socket.onerror = () => done({ ok: false, message: "Soniox couldn't be reached." });
