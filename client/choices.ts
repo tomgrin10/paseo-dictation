@@ -137,7 +137,7 @@ export function capReached(settings: DictationSettings | undefined): boolean {
 /** A cloud provider's languages as menu choices: Detect, then each code, named like the local model names it. */
 function providerChoices(languages: string[], local: ModelInfo["choices"]): ModelInfo["choices"] {
   const name = (id: string) => local.find((choice) => choice.id === id)?.label ?? id;
-  return [{ id: "auto", label: name("auto") === "auto" ? "Detect" : name("auto") }, ...languages.map((id) => ({ id, label: name(id) }))];
+  return [{ id: "auto", label: name("auto") === "auto" ? "Detect" : name("auto") }, ...languages.filter((id) => id !== "auto").map((id) => ({ id, label: name(id) }))];
 }
 
 /** The engines the menu offers: the ones that can run now (on disk, not mid-download). The rest live in Settings. */
