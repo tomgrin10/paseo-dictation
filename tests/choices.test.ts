@@ -118,5 +118,7 @@ describe("the cloud fallback's words (one helper, the bar and Settings)", () => 
   test("once it's done, it says which part the local model transcribed", async () => {
     const { fallbackWords } = await import("../client/choices.ts");
     assert.equal(fallbackWords({ provider: "Soniox", reason: "dropped", localFromMs: 42_000 }, { local, host: "dev-box", done: true }), "From 0:42 on, Whisper Turbo on dev-box transcribed this");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "no-answer" }, { local, host: "dev-box", done: true }), "Whisper Turbo on dev-box transcribed this (Soniox didn't answer)", "done without a start time says why, never 'is finishing'");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "cap" }, { local, host: "dev-box", done: true }), "Whisper Turbo on dev-box transcribed this (monthly cap reached)");
   });
 });

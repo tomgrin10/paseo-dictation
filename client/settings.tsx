@@ -69,7 +69,7 @@ function Row({ rec, api, where, hostLabel, theme, compact, onChange }: { rec: Re
       <Text style={{ ...t.meta, ...tabular }}>{when(rec.createdAt)} · {length(rec.seconds)}{where ? ` · on ${where}` : ""}{rec.insertedAt ? " · text used" : ""}</Text>
     </View>
     {rec.text ? <Text selectable numberOfLines={3} style={t.body}>{rec.text}</Text> : null}
-    {rec.state === "done" && rec.cloudFallback?.localFromMs !== undefined ? <Text style={t.meta}>{fallbackWords(rec.cloudFallback, { local, host: where ?? hostLabel, done: true })}</Text> : null}
+    {rec.state === "done" && rec.cloudFallback ? <Text style={t.meta}>{fallbackWords(rec.cloudFallback, { local, host: where ?? hostLabel, done: true })}</Text> : null}
     {rec.state === "failed" && rec.error ? <Text style={{ ...t.meta, color: c.statusWarning }}>{rec.error}</Text> : null}
     {error ? <Text style={{ ...t.meta, color: c.statusDanger }}>{error}</Text> : null}
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
