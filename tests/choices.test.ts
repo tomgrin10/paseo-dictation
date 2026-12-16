@@ -141,6 +141,8 @@ describe("the bar's menu: engine and language", () => {
     assert.equal(fallbackWords({ provider: "Soniox", reason: "dropped", localFromMs: 42_000 }, where), "Soniox dropped at 0:42, so Whisper Turbo on dev-box is finishing this");
     assert.equal(fallbackWords({ provider: "Soniox", reason: "cap" }, where), "Monthly cap reached, so Whisper Turbo on dev-box is transcribing");
     assert.equal(fallbackWords({ provider: "Soniox", reason: "dropped", localFromMs: 42_000 }, { ...where, done: true }), "From 0:42 on, Whisper Turbo on dev-box transcribed this");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "no-answer" }, { ...where, done: true }), "Whisper Turbo on dev-box transcribed this (Soniox didn't answer)", "done without a start time says why, never 'is finishing'");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "cap" }, { ...where, done: true }), "Whisper Turbo on dev-box transcribed this (monthly cap reached)");
     assert.equal(fallbackWords({ provider: "Soniox", reason: "no-answer" }, { local: "Whisper Turbo", host: null }), "Soniox didn't answer, so Whisper Turbo is finishing this", "no host when it runs here");
     for (const reason of ["no-answer", "dropped", "cap"] as const) {
       const short = fallbackWords({ provider: "Soniox", reason, localFromMs: 42_000 }, { ...where, short: true });

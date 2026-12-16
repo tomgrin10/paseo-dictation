@@ -180,7 +180,7 @@ export interface EngineFallback { provider: string; reason: "no-answer" | "dropp
 export function fallbackWords(fallback: EngineFallback, where: { local: string; host: string | null; short?: boolean; done?: boolean }): string {
   const at = fallback.localFromMs !== undefined ? clockWords(fallback.localFromMs) : null;
   const local = where.host ? `${where.local} on ${where.host}` : where.local;
-  if (where.done && at) return `From ${at} on, ${local} transcribed this`;
+  if (where.done) return at ? `From ${at} on, ${local} transcribed this` : `${local} transcribed this (${fallback.reason === "cap" ? "monthly cap reached" : `${fallback.provider} didn't answer`})`;
   if (where.short) {
     const short = shortName(where.local);
     if (fallback.reason === "cap") return `Cap reached; ${short} now`;
