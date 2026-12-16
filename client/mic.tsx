@@ -9,7 +9,7 @@ import { watchDeviceLine, type LineItem, type QueueApi } from "./across.ts";
 import { MergedLine } from "./merged.ts";
 import { Router, type HostApi, type Where } from "./route";
 import { canRecord, openMic } from "./capture";
-import { micButton, stackBar } from "./placement";
+import { barParts, micButton, stackBar } from "./placement";
 import { Button, IconButton, text } from "./kit";
 import { Spinner } from "./motion";
 import { Clock, Landing, LevelDot, LiveWords, Meter, Notes, QueuedRows, Shell, useLanding, type Note } from "./bar";
@@ -501,9 +501,11 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, width
     const offline = (view as SessionView & Mobile).offline;
     // Phones get two lines: what you're saying on top, the actions under your thumb (44pt each).
     const stacked = stackBar({ compact, inline, width });
+    // What gives way first when it's narrow; X and the actions never do (tests/placement.test.ts).
+    const parts = barParts({ width, compact });
     // Where it runs, unless a note already says so (the note names the host).
-    const place = where.note ? null : <Text numberOfLines={1} style={{ ...t.meta, color: c.foregroundMuted, flexShrink: 0.05, minWidth: 0 }}>{`on ${where.label}`}</Text>;
-    const line = <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 8 : 10, minHeight: stacked ? 36 : undefined, flex: stacked ? undefined : 1, minWidth: 0 }}>
+    const place = where.note || !parts.place ? null : <Text numberOfLines={1} style={{ ...t.meta, color: c.foregroundMuted, flexShrink: 0.05, minWidth: 0 }}>{`on ${where.label}`}</Text>;
+    const line = <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 8 : 10, minHeight: stacked ? 36 : undefined, flex: stacked ? undefined : 1, minWidth: 0, overflow: "hidden" }}>
       <LevelDot theme={theme} level={view.level} live={live} />
       <Meter theme={theme} levels={live ? view.levels : []} count={stacked ? 14 : bars} tone="live" fit />
       <Clock theme={theme} value={clock(view.seconds)} />
@@ -518,11 +520,11 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, width
       ? main === "send"
         ? <>
           <IconButton icon="Pencil" label="Stop and insert the text to edit" onPress={stop} theme={theme} compact={compact} />
-          <Button title="Send" icon="ArrowUp" kind="primary" small inRow compact={compact} trailing={enter === "send" ? "↵" : undefined} onPress={send} theme={theme} accessibilityLabel="Stop and send" />
+          <Button title="Send" icon="ArrowUp" kind="primary" small inRow compact={compact} trailing={parts.hint && enter === "send" ? "↵" : undefined} onPress={send} theme={theme} accessibilityLabel="Stop and send" />
         </>
         : <>
           <IconButton icon="ArrowUp" label="Stop and send" onPress={send} theme={theme} compact={compact} />
-          <Button title="Edit" icon="Pencil" kind="primary" small inRow compact={compact} trailing={enter === "edit" ? "↵" : undefined} onPress={stop} theme={theme} accessibilityLabel="Stop and insert the text to edit" />
+          <Button title="Edit" icon="Pencil" kind="primary" small inRow compact={compact} trailing={parts.hint && enter === "edit" ? "↵" : undefined} onPress={stop} theme={theme} accessibilityLabel="Stop and insert the text to edit" />
         </>
       : <Button title="Insert" icon="Pencil" kind="primary" small inRow compact={compact} onPress={stop} theme={theme} accessibilityLabel="Stop and insert the text to edit" />;
     const cancel = <IconButton icon="X" label="Cancel dictation" onPress={() => void session.cancel()} theme={theme} compact={compact} />;
@@ -531,7 +533,7 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, width
       {stacked ? null : slot}
       {stacked
         ? <View style={{ flexDirection: "row", alignItems: "center", marginLeft: -12 }}>{cancel}<View style={{ flex: 1, minWidth: 0, paddingHorizontal: 4 }}>{place}</View>{slot ?? null}{actions}</View>
-        : <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>{cancel}{actions}</View>}
+        : <View style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 }}>{cancel}{actions}</View>}
     </Shell></Landing></>;
   }
 

@@ -3,7 +3,8 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, describe, test } from "node:test";
+import { describe, test } from "node:test";
+import { fileSetup } from "./hooks.ts";
 import { createWorkerEngine, type EngineTarget } from "../server/dictation-core/engine.ts";
 import { findSherpa, resolveModel, whisperLanguage } from "../server/dictation-core/model.ts";
 
@@ -26,12 +27,11 @@ let script: string;
 const spec = (dirName = "m") => ({ id: "whisper-base", label: "Whisper Base", family: "whisper" as const, dir: dirName, files: { tokens: "t" } });
 const target = (overrides: Partial<EngineTarget> = {}): EngineTarget => ({ spec: spec(), language: "", sherpa: "/nowhere", ...overrides });
 
-before(async () => {
+fileSetup(async () => {
   dir = await mkdtemp(join(tmpdir(), "dictation-engine-"));
   script = join(dir, "fake-worker.cjs");
   await writeFile(script, FAKE);
-});
-after(async () => { await rm(dir, { recursive: true, force: true }); });
+}, async () => { await rm(dir, { recursive: true, force: true }); });
 
 describe("worker engine", () => {
   test("loads once and answers jobs in order", async () => {
@@ -429,7 +429,8 @@ const home = join(homedir(), ".paseo");
 const real = resolveModel({ home, env: {}, config: { features: { dictation: { stt: { provider: "local", model: "whisper-turbo" } } } } });
 const sherpa = findSherpa({ entry: join(homedir(), ".local/lib/node_modules/@getpaseo/cli/node_modules/@getpaseo/server/dist/server/server/plugins/plugin-process.js") });
 const sample = real.spec ? join(real.spec.dir, "test_wavs", "0.wav") : "";
-describe("real engine", { skip: !real.spec || !sherpa || !existsSync(sample) ? "Paseo's Whisper Turbo isn't installed here" : false }, () => {
+// Loading Whisper Turbo for real can take minutes on a cold machine: more than the runner's 120 s per test.
+describe("real engine", { timeout: 600_000, skip: !real.spec || !sherpa || !existsSync(sample) ? "Paseo's Whisper Turbo isn't installed here" : false }, () => {
   test("transcribes a sample clip that ships with the model", async () => {
     const engine = createWorkerEngine({ dir, target: () => ({ spec: real.spec, language: "en", sherpa }) });
     const wav = await readFile(sample);

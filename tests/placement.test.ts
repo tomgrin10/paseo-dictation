@@ -149,3 +149,45 @@ describe("New workspace: the bar has a line of its own", () => {
     assert.doesNotMatch(item, /FULL_BAR|tight|inline=/);
   });
 });
+
+describe("no bar control is ever cut off", () => {
+  // 12-16: in a chat with a "N waiting" pill left of the bar, the bar took the whole pill rail's width, so the rail
+  // scrolled and X and the pencil sat past its right edge. The bar takes only the room the other pills leave; the
+  // controls (X and the actions) never shrink; everything else gives way in a set order.
+  test("the bar gets the room the other pills leave, never the whole rail", async () => {
+    const { roomForBar, MIN_BAR } = await import("../client/rail.ts");
+    assert.equal(roomForBar({ rail: 820, others: [], gap: 8 }), 820);
+    assert.equal(roomForBar({ rail: 820, others: [96], gap: 8 }), 716, "a pill and its gap come off");
+    assert.equal(roomForBar({ rail: 400, others: [120, 90], gap: 8 }), 174 < MIN_BAR ? MIN_BAR : 174);
+    assert.ok(MIN_BAR >= 44 + 44 + 100 + 24, "two lines still fit X, the pencil and Send");
+  });
+
+  test("the rail watch measures the other pills too", async () => {
+    const web = await read("client/web.ts");
+    assert.match(body(web, "watchRailWidth"), /railRoom\(/);
+  });
+
+  test("narrow bars drop parts in a set order; X and the actions never drop", async () => {
+    const { barParts, stackBar } = await import("../client/placement.ts");
+    const wide = barParts({ width: 1200, compact: false });
+    assert.deepEqual(wide, { hint: true, place: true });
+    assert.equal(barParts({ width: 700, compact: false }).hint, false, "the Enter hint goes first");
+    assert.equal(barParts({ width: 700, compact: false }).place, true);
+    assert.equal(barParts({ width: 640, compact: false }).place, false, "then where it runs");
+    assert.equal(barParts({ width: 1200, compact: true }).hint, false, "no Enter hint on touch screens");
+    // On two lines it shares the second line with X, the chip and the actions: whole or gone, never a sliver ("o·").
+    assert.equal(barParts({ width: 300, compact: true }).place, false);
+    assert.equal(barParts({ width: 400, compact: false }).place, false);
+    assert.equal(barParts({ width: 520, compact: true }).place, true);
+    assert.equal(stackBar({ compact: false, inline: false, width: 590 }), true, "below one row's needs (chip + actions + words), two lines");
+  });
+
+  test("the controls never shrink and the rest clips inside the bar", async () => {
+    const bar = body(await read("client/mic.tsx"), "BarBody");
+    assert.match(bar, /const line = <View style=\{\{[^}]*overflow: "hidden"/, "words, meter and time clip inside their part");
+    assert.match(bar, /\{cancel\}\{actions\}<\/View>/);
+    assert.match(bar, /<View style=\{\{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 \}\}>\{cancel\}\{actions\}/, "X and the actions keep their size");
+    assert.match(bar, /barParts\(\{ width, compact \}\)/);
+    assert.match(bar, /trailing=\{parts\.hint && enter === "send"/);
+  });
+});

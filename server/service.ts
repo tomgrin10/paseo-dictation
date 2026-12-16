@@ -3,7 +3,7 @@ import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { barAction, transcribeOn as transcribeOnSchema, type BarAction, type DeviceInfo, type DictationSettings, type EngineStatusInfo, type ModelInfo, type RecordingSummary, type TranscribeOn } from "../shared/contracts.ts";
-import { CATALOG, catalogEntry, choiceLabel, handlesChoice, type CatalogEntry } from "./dictation-core/catalog.ts";
+import { CATALOG, catalogEntry, choiceLabel, handlesChoice, offeredChoices, type CatalogEntry } from "./dictation-core/catalog.ts";
 import { createDownloader, type Downloader } from "./dictation-core/download.ts";
 import { createDictationCore, RETENTION_MS, type DictationCore, type Engine, type Recording } from "./dictation-core/index.ts";
 import { createWorkerEngine, type EngineTarget, type WorkerEngine } from "./dictation-core/engine.ts";
@@ -382,7 +382,7 @@ export class DictationService {
         description: entry.description,
         bytes: entry.bytes,
         handles: entry.handles,
-        choices: entry.choices.map((item) => ({ id: item.id, label: choiceLabel(item.id), ...(item.helper ? { needs: item.helper.model } : {}), ...(item.recommended ? { recommended: true } : {}) })),
+        choices: offeredChoices(entry).map((item) => ({ id: item.id, label: choiceLabel(item.id), ...(item.helper ? { needs: item.helper.model } : {}), ...(item.recommended ? { recommended: true } : {}) })),
         ...(entry.credit ? { credit: entry.credit } : {}),
         handlesChoice: handlesChoice(entry, this.choices.language ?? choice),
         files: found?.owner ?? "none",
@@ -440,7 +440,7 @@ export class DictationService {
     if (patch.engine === "cloud" && !this.chosenProvider()) throw new Error("Save a cloud provider's key first (cloudProvider + cloudKeyFile).");
     if (typeof patch.cloudCapUsd === "number" && (!Number.isFinite(patch.cloudCapUsd) || patch.cloudCapUsd < 0 || patch.cloudCapUsd > 100_000)) throw new Error("The monthly cap is an amount of 0 or more, in US dollars.");
     if (patch.model && !catalogEntry(patch.model, this.catalog)) throw new Error(`"${patch.model}" isn't a model this plugin lists. dictation_models lists them.`);
-    if (patch.language && !this.catalog.some((entry) => entry.choices.some((item) => item.id === patch.language))) throw new Error(`"${patch.language}" isn't a language choice any model offers.`);
+    if (patch.language && !this.catalog.some((entry) => offeredChoices(entry).some((item) => item.id === patch.language))) throw new Error(`"${patch.language}" isn't a language choice any model offers.`);
     const saved = await this.settings.update({
       ...(patch.model !== undefined ? { model: patch.model ?? undefined } : {}),
       ...(patch.language !== undefined ? { language: patch.language ?? undefined } : {}),

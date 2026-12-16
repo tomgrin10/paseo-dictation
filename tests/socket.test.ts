@@ -4,9 +4,10 @@ import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { after, before, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import { createDictationCore, type DictationCore } from "../server/dictation-core/index.ts";
 import { serveSocket, type SocketServer } from "../server/dictation-core/socket.ts";
+import { fileSetup } from "./hooks.ts";
 
 let dir: string;
 let core: DictationCore;
@@ -35,7 +36,7 @@ function call(op: string, args: Record<string, unknown> = {}): Promise<any> {
   });
 }
 
-before(async () => {
+fileSetup(async () => {
   dir = await mkdtemp(join(tmpdir(), "dictation-socket-"));
   core = createDictationCore({ root: dir, engine: { transcribe: async (pcm) => `heard ${pcm.length}` } });
   server = (await serveSocket(join(dir, "engine.sock"), core, { status: async () => ({ state: "ready" }), warm: async () => { warmed++; return { ok: true, problem: null }; } }))!;
@@ -46,8 +47,7 @@ before(async () => {
     for (const wait of [...lineWaits]) if (wait.match(parsed)) { lineWaits.delete(wait); wait.resolve(parsed); }
   });
   await new Promise((resolve) => socket.once("connect", resolve));
-});
-after(async () => {
+}, async () => {
   socket.destroy();
   await server.close();
   await core.close();

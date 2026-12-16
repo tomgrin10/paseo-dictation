@@ -34,6 +34,41 @@ export interface LanguageChoice {
   helper?: { model: string; route: "non-latin" };
   /** Benchmark-backed: the choice Settings offers first, marked as recommended. */
   recommended?: boolean;
+  /** A mix's mixed-language check results. A mix is offered only when they pass (`passesMixedCheck`). */
+  checks?: MixedCheck[];
+}
+
+/**
+ * One mixed-language check of a mix: clips that switch language, scored after lowercasing and removing punctuation and
+ * niqqud. "mid-sentence": the second language's words inside a sentence of the first; "joined": one sentence in each,
+ * back to back in one recording.
+ */
+export interface MixedCheck {
+  set: "mid-sentence" | "joined";
+  clips: number;
+  /** Word error rate, %. */
+  wer: number;
+  /** The second language's words kept, %. */
+  kept: number;
+  source: string;
+}
+
+/** What a mix must reach on every set, or it isn't offered (12-16: "why is there an English+Hebrew option at all"). */
+export const MIXED_PASS = { maxWer: 25, minKept: 90, sets: ["mid-sentence", "joined"] as const };
+
+export function passesMixedCheck(checks: MixedCheck[] | undefined): boolean {
+  return MIXED_PASS.sets.every((set) => {
+    const check = checks?.find((item) => item.set === set);
+    return Boolean(check && check.wer <= MIXED_PASS.maxWer && check.kept >= MIXED_PASS.minKept);
+  });
+}
+
+/** A mix names more than one language ("he+en"); Detect is one language per part, picked by the model. */
+const isMix = (choice: LanguageChoice) => choice.id.includes("+");
+
+/** The choices Settings, the bar, the tools and the engine may use: every one but a mix without a passing check. */
+export function offeredChoices(entry: CatalogEntry): LanguageChoice[] {
+  return entry.choices.filter((choice) => !isMix(choice) || passesMixedCheck(choice.checks));
 }
 
 /** Where a model's files come from: one release archive (extracted), or files fetched one by one. */
@@ -88,14 +123,24 @@ const PARAKEET_V3_LANGUAGES = ["bg", "hr", "cs", "da", "nl", "en", "et", "fi", "
  * be told "one of these two": several languages means detect.
  */
 function whisperChoices(languages: string[]): LanguageChoice[] {
-  return [{ id: "auto", code: "", covers: languages }, HEBREW_ENGLISH, ...languages.map((code) => ({ id: code, code, covers: [code] }))];
+  return [{ id: "auto", code: "", covers: languages }, ...WHISPER_MIXES, ...languages.map((code) => ({ id: code, code, covers: [code] }))];
 }
 
 /**
- * Hebrew + English (12-15 benchmark): Whisper decodes each part, and a part whose text isn't Latin script is decoded
- * again by ivrit.ai's Hebrew model. Hebrew WER 34.8% → 21.0%, English stays 4.3%. The routing lives in the engine.
+ * Hebrew + English: Whisper decodes each part, and a part whose text isn't Latin script is decoded again by ivrit.ai's
+ * Hebrew model (the routing lives in the engine). It made Hebrew better (WER 34.8% → 21.0%) but failed the mixed check
+ * (12-15 benchmark, results/cs-* and acc-*): English words inside a Hebrew sentence were nearly all lost, and so were
+ * half of a whole English sentence after a Hebrew one. So it isn't offered.
  */
-const HEBREW_ENGLISH: LanguageChoice = { id: "he+en", code: "", covers: ["he", "en"], helper: { model: "ivrit-zipformer-he", route: "non-latin" }, recommended: true };
+export const HEBREW_ENGLISH: LanguageChoice = {
+  id: "he+en", code: "", covers: ["he", "en"], helper: { model: "ivrit-zipformer-he", route: "non-latin" },
+  checks: [
+    { set: "mid-sentence", clips: 30, wer: 63.1, kept: 3, source: "12-15 benchmark, synthetic Hebrew sentences with English terms" },
+    { set: "joined", clips: 60, wer: 56.5, kept: 53.7, source: "12-15 benchmark, FLEURS he + en clips 0.35 s apart" },
+  ],
+};
+/** Whisper's mixes, offered only where their checks pass (`offeredChoices`). */
+const WHISPER_MIXES: LanguageChoice[] = [HEBREW_ENGLISH];
 const IVRIT = "https://huggingface.co/ivrit-ai/zipformer2-66m-streaming-he/resolve/ee769a2a13b887f91572eec349458bfb0fe79e7a/sherpa-onnx";
 /** A model that detects among its languages and can't be told which one. */
 const detects = (languages: string[]): LanguageChoice[] => [{ id: "auto", code: "", covers: languages }];
@@ -150,7 +195,7 @@ export const CATALOG: CatalogEntry[] = [
 
 CATALOG.push({
   id: "ivrit-zipformer-he", label: "Hebrew (ivrit.ai)", family: "online_transducer",
-  description: "Small and fast; pairs with Whisper for Hebrew + English.",
+  description: "Hebrew only. Small and fast, and more accurate on Hebrew than Whisper.",
   files: { encoder: "encoder.int8.onnx", decoder: "decoder.int8.onnx", joiner: "joiner.int8.onnx", tokens: "tokens.txt" },
   folder: "ivrit-zipformer2-66m-streaming-he", handles: ["he"], choices: only("he"), bytes: 72_316_960,
   source: { files: [
@@ -162,7 +207,7 @@ CATALOG.push({
   credit: { name: "ivrit.ai", license: "CC BY 4.0", url: "https://huggingface.co/ivrit-ai/zipformer2-66m-streaming-he" },
 });
 
-/** The models a choice needs beside the main one (Hebrew + English needs ivrit.ai's Hebrew model). */
+/** The model a choice needs beside the main one (a mix with a `helper`). */
 export function helperOf(choice: LanguageChoice | undefined, catalog: CatalogEntry[] = CATALOG): CatalogEntry | undefined {
   return choice?.helper ? catalogEntry(choice.helper.model, catalog) : undefined;
 }
@@ -188,5 +233,6 @@ export function languageName(code: string): string {
 /** Whether a model understands every language in a choice ("auto" always fits). */
 export function handlesChoice(entry: CatalogEntry, choice: string): boolean {
   if (choice === "auto") return true;
+  if (choice.includes("+")) return offeredChoices(entry).some((item) => item.id === choice);
   return choice.split("+").every((code) => entry.handles.includes(code));
 }

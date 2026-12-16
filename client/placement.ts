@@ -40,8 +40,26 @@ export function micButton(view: Pick<SessionView, "phase" | "message">): MicButt
   }
 }
 
-/** Below this width (px) one row squeezes the time and where it runs away, so the live bar takes two lines. */
-export const NARROW_BAR = 520;
+/**
+ * Below this width (px) one row can't hold the controls, the model chip and some words (X, pencil and Send are about
+ * 230 px, the chip up to 160, the dot, meter and time 100, words 60+), so the live bar takes two lines.
+ */
+export const NARROW_BAR = 600;
+
+/** On two lines, "on <host>" shows from this width (X, the chip, the actions and the name, whole). */
+export const TWO_LINE_PLACE = 480;
+
+/**
+ * What a bar of this width shows besides its controls. X and the actions never drop and never shrink; the rest gives
+ * way in this order: the Enter hint, where it runs, then (on two lines) the chip ellipsizes, the words, the meter's
+ * bars, and the time last.
+ */
+export function barParts({ width, compact }: { width: number; compact: boolean }): { hint: boolean; place: boolean } {
+  // One row: it goes below 660. Two lines: it shares the second with X, the chip and the actions, so it shows only
+  // where it fits whole (a sliver like "o·" says nothing).
+  const twoLines = compact || width < NARROW_BAR;
+  return { hint: !compact && width >= 720, place: twoLines ? width >= TWO_LINE_PLACE : width >= 660 };
+}
 
 /**
  * Whether the live bar takes two lines (the meter, time and words; then the choices and buttons): on phones, and in

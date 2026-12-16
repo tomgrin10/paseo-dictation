@@ -1,6 +1,6 @@
 {
   "name": "paseo-dictation",
-  "version": "0.1.0-beta.5",
+  "version": "0.1.0-beta.6",
   "description": "Local dictation for Paseo that never loses a recording.",
   "type": "module",
   "license": "MIT",
@@ -37,7 +37,7 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test --experimental-strip-types tests/*.test.ts",
+    "test": "node --test --test-timeout=120000 --experimental-strip-types tests/*.test.ts",
     "verify": "npm run typecheck && npm test"
   },
   "devDependencies": {

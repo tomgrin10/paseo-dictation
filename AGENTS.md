@@ -40,6 +40,13 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   for the state it needs (`until`, `watch`) before the next step, and `failNext(n, fill)` names the audio that fails, so
   a failure never lands on an earlier recording still in line (the 12-15 macOS failure of "only inserted text older
   than 24 h is deleted"). Check new core tests with a slowed fake engine (a 30 ms wait in `transcribe`).
+- **Test files always exit.** With a name pattern that filters out every test, node starts a file's root `after` while
+  its `before` is still awaiting, so setup opened late (a socket server, a connection) outlived cleanup and the
+  process never exited (12-15: six filtered runs hung for 17 h). File-wide setup goes through `fileSetup` in
+  `tests/hooks.ts` (cleanup awaits the same setup), never bare root-level `before`/`after`. `tests/exits.test.ts` runs
+  every test file with a pattern that matches nothing and fails on one that doesn't exit cleanly within 20 s. The
+  runner gives each test 120 s (`--test-timeout` in `npm test`), so a hang fails fast; a test that truly needs longer
+  says so with its own `timeout`.
 - **RPC and subscription names pass the SDK's check.** Paseo validates every `defineRpc`/`defineSubscription` name
   (lowercase letters, digits, `.`, `_`, `-`) and refuses the whole plugin at install on a bad one
   (`dictation.queueWatch`, 2026-12-15). `tests/plugin.test.ts` loads `shared/contracts.ts` and runs each contract back
@@ -95,7 +102,7 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   Paseo home (`server/dictation-core/engine.ts`), never per agent and never a second copy per plugin. It runs
   `sherpa-onnx-node` from Paseo's own install (resolved from the plugin process's entry, `process.argv[1]`). 4 threads,
   loaded on first use, unloaded after 10 idle minutes. `PASEO_DICTATION_LAUNCH` (a command prefix) can start it in its
-  own cgroup; see README. A second model loads only as a language choice's `helper` (Hebrew + English), with the main
+  own cgroup; see README. A second model loads only as an offered language choice's `helper`, with the main
   one and in the same worker; never two main models, never one per plugin.
 - **Switching models.** Starts are serialized (`start()` in `engine.ts`). When the model or language in effect differs
   from the loaded worker's (`targetKey`), the old worker finishes the parts it was already sent, exits, and only then
@@ -105,15 +112,24 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
 - **The model list is data** (`server/dictation-core/catalog.ts`): id, label, engine family (Whisper, NeMo or zipformer
   transducers, streaming zipformer, SenseVoice, ...), files, the languages it handles, its language choices, size and
   where its files come from. A model is one or more files plus its languages. A new model is one entry; Settings, the
-  live bar and the tools list it with no other change. A language choice is `auto` (detect), one code (`he`), or a mix
-  (`he+en`) only where a benchmark backs it. Hebrew + English (12-15 benchmark: Hebrew WER 34.8% → 21.0%, English stays
-  4.3%) is Whisper plus a `helper` choice: ivrit.ai's Hebrew zipformer (72 MB, CC BY 4.0, credited wherever it's offered)
-  re-decodes the parts Whisper's routing sends it (`route`, measured and owned by the routing engine, never the UI).
-  Until the helper is downloaded, Whisper runs alone, detecting (`helperMissing`), so the mic never breaks; picking the
-  choice plans the helper's download (Settings: the size and a Download button; tools: a planId). Whisper can only force one code or detect among all its
-  languages. A model's `defaultChoice` is set only from benchmark data (the mixed Hebrew + English table), never by
-  guess; `tests/models.test.ts` checks there's none until then.
-- **Hebrew + English routing** (worker, `routeToHelper` in `server/dictation-core/worker-source.ts`). Whisper decodes
+  live bar and the tools list it with no other change. A language choice is `auto` (detect one language per part), one
+  code (`he`), or a mix (`he+en`). A mix carries a `helper` (a second model that re-decodes some parts, credited
+  wherever it's offered; until it's downloaded the main model runs alone, detecting, via `helperMissing`, and picking
+  the choice plans its download) and the `checks` that let it be offered (below). Whisper can only force one code or
+  detect among all its languages. A model's `defaultChoice` is set only from benchmark data, never by guess;
+  `tests/models.test.ts` checks there's none until then.
+- **Language options come from verified capabilities** (Tom, 12-16: "why is there an English+Hebrew option at all if
+  it's not actually feasable"). A choice that names more than one language is offered only when its `checks` pass
+  `MIXED_PASS` on both sets (mid-sentence switches and whole sentences back to back: WER <= 25%, the second
+  language's words kept >= 90%). `offeredChoices` in `catalog.ts` is the one filter: Settings, the live bar, the tools,
+  `setDictationSettings` and `pickChoice` see only what it returns, so a mix without passing numbers never shows,
+  can't be set, and never runs. Hebrew + English (Whisper + ivrit.ai's zipformer) failed (12-15 benchmark: mid-sentence
+  WER 63.1%, 3% of English terms kept; joined WER 56.5%, 53.7% kept), so no local model offers it; its numbers stay
+  in `HEBREW_ENGLISH`. A saved retired mix detects (forcing one of its languages garbles the other) and says so in
+  plain words. Tests: "every option that names more than one language carries a passing mixed-language check" and
+  the ones next to it in `tests/models.test.ts`. A new mix, or a new engine's, comes with its own numbers.
+- **Hebrew + English routing** (not offered: it failed the mixed check above; the worker keeps it for a mix that
+  passes) (worker, `routeToHelper` in `server/dictation-core/worker-source.ts`). Whisper decodes
   every part first. A part whose text has letters but no Latin word (two or more letters) is decoded again by the
   helper and the helper's text is used; any English word keeps Whisper's text. Measured 12-15 against "Latin share
   <= 50%" and "Hebrew share > X" on FLEURS he/en, 60 mixed clips and 30 synthetic mid-sentence clips: same English and
@@ -303,6 +319,14 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   composer with no such surface (a draft agent tab) gets the button's states only. The watch subscription is mounted
   by `MicItem` too, so text arrives with no bar on screen. A new composer context in Paseo gets a row in `LIVE_BAR`;
   `tests/placement.test.ts` holds this.
+- **No bar control is ever cut off or pushed out, at any width** (phone 360, a ~400 px panel, a chat with pills
+  beside the bar, 1440, 2560). Paseo's composer pills sit in a scrolling track whose items are content-sized, so the
+  bar takes only the room the other pills leave (`railRoom` in `client/rail.ts`, watched by `watchRailWidth`; 12-16: beside a
+  "N waiting" pill a rail-wide bar scrolled X and the pencil past the edge). X and the actions keep their size
+  (`flexShrink: 0`); everything else clips inside its own part and gives way in a set order (`barParts`): the Enter
+  hint, where it runs, then two lines below `NARROW_BAR`, where the chip ellipsizes, then the words, the meter's bars,
+  and the time last. Cancel and Send/Edit never drop. Tests: "no bar control is ever cut off" in
+  `tests/placement.test.ts` and `tests/rail.test.ts`; renders check it beside a pill at every width.
 - **New workspace: the bar has a line of its own**, last among the setup fields, right above the box, at every width
   (ruling 12-16). Paseo has no slot there, so the item wraps the fields' row and takes a whole line (stacked fields:
   it only moves last), through `ownSetupLine` (`client/web.ts`, logic in `client/setup-line.ts`), only while it shows
