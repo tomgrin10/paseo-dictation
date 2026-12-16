@@ -283,7 +283,7 @@ export class DictationService {
       line: this.core.queue(),
       root: this.root,
       socket: this.socket?.path ?? null,
-      cloud: this.cloudEngine()?.label ?? null,
+      ...(this.providers.length ? { cloud: this.cloudEngine()?.label ?? null } : {}),
     };
   }
 
@@ -328,11 +328,14 @@ export class DictationService {
         ...(resolved.helper ? { helper: resolved.helper.label } : {}),
       },
       models,
-      cloud: {
-        providers: this.providers.map((provider) => ({ id: provider.id, label: provider.label })),
-        provider: this.choices.cloudProvider ?? null,
-        hasKey: this.choices.cloudProvider ? this.keys.has(this.choices.cloudProvider) : false,
-      },
+      // Built from the registered providers: none, and there's no cloud anything (no key field, no tool words).
+      ...(this.providers.length ? {
+        cloud: {
+          providers: this.providers.map((provider) => ({ id: provider.id, label: provider.label })),
+          provider: this.choices.cloudProvider ?? null,
+          hasKey: this.choices.cloudProvider ? this.keys.has(this.choices.cloudProvider) : false,
+        },
+      } : {}),
     };
   }
 

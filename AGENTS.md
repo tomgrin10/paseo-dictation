@@ -56,7 +56,10 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
 - **The cloud engine** (`server/dictation-core/cloud.ts`, provider-neutral). A provider is an adapter
   (`CloudProvider`: `open()` → `write`/`end`/`close`, `onText` with final + partial text, `onError`) listed in
   `server/cloud-providers.ts`; none ships until Tom picks one (Q299), and each one gets its own `NETWORK_EXCEPTIONS`
-  row. With a provider chosen and its key saved it's the default engine: the core opens a stream at `start()`, feeds it
+  row. **No provider, no cloud anywhere**: everything a person or agent sees is built from the registered providers.
+  With none, settings and status carry no `cloud`, Settings has no key row (`cloudKeyProvider`), `dictation_settings`
+  offers no cloud fields or words (a stray one hears "No cloud speech provider is available yet"), and the bar never
+  gets a note. "no adapter, no cloud anywhere" in `tests/cloud-service.test.ts` holds this. With a provider chosen and its key saved it's the default engine: the core opens a stream at `start()`, feeds it
   the audio in order with no gaps (live frames from `dictation.stream`, then the saved parts fill any gap), shows its
   text live, and on `end()` marks the parts done without the local model. **Never lose audio** still holds: parts are
   saved first, and on any trouble (refused, dropped, no final text within `END_TIMEOUT_MS` after the last audio, a

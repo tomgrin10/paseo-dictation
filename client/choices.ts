@@ -112,3 +112,13 @@ export function transcribeOnRow(input: { desktopPlatform: string | null; hostIsT
         : `${title} when its Dictation has a model ready, otherwise ${input.hostLabel}.${missing}`,
   };
 }
+
+/**
+ * The provider the cloud key row is for, or null for no row at all. Built from the registered providers: with none,
+ * settings carry no `cloud` and nothing about a cloud shows (AGENTS.md "The cloud engine").
+ */
+export function cloudKeyProvider(settings: DictationSettings | undefined): { id: string; label: string } | null {
+  const cloud = settings?.cloud;
+  if (!cloud?.providers.length) return null;
+  return cloud.providers.find((item) => item.id === cloud.provider) ?? cloud.providers[0]!;
+}

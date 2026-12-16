@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Text, TextInput, View } from "react-native";
 import { Button, text } from "./kit";
 import { useDictationSettings } from "./models";
+import { cloudKeyProvider } from "./choices";
 import type { Theme } from "./theme";
 
 export function CloudKeyRow({ theme, compact, hostLabel }: { theme: Theme; compact: boolean; hostLabel: string }) {
@@ -13,8 +14,8 @@ export function CloudKeyRow({ theme, compact, hostLabel }: { theme: Theme; compa
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const cloud = api.data?.cloud;
-  if (!cloud || cloud.providers.length === 0) return null;
-  const provider = cloud.providers.find((item) => item.id === cloud.provider) ?? cloud.providers[0]!;
+  const provider = cloudKeyProvider(api.data);
+  if (!cloud || !provider) return null;
   const c = theme.colors;
   const t = text(c);
   const act = (call: () => Promise<void>) => {

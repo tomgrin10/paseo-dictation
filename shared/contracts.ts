@@ -208,8 +208,11 @@ export const dictationSettings = z.object({
     helper: z.string().optional(),
   }),
   models: z.array(modelInfo),
-  /** The cloud engine (opt-in): the providers this plugin has, the chosen one, and whether its key is saved. Never the key. */
-  cloud: z.object({ providers: z.array(z.object({ id: z.string(), label: z.string() })), provider: z.string().nullable(), hasKey: z.boolean() }),
+  /**
+   * The cloud engine (opt-in): the providers this plugin has, the chosen one, and whether its key is saved. Never the
+   * key. Absent when no provider is registered: then nothing about a cloud shows anywhere (AGENTS.md).
+   */
+  cloud: z.object({ providers: z.array(z.object({ id: z.string(), label: z.string() })).min(1), provider: z.string().nullable(), hasKey: z.boolean() }).optional(),
 });
 export type DictationSettings = z.infer<typeof dictationSettings>;
 export const settingsGetRpc = defineRpc({ name: "dictation.settings.get", input: z.object({}), output: dictationSettings });

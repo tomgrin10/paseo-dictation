@@ -127,3 +127,44 @@ describe("the cloud providers", () => {
     assert.deepEqual(cloudProviders({ PASEO_DICTATION_FAKE_CLOUD: "yes" }), []);
   });
 });
+
+describe("no adapter, no cloud anywhere (ships dark)", () => {
+  test("settings, status, the tools and Settings' row show nothing about a cloud; a stray cloud field hears why", async () => {
+    const dark = new DictationService({ home: await mkdtemp(join(tmpdir(), "dictation-dark-")), serveSocket: false, providers: [], engine: { transcribe: async (pcm) => `local${pcm[0]}` } });
+    await dark.start();
+    try {
+      const settings = dark.dictationSettings();
+      assert.equal("cloud" in settings, false);
+      assert.equal("cloud" in (await dark.status()), false);
+      const { cloudKeyProvider } = await import("../client/choices.ts");
+      assert.equal(cloudKeyProvider(settings), null, "no key row in Settings");
+      const tools = dictationTools(dark);
+      for (const candidate of tools) {
+        const shape = JSON.stringify({ description: candidate.description, input: Object.keys((candidate as unknown as { input: { shape: object } }).input.shape ?? {}) });
+        assert.doesNotMatch(shape, /cloud/i, `${candidate.name} mentions a cloud`);
+      }
+      const settingsTool = tools.find((candidate) => candidate.name === "dictation_settings") as unknown as Run;
+      const result = await settingsTool.execute({});
+      assert.doesNotMatch(JSON.stringify(result), /cloud/i);
+      await assert.rejects(settingsTool.execute({ cloudProvider: "fake", cloudKeyFile: "/nowhere.key" }), /No cloud speech provider is available yet/);
+      // The bar: a recording runs locally with no note.
+      const rec = await dark.core.start({ id: "dark-rec-1" });
+      await dark.core.addChunk(rec.id, 0, new Uint8Array(3200).fill(4));
+      await dark.core.finish(rec.id, 1);
+      await until(() => dark.core.get(rec.id)!.state === "done", "done");
+      assert.equal(dark.core.get(rec.id)!.text, "local4");
+      assert.doesNotMatch(JSON.stringify(dark.list()), /cloud|note/i);
+    } finally {
+      await dark.stop();
+    }
+  });
+
+  test("with a provider registered, the same places offer it", async () => {
+    const settings = service.dictationSettings();
+    const { cloudKeyProvider } = await import("../client/choices.ts");
+    assert.deepEqual(cloudKeyProvider(settings), { id: "fake", label: "Invented Cloud" });
+    const settingsTool = dictationTools(service).find((candidate) => candidate.name === "dictation_settings") as unknown as { description: string; input: { shape: object } };
+    assert.match(settingsTool.description, /cloud engine/i);
+    assert.ok("cloudKeyFile" in settingsTool.input.shape);
+  });
+});
