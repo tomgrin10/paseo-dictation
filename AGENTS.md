@@ -64,6 +64,7 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   text live, and on `end()` marks the parts done without the local model. **Never lose audio** still holds: parts are
   saved first, and on any trouble (refused, dropped, no final text within `END_TIMEOUT_MS` after the last audio, a
   restart) the saved parts go to the local model with `FALLBACK_NOTE`, the only words the bar says about the cloud.
+  Every bar note fits one phone line (`NOTE_MAX`, 33 characters; longer ones were cut off mid-word in the 12-16 renders).
   Slow is never failed. Retry is always local. The endpoint (Use for Paseo's dictation) and the socket go through the
   same core, so they use it too. **The key** lives in `<PASEO_HOME>/dictation/cloud/<provider>.key` (0600, folder
   0700, `server/cloud-keys.ts`), is read only to open a stream, and is never in settings, status, RPC output, the audit

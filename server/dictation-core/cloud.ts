@@ -48,4 +48,6 @@ export interface LiveEngine {
 
 export const END_TIMEOUT_MS = 15_000;
 /** The only words the bar shows about the cloud engine, and only when it falls back. */
-export const FALLBACK_NOTE = "The cloud engine didn't answer, so the local model is transcribing it.";
+/** The bar shows a note on one line; on a phone that's about 33 characters, so every note fits in NOTE_MAX. */
+export const NOTE_MAX = 33;
+export const FALLBACK_NOTE = "Cloud didn't answer; local now";

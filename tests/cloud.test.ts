@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
-import { FALLBACK_NOTE, type LiveEngine } from "../server/dictation-core/cloud.ts";
+import { FALLBACK_NOTE, NOTE_MAX, type LiveEngine } from "../server/dictation-core/cloud.ts";
 import { fakeCloud, type FakeCloud } from "../server/dictation-core/fake-cloud.ts";
 import { createDictationCore, type DictationCore, type DictationEvent, type Engine } from "../server/dictation-core/index.ts";
 
@@ -95,6 +95,7 @@ describe("the cloud engine", () => {
     await until(() => core.get(rec.id)!.state === "done", "done");
     assert.equal(core.get(rec.id)!.text, "local1 local2");
     assert.equal(core.get(rec.id)!.note, FALLBACK_NOTE);
+    assert.ok(FALLBACK_NOTE.length <= NOTE_MAX, "the bar's note fits one line on a phone");
     assert.ok(events.some((event) => event.note === FALLBACK_NOTE), "the bar hears about it");
     assert.ok(cloud.opened[0]!.closed, "the stream is closed");
   });
