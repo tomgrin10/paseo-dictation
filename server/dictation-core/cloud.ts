@@ -61,11 +61,10 @@ export interface CloudProvider {
   rate?: { usdPerHour: number; source: string };
   open(options: CloudStreamOptions): Promise<CloudStream>;
   /**
-   * Rolled out in stages, all stored and live (no restart): with no key nothing about it shows to a person (agents
-   * can still save a key from a file); with a key it runs only when picked (`engine: "cloud"`); `cloudDefault` makes
-   * it the default. Not staged: the default as soon as its key is saved.
+   * Nothing about it shows to a person until its key is saved (agents can still save a key from a file). Saving the key
+   * is the opt-in: from then on it's the default engine, like any provider (orchestrator 12-16).
    */
-  staged?: boolean;
+  hiddenWithoutKey?: boolean;
   /**
    * A no-audio call to check a key: "Key works." or the provider's own words, never the key. `refused`: the provider
    * said the key is wrong (it isn't saved); a check that couldn't reach the provider saves the key and says so.

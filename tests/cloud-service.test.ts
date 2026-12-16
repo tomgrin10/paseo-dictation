@@ -125,7 +125,7 @@ describe("the cloud providers", () => {
     assert.deepEqual(cloudProviders({}).map((provider) => provider.id), ["soniox"]);
     assert.deepEqual(cloudProviders({ PASEO_DICTATION_FAKE_CLOUD: "1" }).map((provider) => provider.id), ["soniox", "fake"]);
     assert.deepEqual(cloudProviders({ PASEO_DICTATION_FAKE_CLOUD: "yes" }).map((provider) => provider.id), ["soniox"]);
-    assert.equal(cloudProviders({ PASEO_DICTATION_FAKE_CLOUD: "staged" })[1]!.staged, true);
+    assert.equal(cloudProviders({ PASEO_DICTATION_FAKE_CLOUD: "staged" })[1]!.hiddenWithoutKey, true);
   });
 });
 
@@ -171,15 +171,15 @@ describe("no adapter, no cloud anywhere (ships dark)", () => {
 });
 
 describe("Soniox in the service", () => {
-  test("Soniox is always registered and staged; the stand-in only with PASEO_DICTATION_FAKE_CLOUD", async () => {
+  test("Soniox is always registered and hidden until a key is saved; the stand-in only with PASEO_DICTATION_FAKE_CLOUD", async () => {
     const { cloudProviders } = await import("../server/cloud-providers.ts");
-    assert.deepEqual(cloudProviders({}).map((provider) => [provider.id, provider.staged ?? false]), [["soniox", true]]);
+    assert.deepEqual(cloudProviders({}).map((provider) => [provider.id, provider.hiddenWithoutKey ?? false]), [["soniox", true]]);
     assert.deepEqual(cloudProviders({ PASEO_DICTATION_FAKE_CLOUD: "1" }).map((provider) => provider.id), ["soniox", "fake"]);
   });
 
-  test("staged, stage 1: no key, nothing cloud shows to a person; the tool still takes a key file (agent parity)", async () => {
+  test("no key, nothing cloud shows to a person; the tool still takes a key file (agent parity)", async () => {
     await service.stop();
-    cloud = Object.assign(fakeCloud(), { staged: true });
+    cloud = Object.assign(fakeCloud(), { hiddenWithoutKey: true });
     service = make();
     await service.start();
     assert.equal("cloud" in service.dictationSettings(), false);
@@ -193,50 +193,42 @@ describe("Soniox in the service", () => {
     assert.equal(service.dictationSettings().cloud!.hasKey, true);
   });
 
-  test("staged, stage 2: with a key it runs only when picked (never by default); stage 3: one setting makes it the default", async () => {
+  // Orchestrator 12-16: saving the key is the opt-in. No "make default" step, no pick-only stage.
+  test("a saved key makes it the default: Auto runs it, the local engine is one pick that sticks, Auto hands it back", async () => {
     await service.stop();
-    cloud = Object.assign(fakeCloud(), { staged: true });
+    cloud = Object.assign(fakeCloud(), { hiddenWithoutKey: true });
     service = make();
     await service.start();
-    await service.setCloudKey("fake", KEY, "settings");
     let n = 0;
     const go = async () => {
-      const rec = await service.core.start({ id: `staged-${++n}` });
+      const rec = await service.core.start({ id: `default-${++n}` });
       await service.core.addChunk(rec.id, 0, new Uint8Array(3200).fill(1));
       await service.core.finish(rec.id, 1);
       await until(() => service.core.get(rec.id)!.state === "done", "done");
       return service.core.get(rec.id)!.text;
     };
-    // Stage 2: saved, not the default. Settings shows it (to pick); status says local, so Auto never routes for it.
-    let settings = service.dictationSettings();
-    assert.deepEqual([settings.cloud!.engine, settings.cloud!.isDefault, settings.cloud!.active], [null, false, false]);
-    assert.equal((await service.status()).cloud, null);
-    assert.equal(await go(), "local1");
-    assert.equal(cloud.opened.length, 0);
-    settings = await service.setDictationSettings({ engine: "cloud" });
-    assert.equal(settings.cloud!.active, true);
-    assert.equal((await service.status()).cloud, "Invented Cloud");
-    assert.equal(await go(), "kettle", "picked: the cloud engine");
-    await service.setDictationSettings({ engine: null });
-    assert.equal(await go(), "local1", "the pick undone: local again");
-    // Stage 3: the numbers are OK'd; one stored setting makes it the default, live (no restart).
-    settings = await service.setDictationSettings({ cloudDefault: true });
-    assert.deepEqual([settings.cloud!.engine, settings.cloud!.isDefault, settings.cloud!.active], [null, true, true]);
-    assert.equal(await go(), "kettle");
-    await service.setDictationSettings({ engine: "local" });
-    assert.equal(await go(), "local1", "a person can still pick the local model");
-    // Auto (model "auto" or null) hands both picks back: the default runs again.
-    assert.equal((await service.setDictationSettings({ model: "auto" })).cloud!.engine, null);
-    assert.equal(await go(), "kettle");
-    // The tool sets both (agent parity).
-    const result = await tool("dictation_settings").execute({ engine: "cloud", cloudDefault: false });
-    assert.match(result.text, /Cloud engine: Invented Cloud .*picked/);
-  });
-
-  test("a provider that isn't staged (the stand-in) is the default once its key is saved, as in #35", async () => {
+    assert.equal(await go(), "local1", "no key: nothing changes");
     await service.setCloudKey("fake", KEY, "settings");
-    const settings = service.dictationSettings();
-    assert.deepEqual([settings.cloud!.isDefault, settings.cloud!.active], [true, true]);
+    let settings = service.dictationSettings();
+    assert.deepEqual([settings.cloud!.engine, settings.cloud!.isDefault, settings.cloud!.active], [null, true, true]);
+    assert.equal((await service.status()).cloud, "Invented Cloud");
+    assert.equal(await go(), "kettle", "keyed: the default");
+    // The bar menu's local engine by name is a model pick: it means the local engine, and it's stored.
+    const local = settings.models[0]!.id;
+    settings = await service.setDictationSettings({ model: local });
+    assert.deepEqual([settings.cloud!.engine, settings.cloud!.active], ["local", false]);
+    assert.equal(await go(), "local1");
+    await service.stop();
+    service = make();
+    await service.start();
+    assert.equal(service.dictationSettings().cloud!.engine, "local", "it sticks across a restart");
+    assert.equal(await go(), "local1");
+    // Auto hands both picks back: the cloud engine again.
+    assert.equal((await service.setDictationSettings({ model: "auto" })).cloud!.active, true);
+    assert.equal(await go(), "kettle");
+    // There's no default step left to set.
+    const input = (dictationTools(service).find((item) => item.name === "dictation_settings") as unknown as { input: { shape: object } }).input;
+    assert.ok(!("cloudDefault" in input.shape), "no cloudDefault field");
   });
 
   test("saving a key checks it first: a refused key isn't saved, and neither answer repeats the key", async () => {

@@ -1,0 +1,1 @@
+- **A saved Soniox key makes Soniox the default.** Saving the key is the opt-in, and nothing changes without one. The bar's menu reads "Auto, now Soniox". Picking the local engine by name in that menu switches back, and it stays that way until you pick Auto. The separate "Make Soniox the default" step is gone.

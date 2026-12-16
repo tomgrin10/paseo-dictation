@@ -63,7 +63,7 @@ function cloudWords(cloud: NonNullable<DictationSettings["cloud"]>): string {
   if (chosen && cloud.hasKey) {
     const use = cloud.engine === "local" ? "not in use: the local model is picked (engine local)"
       : cloud.engine === "cloud" ? "in use: picked (engine cloud)"
-      : cloud.isDefault ? "in use: the default" : "not in use: not the default yet (set engine cloud to use it, or cloudDefault true to make it the default)";
+      : "in use: the default (a saved key makes it the default; model \"auto\" goes back to it after a local pick)";
     return `${chosen.label} (key saved, not shown); ${use}; the local model takes over when it doesn't answer`;
   }
   return `none (providers: ${cloud.providers.map((provider) => provider.id).join(", ")}; set one with cloudProvider and cloudKeyFile)`;
@@ -86,10 +86,9 @@ export function dictationTools(service: DictationService, now: () => number = Da
     cloudTerms: z.array(z.string().max(100)).max(200).nullable().optional().describe("Words and names the cloud engine should know (its context). Only what the user lists; null clears"),
     cloudCapUsd: z.number().min(0).nullable().optional().describe("Monthly cloud spend cap in US dollars; at it the local model transcribes. null turns it off (the default)"),
     engine: z.enum(["cloud", "local"]).nullable().optional().describe("Pick the engine: cloud (needs a saved key) or local; null goes back to the default"),
-    cloudDefault: z.boolean().optional().describe("Makes the saved cloud provider the default engine. Only once the user approved it"),
   });
   // Same shape at run time (the cloud fields are simply absent); passthrough so a stray cloud field gets a clear answer.
-  const settingsInput = cloud ? withCloud : (withCloud.omit({ cloudProvider: true, cloudKeyFile: true, cloudKeyClear: true, cloudTerms: true, cloudCapUsd: true, engine: true, cloudDefault: true }).passthrough() as unknown as typeof withCloud);
+  const settingsInput = cloud ? withCloud : (withCloud.omit({ cloudProvider: true, cloudKeyFile: true, cloudKeyClear: true, cloudTerms: true, cloudCapUsd: true, engine: true }).passthrough() as unknown as typeof withCloud);
   // Download and delete plan first, then act only when called again with the plan's id (as dictation_use_for_paseo).
   const plans = new Map<string, { action: "download" | "delete"; id: string; at: number }>();
   const planned = (action: "download" | "delete", model: string) => {
@@ -204,12 +203,12 @@ export function dictationTools(service: DictationService, now: () => number = Da
     defineAgentTool({
       name: "dictation_settings",
       title: "Change dictation's model, language or buttons",
-      description: `Changes what Settings → Dictation and the live bar's menu change: the model ("auto" lets the plugin choose, as the menu's Auto), the language choice ("auto" detects; a code like "he" or "en" forces one; each model offers its own, see dictation_models), which button is the main one (send or edit), what Enter does while recording, and whether Settings shows the models under "More models" (moreModels). null puts a model or language back to Paseo's dictation setting (for the model, the same as "auto"). Change only what the user asks for. A model switch finishes parts already in progress on the old model, unloads it, then loads the new one.${cloud ? " The cloud engine (only when the user asks): cloudProvider plus cloudKeyFile (a path; the key is read on this host, saved 0600 and never shown) makes it the default engine, with the local model as its fallback; cloudKeyClear deletes the key; cloudTerms lists words it should know; cloudCapUsd sets a monthly spend cap (off by default); engine picks cloud or local; cloudDefault makes the cloud engine the default (only when the user approved it)." : ""}`,
+      description: `Changes what Settings → Dictation and the live bar's menu change: the model ("auto" lets the plugin choose, as the menu's Auto), the language choice ("auto" detects; a code like "he" or "en" forces one; each model offers its own, see dictation_models), which button is the main one (send or edit), what Enter does while recording, and whether Settings shows the models under "More models" (moreModels). null puts a model or language back to Paseo's dictation setting (for the model, the same as "auto"). Change only what the user asks for. A model switch finishes parts already in progress on the old model, unloads it, then loads the new one.${cloud ? " The cloud engine (only when the user asks): cloudProvider plus cloudKeyFile (a path; the key is read on this host, saved 0600 and never shown) makes it the default engine, with the local model as its fallback; cloudKeyClear deletes the key; cloudTerms lists words it should know; cloudCapUsd sets a monthly spend cap (off by default); engine picks cloud or local. A saved key makes the cloud engine the default; a model picked by name means the local engine until model \"auto\"." : ""}`,
       input: settingsInput,
       async execute({ cloudProvider, cloudKeyFile, cloudKeyClear, ...patch }, context) {
         const by = `agent ${context?.agent?.id ?? "unknown"}`;
         // Without a registered provider the fields aren't offered; an agent that sends them anyway hears why.
-        if (!cloud && (cloudProvider !== undefined || cloudKeyFile !== undefined || cloudKeyClear !== undefined || "cloudTerms" in patch || "cloudCapUsd" in patch || "engine" in patch || "cloudDefault" in patch)) throw new Error("No cloud speech provider is available yet; dictation runs on the local model.");
+        if (!cloud && (cloudProvider !== undefined || cloudKeyFile !== undefined || cloudKeyClear !== undefined || "cloudTerms" in patch || "cloudCapUsd" in patch || "engine" in patch)) throw new Error("No cloud speech provider is available yet; dictation runs on the local model.");
         if (cloudKeyFile !== undefined || cloudKeyClear) {
           if (!cloudProvider) throw new Error("Name the provider with cloudProvider (dictation_settings lists them under Cloud engine).");
           await service.setCloudKey(cloudProvider, cloudKeyClear ? null : await readKeyFile(cloudKeyFile!), by);

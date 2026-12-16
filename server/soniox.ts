@@ -17,6 +17,14 @@ export const SONIOX = {
   rate: { usdPerHour: 0.12, source: "soniox.com/pricing, read 2026-12-16" },
   /** Language choices: detect (hinting Hebrew and English), or one language. */
   languages: ["auto", "he", "en"],
+  /**
+   * The mixed Hebrew + English check (12-16, detect with he + en hints, the 12-15 sets and scorer). Kept as data only:
+   * a saved key makes Soniox the default whatever these say (orchestrator 12-16); they don't pass `MIXED_PASS`.
+   */
+  checks: [
+    { set: "mid-sentence", clips: 30, wer: 53.9, kept: 18.2, source: "12-16 check, synthetic Hebrew sentences with English terms" },
+    { set: "joined", clips: 60, wer: 16.5, kept: 84.5, source: "12-16 check, FLEURS he + en clips 0.35 s apart" },
+  ],
 } as const;
 
 /** Soniox closes a stream after 20 s with no message; a ping every 5 s of quiet keeps it (pauses only). */
@@ -284,5 +292,5 @@ export function sonioxProvider(options: SonioxOptions = {}): CloudProvider & { c
     });
   }
 
-  return { id: SONIOX.id, label: SONIOX.label, languages: [...SONIOX.languages], rate: SONIOX.rate, staged: true, open, check };
+  return { id: SONIOX.id, label: SONIOX.label, languages: [...SONIOX.languages], rate: SONIOX.rate, hiddenWithoutKey: true, open, check };
 }
