@@ -102,6 +102,11 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   then cuts at the quietest window of the next 0.5 s, so a word's fading end stays with the word. Cut at the first quiet
   window, the next part held a scrap of the fade: not silent enough for `isSilent`, and Whisper made up text for it
   ("Thank you.", "… … …"). Tests: "a word's fading end stays with the word" in `tests/audio.test.ts`.
+- **Whisper repeat loops are cut to one copy.** Whisper sometimes repeats a phrase until its token cap ("תודה רבה.
+  תודה רבה. …"), most often when the language is forced and the speech is in another one (19 of 100 FLEURS parts
+  forced to Hebrew, 1 of 260 on auto). The worker keeps one copy of a phrase of up to 8 words repeated 4+ times in a row
+  and drops a cut-off copy at the end (`dropRepeatLoops`); 3 repeats ("no, no, no") are speech and stay. Tests:
+  "whisper repeat loops" in `tests/engine.test.ts`.
 - **Whisper text never ends in dots on their own.** Whisper fills silence with standalone dots ("The end. … … …"),
   and every Whisper part ends in silence (`padForWhisper`). The worker drops dots standing alone at the very end
   (`dropTrailingDots`); dots attached to a word or inside the text are the speaker's and stay. Any new Whisper decode
@@ -215,9 +220,12 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   Enter does while recording; the accessible names stay "Stop and send" and "Stop and insert the text to edit". Settings lists the models you can use now
   first and folds the rest under one More models row (`splitModels` in `client/choices.ts`; open or closed is
   `moreModels` in settings.json, settable by `dictation_settings`).
-- **`DictationSession.apply` takes the same event more than once.** Several watches can be mounted for one recording
-  (the mic button's and the bar's), so every event arrives once per watch. Each state change must be safe to repeat:
-  while Send is delivering, further copies are ignored (`delivering`), or the text would also land in the box.
+- **One watch per recording per window.** The mic button and the bar both mount `SharedWatch`; they share a lease
+  (`client/watch.ts`, `Shared.watches`) and only the holder subscribes. Never render `<Watch>` anywhere else
+  (`tests/watch.test.ts`). A new holder resubscribes, and the server pushes the current state on subscribe.
+- **`DictationSession.apply` stays safe to repeat** all the same (a resubscribe replays the current state): every state
+  change must survive the same event twice. While Send is delivering, further copies are ignored (`delivering`), or
+  the text would also land in the box.
 - **The live bar moves only with data.** The meter is the mic's real levels (`client/wave.ts`), the fill is parts done
   over parts sent; nothing loops on its own, and the meter freezes when the mic stops. Reduced motion stills the glow and
   the landing. A landing runs on a phase change only (`useLanding` keys on `phase`): an idle view changes often, and an

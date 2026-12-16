@@ -62,6 +62,30 @@ function textFromByteTokens(text) {
   }
   return new TextDecoder().decode(Uint8Array.from(bytes));
 }
+// Whisper sometimes gets stuck repeating a phrase until its token cap ("תודה רבה. תודה רבה. …"), most often when the
+// language is forced and the speech is in another one. A phrase of up to 8 words repeated 4+ times in a row is kept
+// once, and a cut-off copy at the very end is dropped; speech that repeats a few times ("no, no, no") stays.
+function dropRepeatLoops(text) {
+  const lead = text.match(/^\s*/)[0];
+  const words = text.trim().split(/\s+/);
+  const same = (a, b, n) => { for (let j = 0; j < n; j++) if (words[a + j] !== words[b + j]) return false; return true; };
+  const out = [];
+  for (let i = 0; i < words.length;) {
+    let skip = 0;
+    for (let n = 1; n <= 8 && !skip; n++) {
+      let k = 1;
+      while (i + (k + 1) * n <= words.length && same(i, i + k * n, n)) k++;
+      if (k < 4) continue;
+      out.push(...words.slice(i, i + n));
+      skip = k * n;
+      // A loop cut off by the token cap ends in part of the phrase ("… תודה רבה. תודה"): that goes too.
+      const rest = words.length - (i + skip);
+      if (rest > 0 && rest <= n && words.slice(i + skip).every((word, j) => (j === rest - 1 ? words[i + j].startsWith(word) : word === words[i + j]))) skip += rest;
+    }
+    if (skip) i += skip; else out.push(words[i++]);
+  }
+  return out.length === words.length ? text : lead + out.join(" ");
+}
 // Whisper fills silence with standalone dots ("The end. … … …"), and every Whisper part ends in silence (padForWhisper).
 // Dots on their own at the very end are dropped; dots attached to a word ("I don't know…") or inside the text stay.
 function dropTrailingDots(text) {
@@ -111,7 +135,7 @@ function load(sherpa, spec) {
     stream.acceptWaveform({ sampleRate: 16000, samples: whisper ? padForWhisper(samples) : samples });
     recognizer.decode(stream);
     const text = resultText(recognizer.getResult(stream));
-    return whisper ? dropTrailingDots(textFromByteTokens(text)) : text;
+    return whisper ? dropTrailingDots(dropRepeatLoops(textFromByteTokens(text))) : text;
   };
 }
 function resultText(result) {

@@ -19,6 +19,7 @@ import { DictationSession, randomId, type SendResult, type SessionView } from ".
 import { clock, joinPrompt } from "./text";
 import { withAlpha, type Theme } from "./theme";
 import { BarChoices, ModelChip, useDictationSettings } from "./models";
+import { WatchLeases, type Lease } from "./watch";
 import { canSaveFiles, captureEnter, desktopHost, downloadFile, insertNearBox, mirror, paneHasAttachments, TOOLBAR_MIC, watchRailWidth, watchToolbarMic, whenOnline, whenPageHides } from "./web";
 
 export const TOGGLE_ACTION = "toggle";
@@ -32,6 +33,18 @@ export const RECORDING_SCOPE = "recording";
 function Watch({ id, onEvent }: { id: string; onEvent: (event: DictationEventInfo) => void }) {
   useSubscription(watchSubscription, { id }, onEvent);
   return null;
+}
+
+/** A recording's events, once per window however many views ask (client/watch.ts): only the lease holder subscribes. */
+function SharedWatch({ entry, id }: { entry: Shared; id: string }) {
+  const [lease, setLease] = useState<Lease | null>(null);
+  useEffect(() => {
+    const claimed = entry.watches.claim(id);
+    setLease(claimed);
+    return () => claimed.release();
+  }, [entry, id]);
+  useSyncExternalStore((listener) => entry.watches.subscribe(listener), () => entry.watches.revision, () => entry.watches.revision);
+  return lease && lease.id === id && entry.watches.holds(lease) ? <Watch id={id} onEvent={(event) => entry.session.apply(event)} /> : null;
 }
 
 type Api = HostApi;
@@ -48,6 +61,8 @@ interface Shared {
   /** A box to fall back on when that one is gone (the chat footer's agent). */
   fallback: { current: PluginComposer | null };
   views: number;
+  /** One watch per recording in this window, shared by the mic button and the bar. */
+  watches: WatchLeases;
   /**
    * The line of stopped recordings across the host and this computer's copy (client/merged.ts), and the boxes in this
    * window it can deliver to.
@@ -155,7 +170,7 @@ function sharedFor(hostId: string): Shared {
     mirror,
     insert: (value) => insertInto(target.current, value) || insertInto(fallback.current, value),
   });
-  entry = { session, router, api, setting, label, target, fallback, views: 0, merged, lineApi, device, destinations, chatStop: { current: null }, chatTarget: { current: null }, endTarget: { current: null }, newBox: { current: null }, onNewWorkspace: { current: false } };
+  entry = { session, router, api, setting, label, target, fallback, views: 0, watches: new WatchLeases(), merged, lineApi, device, destinations, chatStop: { current: null }, chatTarget: { current: null }, endTarget: { current: null }, newBox: { current: null }, onNewWorkspace: { current: false } };
   shared.set(hostId, entry);
   // Never only in memory when a phone freezes the page; parts an earlier page left go to the host by themselves.
   whenPageHides(() => entry!.session.persist());
@@ -374,7 +389,7 @@ function OneTap({ theme, onPress }: { theme: Theme; onPress: () => void }) {
 
 /** This host's recordings come through its subscription; the router reads this computer's on a timer (client/route.ts). */
 function SessionWatch({ entry, view }: { entry: Shared; view: SessionView }) {
-  return view.id && !entry.router.where(view.id).onDevice && view.phase !== "idle" && view.phase !== "error" ? <Watch id={view.id} onEvent={(event) => entry.session.apply(event)} /> : null;
+  return view.id && !entry.router.where(view.id).onDevice && view.phase !== "idle" && view.phase !== "error" ? <SharedWatch entry={entry} id={view.id} /> : null;
 }
 
 /** The live bar above an agent chat's message box: always on screen while you dictate. */
@@ -469,7 +484,7 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, width
   const t = text(c);
   const compact = layout.compact;
   const bars = inline ? (compact ? 12 : 20) : compact ? 18 : 36;
-  const watch = !landing && view.id && !where.onDevice && view.phase !== "idle" && view.phase !== "error" ? <Watch id={view.id} onEvent={(event) => session.apply(event)} /> : null;
+  const watch = !landing && view.id && !where.onDevice && view.phase !== "idle" && view.phase !== "error" ? <SharedWatch entry={entry} id={view.id} /> : null;
   // The model and language in use, between the words and the actions; it opens the choices row above the bar.
   const settings = useDictationSettings();
   const [choosing, setChoosing] = useState(false);
@@ -485,7 +500,7 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, width
     // Phones get two lines: what you're saying on top, the actions under your thumb (44pt each).
     const stacked = stackBar({ compact, inline, width });
     // Where it runs, unless a note already says so (the note names the host).
-    const place = where.note ? null : <Text numberOfLines={1} style={{ ...t.meta, color: c.foregroundMuted, flexShrink: 0 }}>{`on ${where.label}`}</Text>;
+    const place = where.note ? null : <Text numberOfLines={1} style={{ ...t.meta, color: c.foregroundMuted, flexShrink: 0.25, minWidth: 0 }}>{`on ${where.label}`}</Text>;
     const line = <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 8 : 10, minHeight: stacked ? 36 : undefined, flex: stacked ? undefined : 1, minWidth: 0 }}>
       <LevelDot theme={theme} level={view.level} live={live} />
       <Meter theme={theme} levels={live ? view.levels : []} count={stacked ? 14 : bars} tone="live" />
