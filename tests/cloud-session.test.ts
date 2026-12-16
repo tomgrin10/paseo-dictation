@@ -1,0 +1,87 @@
+import { strict as assert } from "node:assert";
+import { describe, test } from "node:test";
+import { DictationSession, type SessionApi } from "../client/session.ts";
+import type { RecordingSummary } from "../shared/contracts.ts";
+import { base64ToBytes, resampleTo16k } from "../shared/audio.ts";
+
+const summary = (id: string, patch: Partial<RecordingSummary> = {}): RecordingSummary => ({ id, createdAt: 1, state: "recording", text: "", seconds: 0, pending: 0, source: "composer", ...patch });
+const wait = () => new Promise((resolve) => setTimeout(resolve, 5));
+async function until(check: () => boolean) { for (let i = 0; i < 300; i++) { if (check()) return; await wait(); } throw new Error("timed out"); }
+
+function harness(via: "cloud" | undefined, streamFails = false) {
+  const streamed: { at: number; samples: number }[] = [];
+  const chunks: number[] = [];
+  let feed: ((samples: Float32Array, rate: number) => void) | null = null;
+  const api: SessionApi = {
+    async start({ id }) { return summary(id, via ? { via } : {}); },
+    async chunk({ seq }) { chunks.push(seq); return { seq }; },
+    async finish({ id }) { return summary(id, { state: "transcribing", pending: 1 }); },
+    async cancel({ id }) { return summary(id, { state: "cancelled" }); },
+    async retry({ id }) { return summary(id, { state: "transcribing" }); },
+    async inserted({ id }) { return summary(id, { state: "done" }); },
+    async warm() { return { ok: true, problem: null }; },
+    async stream({ at, pcm }) { if (streamFails) throw new Error("offline"); streamed.push({ at, samples: base64ToBytes(pcm).length / 2 }); return { ok: true }; },
+  };
+  const session = new DictationSession({
+    api, host: "dev-box", newId: () => "rec123456", uploadBackoffMs: () => 1,
+    async openMic(onAudio) { feed = onAudio; return { stop() {} }; },
+    mirror: { async put() {}, async drop() {}, async pending() { return []; } },
+    insert() { return true; },
+  });
+  let heard = 0;
+  const speak = (seconds: number, rate = 48_000) => {
+    const samples = new Float32Array(rate * seconds);
+    for (let i = 0; i < samples.length; i++) samples[i] = 0.3 * Math.sin(i / 7);
+    for (let i = 0; i < samples.length; i += 4096) { heard += resampleTo16k(samples.subarray(i, i + 4096), rate).length; feed!(samples.subarray(i, i + 4096), rate); }
+  };
+  return { session, streamed, chunks, speak, heard: () => heard };
+}
+
+describe("live audio for the cloud engine", () => {
+  test("a recording the host streams gets its audio live, in order, with no gaps, every sample once", async () => {
+    const h = harness("cloud");
+    await h.session.start();
+    await until(() => h.session.view.phase === "recording");
+    h.speak(2);
+    await h.session.stop();
+    // Every resampled sample, the same count the session heard (resampling rounds per block).
+    await until(() => h.streamed.reduce((sum, frame) => sum + frame.samples, 0) === h.heard());
+    let at = 0;
+    for (const frame of h.streamed) { assert.equal(frame.at, at); at += frame.samples; }
+    assert.ok(h.streamed.length >= 4, "sent in small frames while speaking, not at the end");
+  });
+
+  test("a local recording sends no live audio", async () => {
+    const h = harness(undefined);
+    await h.session.start();
+    await until(() => h.session.view.phase === "recording");
+    h.speak(2);
+    await h.session.stop();
+    await wait();
+    assert.equal(h.streamed.length, 0);
+  });
+
+  test("live audio that can't be sent never touches the recording: the parts still go", async () => {
+    const h = harness("cloud", true);
+    await h.session.start();
+    await until(() => h.session.view.phase === "recording");
+    h.speak(8);
+    await h.session.stop();
+    await until(() => h.chunks.length >= 1);
+    assert.notEqual(h.session.view.phase, "failed");
+  });
+
+  test("the bar hears the fallback note from the host, and only then", async () => {
+    const h = harness("cloud");
+    await h.session.start();
+    await until(() => h.session.view.phase === "recording");
+    h.session.apply({ id: "rec123456", state: "recording", text: "amber", pending: 0 });
+    assert.equal(h.session.view.fallback, null);
+    const note = "The cloud engine didn't answer, so the local model is transcribing it.";
+    h.session.apply({ id: "rec123456", state: "recording", text: "", pending: 1, note });
+    h.session.apply({ id: "rec123456", state: "recording", text: "", pending: 1, note });
+    assert.equal(h.session.view.fallback, note);
+    await h.session.cancel();
+    assert.equal(h.session.view.fallback, null, "gone with the recording");
+  });
+});

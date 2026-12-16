@@ -141,7 +141,7 @@ Copy text and Download.
 - One worker process on your host runs `sherpa-onnx` (the engine that ships with Paseo) with the model you picked, on 4
   threads. It loads when you first press the mic and unloads after 10 minutes without dictation. Whisper Turbo takes
   about 1.1 GB of memory while it's loaded.
-- **Always local.** Audio never leaves your host. There's no cloud option.
+- **Local by default.** Audio never leaves your host unless you turn on the cloud engine (below).
 - **Busy machine?** Give the engine its own CPU share. Set `PASEO_DICTATION_LAUNCH` in the environment Paseo's daemon
   runs with to a command prefix the worker starts under, for example a systemd scope with a high CPU weight:
 
@@ -150,6 +150,19 @@ Copy text and Download.
   ```
 
   This needs a sudoers rule for that one command. Without it the engine runs at normal priority.
+
+### The cloud engine (optional)
+
+When the plugin has a cloud speech provider, Settings → Plugins → Dictation → Engine shows **Cloud engine** with a key
+field. Save your key there and dictation streams to the provider while you talk: the words show up live and the text
+is ready as soon as you stop. Every recording is still saved on your host first, so nothing is lost.
+
+- **Fallback:** if the provider refuses, drops or doesn't answer, the local model transcribes the saved audio. The bar
+  says so only then.
+- **The key** is saved on your host (readable only by Paseo's user) and is never shown again, sent to the app or
+  logged. **Remove key** goes back to local only.
+- **Paseo's own dictation** ("Use for Paseo's dictation", the phone apps too) uses the cloud engine as well.
+- No provider ships yet; one is coming. Each provider's data and retention terms will be listed here.
 
 ## For agents
 
@@ -163,6 +176,8 @@ Copy text and Download.
 - `dictation_models`: the models with their size, languages and download state. To download one, it shows the size
   first and starts only when called again to confirm.
 - `dictation_settings`: change the model, the language, the main button (Send or the pencil) and what Enter does.
+  It can also save the cloud engine's key from a key file (`cloudProvider` + `cloudKeyFile`; never shown back) or
+  remove it (`cloudKeyClear`).
 - `dictation_model_delete`: delete a model the plugin downloaded, after a confirm step. The model in use stays until
   another is picked.
 - `dictation_transcribe_on`: show or change where dictation is transcribed (auto, this-device or host).

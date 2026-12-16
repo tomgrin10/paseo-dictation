@@ -48,6 +48,11 @@ describe("queued lines", () => {
     assert.equal(queuedWords(item({ state: "transcribing", text: "ship the fix" })), "ship the fix");
     assert.equal(queuedWords(item({ state: "failed", text: "half" })), "Couldn't transcribe");
   });
+  test("say the cloud engine fell back only when it did, until the local text arrives", () => {
+    const note = "The cloud engine didn't answer, so the local model is transcribing it.";
+    assert.equal(queuedWords(item({ state: "transcribing", note })), note);
+    assert.equal(queuedWords(item({ state: "transcribing", note, text: "ship the fix" })), "ship the fix");
+  });
   test("a ready one behind another says it waits its turn", () => {
     assert.equal(queuedWords(item({ state: "ready", text: "done text" })), "Sends after the one before");
     assert.equal(queuedWords(item({ state: "ready", intent: "edit", text: "done text" })), "Goes in after the one before");

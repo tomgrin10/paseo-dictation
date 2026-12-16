@@ -507,7 +507,7 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, width
       {stacked || inline ? null : place}
       <View accessibilityLiveRegion="polite" style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>
         {offline ? <Icon name="CloudOff" size={12} color={c.foregroundMuted} /> : null}
-        <LiveWords theme={theme} value={offline ? ((view as SessionView & Mobile).unsaved ? UNSAVED : OFFLINE) : view.message ?? view.text} max={inline || compact ? 40 : 96} placeholder={where.note ?? (view.phase === "starting" ? "Starting the mic…" : "Listening…")} />
+        <LiveWords theme={theme} value={offline ? ((view as SessionView & Mobile).unsaved ? UNSAVED : OFFLINE) : view.message ?? view.text} max={inline || compact ? 40 : 96} placeholder={view.fallback ?? where.note ?? (view.phase === "starting" ? "Starting the mic…" : "Listening…")} />
       </View>
     </View>;
     // Which one is the big button, and which one Enter presses, are in Settings; Send by default, like Paseo's own.
@@ -536,7 +536,7 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, width
     const landed = landing === "inserted";
     const fill = landed ? 1 : doneFraction(view.parts, view.pending);
     const left = view.pending > 1 ? ` · ${view.pending} parts left` : "";
-    const words = landed ? (view.sending ? "Sent" : "In the message box") : view.ended ?? (view.offline ? (view.unsaved ? UNSAVED : OFFLINE) : !view.saved ? "Saving your recording…" : where.note ?? (view.sending ? `Transcribing on ${where.label}, then it sends${left}` : `Transcribing on ${where.label}${left}`));
+    const words = landed ? (view.sending ? "Sent" : "In the message box") : view.ended ?? (view.offline ? (view.unsaved ? UNSAVED : OFFLINE) : !view.saved ? "Saving your recording…" : view.fallback ?? where.note ?? (view.sending ? `Transcribing on ${where.label}, then it sends${left}` : `Transcribing on ${where.label}${left}`));
     return <>{watch}{panel}<Landing motion={motion} landing={landing}><Shell theme={theme} tone="working" compact={compact}>
       <View style={{ width: 16, alignItems: "center" }}>{landed ? <Icon name={view.sending ? "ArrowUp" : "Check"} size={14} color={c.foreground} /> : <Spinner color={c.foregroundMuted} size={12} label="Transcribing" />}</View>
       <View accessibilityRole="progressbar" accessibilityLabel="Transcribed" accessibilityValue={{ min: 0, max: 100, now: Math.round(fill * 100) }}>

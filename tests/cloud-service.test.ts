@@ -1,0 +1,129 @@
+import { strict as assert } from "node:assert";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, test } from "node:test";
+import { fakeCloud, type FakeCloud } from "../server/dictation-core/fake-cloud.ts";
+import { transcribe } from "../server/endpoint.ts";
+import { DictationService } from "../server/service.ts";
+import { dictationTools } from "../server/tools.ts";
+
+// Invented, never a real key.
+const KEY = "sk-invented-key-7f3a9c";
+const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+async function until(check: () => boolean, label: string) {
+  for (let i = 0; i < 2000; i++) { if (check()) return; await tick(); }
+  throw new Error(`timed out waiting for ${label}`);
+}
+
+let home: string;
+let cloud: FakeCloud;
+let service: DictationService;
+let localCalls: number;
+const logs: string[] = [];
+const make = () => new DictationService({
+  home, serveSocket: false, providers: [cloud], log: (line) => logs.push(line),
+  engine: { transcribe: async (pcm) => { localCalls++; return `local${pcm[0]}`; } },
+});
+type Run = { execute(input: object, context?: object): Promise<{ text: string; structuredContent: unknown }> };
+const tool = (name: string) => dictationTools(service).find((candidate) => candidate.name === name) as unknown as Run;
+
+beforeEach(async () => {
+  home = await mkdtemp(join(tmpdir(), "dictation-cloud-service-"));
+  cloud = fakeCloud();
+  localCalls = 0;
+  logs.length = 0;
+  service = make();
+  await service.start();
+});
+afterEach(async () => {
+  await service.stop();
+  await rm(home, { recursive: true, force: true });
+});
+
+/** Every file under the plugin's folder except the key file itself, as one string. */
+async function everythingButTheKey(): Promise<string> {
+  const out: string[] = [];
+  const walk = async (dir: string) => {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) await walk(path);
+      else if (!path.endsWith(".key")) out.push(await readFile(path, "utf8").catch(() => ""));
+    }
+  };
+  await walk(join(home, "dictation"));
+  return out.join("\n");
+}
+
+describe("the cloud engine's key", () => {
+  test("stored 0600 on the server, never in settings, status, the audit log or the logs", async () => {
+    const settings = await service.setCloudKey("fake", KEY, "settings");
+    assert.deepEqual(settings.cloud, { providers: [{ id: "fake", label: "Invented Cloud" }], provider: "fake", hasKey: true });
+    const file = join(home, "dictation", "cloud", "fake.key");
+    assert.equal((await stat(file)).mode & 0o777, 0o600);
+    assert.equal((await stat(join(home, "dictation", "cloud"))).mode & 0o777, 0o700);
+    assert.equal((await readFile(file, "utf8")).trim(), KEY);
+    const seen = JSON.stringify([settings, service.dictationSettings(), await service.status()]) + (await everythingButTheKey()) + logs.join("\n");
+    assert.ok(!seen.includes(KEY), "the key leaked");
+    assert.match(await readFile(join(home, "dictation", "audit.jsonl"), "utf8"), /"what":"cloud-key","provider":"fake","key":"set"/);
+  });
+
+  test("with a key the cloud engine is the default, with the person's language; clearing it goes back to local", async () => {
+    await service.setDictationSettings({ language: "he" });
+    await service.setCloudKey("fake", KEY, "settings");
+    const rec = await service.core.start({ id: "svc-cloud-1" });
+    await service.core.addChunk(rec.id, 0, new Uint8Array(3200).fill(1));
+    await service.core.finish(rec.id, 1);
+    await until(() => service.core.get(rec.id)!.state === "done", "done");
+    assert.equal(service.core.get(rec.id)!.text, "kettle");
+    assert.equal(localCalls, 0);
+    assert.equal(cloud.opened[0]!.key, KEY);
+    assert.equal(cloud.opened[0]!.language, "he");
+    assert.equal((await service.warm()).ok, true, "the mic press doesn't load the local model");
+
+    const cleared = await service.setCloudKey("fake", null, "settings");
+    assert.equal(cleared.cloud.hasKey, false);
+    const next = await service.core.start({ id: "svc-cloud-2" });
+    await service.core.addChunk(next.id, 0, new Uint8Array(3200).fill(2));
+    await service.core.finish(next.id, 1);
+    await until(() => service.core.get(next.id)!.state === "done", "done locally");
+    assert.equal(service.core.get(next.id)!.text, "local2");
+    assert.equal(cloud.opened.length, 1);
+  });
+
+  test("an unknown provider or a key with a line break is refused, and the refusal never repeats the key", async () => {
+    await assert.rejects(service.setCloudKey("nobody", KEY, "settings"), (error: Error) => !error.message.includes(KEY));
+    await assert.rejects(service.setCloudKey("fake", `${KEY}\nsecond`, "settings"), (error: Error) => !error.message.includes(KEY));
+  });
+
+  test("agent parity: dictation_settings sets it from a key file and never echoes it", async () => {
+    const keyFile = join(home, "invented.key");
+    await writeFile(keyFile, `${KEY}\n`, { mode: 0o600 });
+    const result = await tool("dictation_settings").execute({ cloudProvider: "fake", cloudKeyFile: keyFile }, { agent: { id: "agent-1" } });
+    assert.ok(!JSON.stringify(result).includes(KEY), "the tool echoed the key");
+    assert.match(result.text, /Cloud engine: Invented Cloud \(key saved, not shown\)/);
+    assert.equal(service.dictationSettings().cloud.hasKey, true);
+    const missing = await tool("dictation_settings").execute({ cloudProvider: "fake", cloudKeyFile: join(home, "nope.key") }).catch((error: Error) => error);
+    assert.ok(missing instanceof Error && !missing.message.includes(KEY));
+    const cleared = await tool("dictation_settings").execute({ cloudProvider: "fake", cloudKeyClear: true });
+    assert.match(cleared.text, /Cloud engine: none/);
+    assert.match(await readFile(join(home, "dictation", "audit.jsonl"), "utf8"), /"key":"cleared","by":"agent unknown"/);
+  });
+
+  test("Use for Paseo's dictation (the endpoint) goes through the cloud engine too", async () => {
+    await service.setCloudKey("fake", KEY, "settings");
+    const pcm = new Uint8Array(32_000).fill(3);
+    assert.deepEqual(await transcribe(service.core, pcm), { text: "velvet" });
+    assert.equal(localCalls, 0);
+    assert.equal(await service.servable(), null, "a broken local model doesn't refuse the endpoint while the cloud engine is set");
+  });
+});
+
+describe("the cloud providers", () => {
+  test("none ships until Tom picks one (Q299); the invented stand-in only with PASEO_DICTATION_FAKE_CLOUD=1", async () => {
+    const { cloudProviders } = await import("../server/cloud-providers.ts");
+    assert.deepEqual(cloudProviders({}), []);
+    assert.deepEqual(cloudProviders({ PASEO_DICTATION_FAKE_CLOUD: "1" }).map((provider) => provider.id), ["fake"]);
+    assert.deepEqual(cloudProviders({ PASEO_DICTATION_FAKE_CLOUD: "yes" }), []);
+  });
+});

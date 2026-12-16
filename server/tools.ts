@@ -3,6 +3,7 @@ import { defineAgentTool } from "@getpaseo/plugin/server";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { barAction, transcribeOn, type DictationSettings, type RecordingSummary } from "../shared/contracts.ts";
+import { readKeyFile } from "./cloud-keys.ts";
 import { megabytes, type DictationService } from "./service.ts";
 
 const STATE_WORDS: Record<RecordingSummary["state"], string> = {
@@ -39,6 +40,7 @@ export function describeSettings(settings: DictationSettings): string {
     ...(e.helper ? [`With: ${e.helper} (re-decodes the parts that aren't Latin script)`] : []),
     ...(e.needs ? [`Needs: ${e.needs.label} (${megabytes(e.needs.bytes)}) for ${e.languageLabel ?? "this language"}; until it's downloaded the model detects on its own. Plan it with dictation_models download "${e.needs.id}".`] : []),
     ...(e.problem ? [`Problem: ${e.problem}`] : []),
+    `Cloud engine: ${cloudWords(settings)}`,
     `Main button: ${ACTION_WORDS[settings.mainAction]}; Enter while recording: ${ACTION_WORDS[settings.enterKey]}`,
     "Models (id · name · size · files · languages):",
     ...settings.models.map((model) => {
@@ -48,6 +50,14 @@ export function describeSettings(settings: DictationSettings): string {
     }),
   ];
   return lines.join("\n");
+}
+
+/** The cloud engine in a few words; never the key. */
+function cloudWords(settings: DictationSettings): string {
+  const { cloud } = settings;
+  const chosen = cloud.providers.find((provider) => provider.id === cloud.provider);
+  if (chosen && cloud.hasKey) return `${chosen.label} (key saved, not shown); the local model takes over when it doesn't answer`;
+  return cloud.providers.length ? `none (providers: ${cloud.providers.map((provider) => provider.id).join(", ")}; set one with cloudProvider and cloudKeyFile)` : "none";
 }
 
 const PLAN_MS = 10 * 60_000;
@@ -167,16 +177,24 @@ export function dictationTools(service: DictationService, now: () => number = Da
     defineAgentTool({
       name: "dictation_settings",
       title: "Change dictation's model, language or buttons",
-      description: "Changes what Settings → Dictation and the live bar change: the model, the language choice (\"auto\" detects; a code like \"he\" or \"en\" forces one; each model offers its own, see dictation_models), which button is the main one (send or edit), what Enter does while recording, and whether Settings shows the models under \"More models\" (moreModels). null puts a model or language back to Paseo's dictation setting. Change only what the user asks for. A model switch finishes parts already in progress on the old model, unloads it, then loads the new one.",
+      description: "Changes what Settings → Dictation and the live bar change: the model, the language choice (\"auto\" detects; a code like \"he\" or \"en\" forces one; each model offers its own, see dictation_models), which button is the main one (send or edit), what Enter does while recording, and whether Settings shows the models under \"More models\" (moreModels). null puts a model or language back to Paseo's dictation setting. Change only what the user asks for. A model switch finishes parts already in progress on the old model, unloads it, then loads the new one. The cloud engine (only when the user asks): cloudProvider plus cloudKeyFile (a path; the key is read on this host, saved 0600 and never shown) makes it the default engine, with the local model as its fallback; cloudKeyClear deletes the key.",
       input: z.object({
         model: z.string().max(100).nullable().optional(),
         language: z.string().max(40).nullable().optional(),
         mainAction: barAction.optional(),
         enterKey: barAction.optional(),
         moreModels: z.boolean().optional(),
+        cloudProvider: z.string().max(40).optional().describe("The cloud engine's provider id, with cloudKeyFile or cloudKeyClear"),
+        cloudKeyFile: z.string().max(1000).optional().describe("Path to a file holding the provider's API key. The key is saved 0600 on this host and never shown back"),
+        cloudKeyClear: z.boolean().optional().describe("Deletes the provider's saved key: back to the local model"),
       }),
-      async execute(patch, context) {
-        const settings = await service.setDictationSettings(patch, `agent ${context?.agent?.id ?? "unknown"}`);
+      async execute({ cloudProvider, cloudKeyFile, cloudKeyClear, ...patch }, context) {
+        const by = `agent ${context?.agent?.id ?? "unknown"}`;
+        if (cloudKeyFile !== undefined || cloudKeyClear) {
+          if (!cloudProvider) throw new Error("Name the provider with cloudProvider (dictation_settings lists them under Cloud engine).");
+          await service.setCloudKey(cloudProvider, cloudKeyClear ? null : await readKeyFile(cloudKeyFile!), by);
+        }
+        const settings = await service.setDictationSettings(patch, by);
         // A choice that needs a second model (Hebrew + English) plans its download too; it starts only on confirm.
         const needs = settings.effective.needs;
         if (needs) {
