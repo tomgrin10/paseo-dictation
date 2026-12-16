@@ -80,7 +80,7 @@ export interface CloudProvider {
 export interface LiveEngine {
   open(callbacks: Pick<CloudStreamOptions, "onText" | "onError">): Promise<CloudStream> | null;
   endTimeoutMs?: number;
-  /** The provider's name, for the bar's fallback words ("Soniox dropped at 0:42, ..."). */
+  /** The provider's name, for the bar's fallback words ("Local from 0:42 (Soniox dropped)"). */
   label?: () => string;
   /** When open() says no although a provider is set (the monthly cap): the plain words for the bar. */
   why?: () => string | null;
@@ -106,4 +106,6 @@ export interface UsageLine {
 
 export const END_TIMEOUT_MS = 15_000;
 /** The only words the bar shows about the cloud engine, and only when it falls back. */
-export const FALLBACK_NOTE = "The cloud engine didn't answer, so the local model is transcribing it.";
+/** The bar shows a note on one line; on a phone that's about 33 characters, so every note fits in NOTE_MAX. */
+export const NOTE_MAX = 33;
+export const FALLBACK_NOTE = "Cloud didn't answer; local now";

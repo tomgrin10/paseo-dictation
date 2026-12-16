@@ -205,7 +205,8 @@ export class DictationService {
   private capWords(): string | null {
     const provider = this.cloudEngine();
     if (!provider || !this.capReached()) return null;
-    return `This month's ${provider.label} spend reached its $${this.choices.cloudCapUsd!.toFixed(2)} cap, so the local model is transcribing.`;
+    // One phone line (NOTE_MAX); Settings shows the amounts.
+    return "Monthly cap reached; local now";
   }
 
   /** Reads this month's spend again (the cap). */

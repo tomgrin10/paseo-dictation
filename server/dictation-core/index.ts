@@ -493,7 +493,8 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
       ordered.slice(0, keep + 1).forEach((chunk, index) => { chunk.state = "done"; chunk.text = index === 0 ? words : ""; chunk.attempts++; delete chunk.error; });
     }
     const label = options.live?.label?.();
-    rec.note = keep >= 0 && label ? `${label} dropped at ${clock(keptMs)}, so the local model transcribed the rest.` : label ? `${label} didn't answer, so the local model is transcribing it.` : FALLBACK_NOTE;
+    // Short enough for one phone line (NOTE_MAX with a short label like "Soniox"): which part is local, and why.
+    rec.note = keep >= 0 && label ? `Local from ${clock(keptMs)} (${label} dropped)` : label ? `${label} didn't answer; local now` : FALLBACK_NOTE;
     settle(rec);
     void save(rec).catch((error) => log(`save ${rec.id}: ${error.message}`)).then(() => emit(rec));
     for (const chunk of rec.chunks) if (chunk.state === "pending") enqueue(id, chunk.seq);

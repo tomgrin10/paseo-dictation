@@ -287,7 +287,7 @@ describe("Soniox in the service", () => {
     await service.refreshSpend();
     const over = await service.core.start({ id: "cap-two" });
     assert.equal(service.core.get(over.id)!.via, undefined);
-    assert.equal(service.core.get(over.id)!.note, "This month's Invented Cloud spend reached its $5.00 cap, so the local model is transcribing.");
+    assert.equal(service.core.get(over.id)!.note, "Monthly cap reached; local now");
     await service.core.addChunk(over.id, 0, new Uint8Array(3200).fill(2));
     await service.core.finish(over.id, 1);
     await until(() => service.core.get(over.id)!.state === "done", "done locally");

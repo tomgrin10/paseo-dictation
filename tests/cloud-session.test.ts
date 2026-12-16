@@ -77,7 +77,7 @@ describe("live audio for the cloud engine", () => {
     await until(() => h.session.view.phase === "recording");
     h.session.apply({ id: "rec123456", state: "recording", text: "amber", pending: 0 });
     assert.equal(h.session.view.fallback, null);
-    const note = "The cloud engine didn't answer, so the local model is transcribing it.";
+    const note = "Cloud didn't answer; local now";
     h.session.apply({ id: "rec123456", state: "recording", text: "", pending: 1, note });
     h.session.apply({ id: "rec123456", state: "recording", text: "", pending: 1, note });
     assert.equal(h.session.view.fallback, note);
