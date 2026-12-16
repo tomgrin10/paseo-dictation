@@ -1,13 +1,13 @@
 import { strict as assert } from "node:assert";
 import { describe, test } from "node:test";
-import { DictationSession, type SessionApi, type StoredChunk } from "../client/session.ts";
+import { DictationSession, HEAD, type SessionApi, type StoredChunk } from "../client/session.ts";
 import type { RecordingSummary } from "../shared/contracts.ts";
 
 const summary = (id: string, patch: Partial<RecordingSummary> = {}): RecordingSummary => ({ id, createdAt: 1, state: "recording", text: "", seconds: 0, pending: 0, source: "composer", ...patch });
 const wait = () => new Promise((resolve) => setTimeout(resolve, 5));
 async function until(check: () => boolean) { for (let i = 0; i < 300; i++) { if (check()) return; await wait(); } throw new Error("timed out"); }
 
-function harness(options: { finishFailures?: number; stored?: StoredChunk[]; chunkFailures?: number; micError?: Error; insert?: boolean; silentAfterMs?: number; now?: () => number; queue?: boolean | ((id: string) => boolean); ids?: string[]; endTarget?: string } = {}) {
+function harness(options: { finishFailures?: number; stored?: StoredChunk[]; chunkFailures?: number; micError?: Error; insert?: boolean; silentAfterMs?: number; now?: () => number; queue?: boolean | ((id: string) => boolean); ids?: string[]; endTarget?: string; putFails?: (chunk: StoredChunk) => boolean; putDelay?: (chunk: StoredChunk) => Promise<void> } = {}) {
   const calls: string[] = [];
   /** This session's own recordings (logged without their id); parts left by an earlier page show theirs. */
   const own = (id: string) => id === "rec123456" || (options.ids ?? []).includes(id);
@@ -46,7 +46,13 @@ function harness(options: { finishFailures?: number; stored?: StoredChunk[]; chu
       return { stop() { micOpen = false; } };
     },
     mirror: {
-      async put(chunk) { mirrored.add(`${chunk.id}/${chunk.seq}`); stored.set(`${chunk.id}/${chunk.seq}`, chunk); },
+      // `mirrored` counts audio parts; `stored` also holds each recording's HEAD record (its part count).
+      async put(chunk) {
+        if (options.putFails?.(chunk)) return false;
+        await options.putDelay?.(chunk);
+        if (chunk.seq !== HEAD) mirrored.add(`${chunk.id}/${chunk.seq}`);
+        stored.set(`${chunk.id}/${chunk.seq}`, chunk);
+      },
       async drop(chunk) { mirrored.delete(`${chunk.id}/${chunk.seq}`); stored.delete(`${chunk.id}/${chunk.seq}`); },
       async pending(host) { return [...stored.values()].filter((chunk) => chunk.host === host); },
     },
@@ -57,7 +63,8 @@ function harness(options: { finishFailures?: number; stored?: StoredChunk[]; chu
     for (let i = 0; i < samples.length; i++) samples[i] = 0.3 * Math.sin(i / 7);
     for (let i = 0; i < samples.length; i += 4096) feed!(samples.subarray(i, i + 4096), rate);
   };
-  return { session, calls, sent, mirrored, stored, inserted, speak, micOpen: () => micOpen, feed: (samples: Float32Array, rate: number) => feed!(samples, rate), endMic: (problem: string | null) => end!(problem) };
+  const online = () => { failures = 0; finishFailures = 0; };
+  return { session, calls, sent, mirrored, stored, inserted, speak, online, micOpen: () => micOpen, feed: (samples: Float32Array, rate: number) => feed!(samples, rate), endMic: (problem: string | null) => end!(problem) };
 }
 
 describe("dictation session", () => {
@@ -526,6 +533,59 @@ describe("dictation session", () => {
       await until(() => h.mirrored.size === 1);
       assert.equal(h.stored.get("rec123456/0")?.target, "agent:dev-box:agent-7");
       await h.session.cancel();
+    });
+
+    // every-part-is-kept-until-the-host-has-it (AGENTS.md, "Never lose audio"): the four ways a part could slip
+    // through (CodeRabbit on Follow-up's copy of this recorder, 2026-12-16).
+    test("every part reaches this device while the host is unreachable, the hiding page's tail included", async () => {
+      const h = harness({ chunkFailures: 1000 });
+      await h.session.start();
+      h.speak(11);
+      await until(() => h.mirrored.has("rec123456/0"));
+      h.speak(4);
+      h.session.persist();
+      // It used to wait for part 0's upload, which never got there: the tail stayed only in memory.
+      await until(() => h.mirrored.has("rec123456/1"));
+      await h.session.cancel();
+    });
+
+    test("a part this device couldn't keep is unsaved until the host has it, never 'saved on this device'", async () => {
+      const h = harness({ chunkFailures: 3, putFails: (chunk) => chunk.seq === 0 });
+      await h.session.start();
+      const seen: boolean[] = [];
+      h.session.subscribe(() => seen.push(h.session.state.unsaved));
+      h.speak(11);
+      await until(() => h.sent.length === 1);
+      assert.ok(seen.includes(true), "said unsaved while only in memory and the host unreachable");
+      assert.equal(h.session.state.unsaved, false, "and not once the host has it");
+      await h.session.cancel();
+    });
+
+    test("Cancel while a write is under way: nothing of the recording stays on this device", async () => {
+      const slow = () => new Promise<void>((resolve) => setTimeout(resolve, 30));
+      const h = harness({ chunkFailures: 1000, putDelay: (chunk) => chunk.seq === 1 ? slow() : Promise.resolve() });
+      await h.session.start();
+      h.speak(22);
+      await until(() => h.mirrored.has("rec123456/0"));
+      await h.session.cancel();
+      for (let i = 0; i < 20; i++) await wait();
+      assert.deepEqual([...h.stored.keys()].filter((key) => key.startsWith("rec123456/")), [], "a queued part never lands after Cancel");
+      await h.session.recover();
+      assert.ok(!h.calls.some((call) => call.startsWith("chunk") && call !== "chunk 0"), "so a reload sends nothing of it");
+    });
+
+    test("a drop between the last part and finish: a reload still finishes it, with the right total", async () => {
+      const h = harness({ finishFailures: 30 });
+      await h.session.start();
+      h.speak(11);
+      const stopping = h.session.stop();
+      await until(() => h.calls.includes("finish failed"));
+      // The page goes away here: every part is on the host (and dropped from this device), finish never got there.
+      const reload = harness({ stored: [...h.stored.values()] });
+      await reload.session.recover();
+      assert.deepEqual(reload.calls, ["start", "finish 2"], "the host has the parts; the head says there were two");
+      assert.equal(reload.stored.size, 0, "and nothing stays once the host accepted finish");
+      await stopping;
     });
 
     test("queue mode: Done offline hands it to the line, which keeps asking until the host has it", async () => {

@@ -9,6 +9,13 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   timeout: slow is "transcribing", never "failed". Recordings are deleted only 24 h after their text was inserted (or
   24 h after cancel); failed, interrupted and never-used ones stay until a person or agent deletes them. The client
   keeps each part in IndexedDB until the server acknowledges it. Keep the tests in `tests/core.test.ts` for all of this.
+  **Every part is kept until the host has it** (`every-part-is-kept-until-the-host-has-it`, `client/session.ts`):
+  a part reaches IndexedDB at once, never behind an earlier upload (offline, the hiding page's tail still gets
+  there); each recording keeps a `HEAD` record with its part count until the host accepted `finish`, so a drop
+  between the last part and `finish` still finishes after a reload; Cancel marks the recording first, so no queued
+  write lands after it; a part the device couldn't keep sets `unsaved`, and the bar says it couldn't save instead
+  of "Saved on this device". Guarded by "a dropped connection never loses or fails a recording" in
+  `tests/session.test.ts`.
 - **The recording queue.** Starting a recording never waits for earlier ones (`DictationSession` with `queue: true`;
   only a live recording blocks a start). Each stopped recording joins the line (`server/dictation-core/queue.ts`,
   one pure function for state, position and `deliverable`): saved first, transcribed in line order (`queuedAt`: start
