@@ -21,13 +21,18 @@ export type Tone = "live" | "working" | "warning" | "danger" | "quiet";
  * `fill` (0–1) inks the bars from the left while the recording is transcribed: parts done over parts sent.
  * Frozen (no new readings) once the mic stops, so it can't look like it's still listening.
  */
-export function Meter({ theme, levels, count, tone, fill }: { theme: Theme; levels: readonly number[]; count: number; tone: Tone; fill?: number }) {
+/**
+ * `fit`: in a row with words beside it (the live line), the meter starts from nothing and grows only into the room
+ * the words leave, up to its full width. A shrinking item gives way in proportion to its full width, so a full-width
+ * meter still took a few pixels from the host's name at 600 px ("on dev-…").
+ */
+export function Meter({ theme, levels, count, tone, fill, fit = false }: { theme: Theme; levels: readonly number[]; count: number; tone: Tone; fill?: number; fit?: boolean }) {
   const c = theme.colors;
   const heights = barHeights(levels, count, 2, 18);
   const ink = tone === "warning" ? c.statusWarning : tone === "danger" ? c.statusDanger : c.foreground;
   const dim = withAlpha(ink, tone === "live" ? 0.28 : 0.22);
   const inked = fill === undefined ? count : Math.round(fill * count);
-  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ height: 20, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 2, flexShrink: 1, minWidth: 24, overflow: "hidden" }}>
+  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ height: 20, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 2, flexShrink: 1, minWidth: 24, overflow: "hidden", ...(fit ? { flexGrow: 1, flexBasis: 0, maxWidth: count * 4 - 2 } : null) }}>
     {heights.map((h, i) => {
       // Live: the newest readings in full ink, older ones settle back, like a trace.
       const age = count - 1 - i;
