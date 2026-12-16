@@ -57,7 +57,7 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   Paseo home (`server/dictation-core/engine.ts`), never per agent and never a second copy per plugin. It runs
   `sherpa-onnx-node` from Paseo's own install (resolved from the plugin process's entry, `process.argv[1]`). 4 threads,
   loaded on first use, unloaded after 10 idle minutes. `PASEO_DICTATION_LAUNCH` (a command prefix) can start it in its
-  own cgroup; see README. A second model loads only as a language choice's `helper` (Hebrew + English), with the main
+  own cgroup; see README. A second model loads only as an offered language choice's `helper`, with the main
   one and in the same worker; never two main models, never one per plugin.
 - **Switching models.** Starts are serialized (`start()` in `engine.ts`). When the model or language in effect differs
   from the loaded worker's (`targetKey`), the old worker finishes the parts it was already sent, exits, and only then
@@ -67,15 +67,24 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
 - **The model list is data** (`server/dictation-core/catalog.ts`): id, label, engine family (Whisper, NeMo or zipformer
   transducers, streaming zipformer, SenseVoice, ...), files, the languages it handles, its language choices, size and
   where its files come from. A model is one or more files plus its languages. A new model is one entry; Settings, the
-  live bar and the tools list it with no other change. A language choice is `auto` (detect), one code (`he`), or a mix
-  (`he+en`) only where a benchmark backs it. Hebrew + English (12-15 benchmark: Hebrew WER 34.8% → 21.0%, English stays
-  4.3%) is Whisper plus a `helper` choice: ivrit.ai's Hebrew zipformer (72 MB, CC BY 4.0, credited wherever it's offered)
-  re-decodes the parts Whisper's routing sends it (`route`, measured and owned by the routing engine, never the UI).
-  Until the helper is downloaded, Whisper runs alone, detecting (`helperMissing`), so the mic never breaks; picking the
-  choice plans the helper's download (Settings: the size and a Download button; tools: a planId). Whisper can only force one code or detect among all its
-  languages. A model's `defaultChoice` is set only from benchmark data (the mixed Hebrew + English table), never by
-  guess; `tests/models.test.ts` checks there's none until then.
-- **Hebrew + English routing** (worker, `routeToHelper` in `server/dictation-core/worker-source.ts`). Whisper decodes
+  live bar and the tools list it with no other change. A language choice is `auto` (detect one language per part), one
+  code (`he`), or a mix (`he+en`). A mix carries a `helper` (a second model that re-decodes some parts, credited
+  wherever it's offered; until it's downloaded the main model runs alone, detecting, via `helperMissing`, and picking
+  the choice plans its download) and the `checks` that let it be offered (below). Whisper can only force one code or
+  detect among all its languages. A model's `defaultChoice` is set only from benchmark data, never by guess;
+  `tests/models.test.ts` checks there's none until then.
+- **Language options come from verified capabilities** (Tom, 12-16: "why is there an English+Hebrew option at all if
+  it's not actually feasable"). A choice that names more than one language is offered only when its `checks` pass
+  `MIXED_PASS` on both sets (mid-sentence switches and whole sentences back to back: WER <= 25%, the second
+  language's words kept >= 90%). `offeredChoices` in `catalog.ts` is the one filter: Settings, the live bar, the tools,
+  `setDictationSettings` and `pickChoice` see only what it returns, so a mix without passing numbers never shows,
+  can't be set, and never runs. Hebrew + English (Whisper + ivrit.ai's zipformer) failed (12-15 benchmark: mid-sentence
+  WER 63.1%, 3% of English terms kept; joined WER 56.5%, 53.7% kept), so no local model offers it; its numbers stay
+  in `HEBREW_ENGLISH`. A saved retired mix detects (forcing one of its languages garbles the other) and says so in
+  plain words. Tests: "every option that names more than one language carries a passing mixed-language check" and
+  the ones next to it in `tests/models.test.ts`. A new mix, or a new engine's, comes with its own numbers.
+- **Hebrew + English routing** (not offered: it failed the mixed check above; the worker keeps it for a mix that
+  passes) (worker, `routeToHelper` in `server/dictation-core/worker-source.ts`). Whisper decodes
   every part first. A part whose text has letters but no Latin word (two or more letters) is decoded again by the
   helper and the helper's text is used; any English word keeps Whisper's text. Measured 12-15 against "Latin share
   <= 50%" and "Hebrew share > X" on FLEURS he/en, 60 mixed clips and 30 synthetic mid-sentence clips: same English and

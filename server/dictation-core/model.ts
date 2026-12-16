@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { CATALOG, catalogEntry, choiceLabel, type CatalogEntry, type EngineFamily, type LanguageChoice } from "./catalog.ts";
+import { CATALOG, catalogEntry, choiceLabel, offeredChoices, type CatalogEntry, type EngineFamily, type LanguageChoice } from "./catalog.ts";
 
 export type { EngineFamily as ModelFamily } from "./catalog.ts";
 
@@ -103,11 +103,18 @@ export function locate(entry: CatalogEntry, dirs: ModelDirs, exists: (path: stri
  * Paseo's language setting (when the model offers it), else detect, else the model's only language.
  */
 export function pickChoice(entry: CatalogEntry, chosen: string | undefined, paseoLanguage: string | undefined): { choice: LanguageChoice; mismatch?: string } {
-  const offered = (id: string | undefined) => (id ? entry.choices.find((choice) => choice.id === id) : undefined);
+  const choices = offeredChoices(entry);
+  const offered = (id: string | undefined) => (id ? choices.find((choice) => choice.id === id) : undefined);
   const own = offered(chosen);
   if (own) return { choice: own };
-  const fallback = offered(entry.defaultChoice) ?? offered(whisperLanguage(paseoLanguage) || undefined) ?? offered("auto") ?? entry.choices[0];
-  return { choice: fallback, ...(chosen ? { mismatch: `${entry.label} doesn't handle ${choiceLabel(chosen)}; it uses ${choiceLabel(fallback.id)}.` } : {}) };
+  // A mix that isn't offered (Hebrew + English, before 12-16) detects: forcing one of its languages garbles the other.
+  const retiredMix = Boolean(chosen?.includes("+")) && entry.handles.length > 1 && chosen!.split("+").every((code) => entry.handles.includes(code));
+  const fallback = (retiredMix ? offered("auto") : undefined) ?? offered(entry.defaultChoice) ?? offered(whisperLanguage(paseoLanguage) || undefined) ?? offered("auto") ?? choices[0];
+  if (!chosen) return { choice: fallback };
+  const mismatch = retiredMix
+    ? `No local model handles ${choiceLabel(chosen)} in one recording; ${entry.label} uses ${choiceLabel(fallback.id)}.`
+    : `${entry.label} doesn't handle ${choiceLabel(chosen)}; it uses ${choiceLabel(fallback.id)}.`;
+  return { choice: fallback, mismatch };
 }
 
 /** Reads this plugin's choice, then Paseo's dictation setting (never writes it), and finds that model's files. */

@@ -1,13 +1,18 @@
 // Plain words and short lists for the model and language choices (Settings and the live bar). No React, so it's tested.
 import type { DictationSettings, ModelInfo } from "../shared/contracts.ts";
 
-/** Hebrew + English (the benchmark's pick) and Detect first, then Hebrew and English, then the one in effect. */
-const PINNED = ["he+en", "auto", "he", "en"];
+/**
+ * A recommended choice (benchmark-backed) and Detect first, then Hebrew and English, then the one in effect. The list
+ * is the server's: only options with a verified capability ever reach here (`offeredChoices`).
+ */
+const PINNED = ["auto", "he", "en"];
 
 export function languageOptions(model: ModelInfo | undefined, current: string | null, all = false): ModelInfo["choices"] {
   if (!model) return [];
-  const pinned = model.choices.filter((choice) => PINNED.includes(choice.id)).sort((a, b) => PINNED.indexOf(a.id) - PINNED.indexOf(b.id));
-  const rest = model.choices.filter((choice) => !PINNED.includes(choice.id)).sort((a, b) => a.label.localeCompare(b.label));
+  const first = (choice: ModelInfo["choices"][number]) => Boolean(choice.recommended) || PINNED.includes(choice.id);
+  const rank = (choice: ModelInfo["choices"][number]) => (choice.recommended ? -1 : PINNED.indexOf(choice.id));
+  const pinned = model.choices.filter(first).sort((a, b) => rank(a) - rank(b));
+  const rest = model.choices.filter((choice) => !first(choice)).sort((a, b) => a.label.localeCompare(b.label));
   if (all) return [...pinned, ...rest];
   const extra = rest.find((choice) => choice.id === current);
   return extra ? [...pinned, extra] : pinned.length ? pinned : model.choices.slice(0, 3);
@@ -54,12 +59,12 @@ export function effectiveModel(settings: DictationSettings | undefined): ModelIn
   return settings?.models.find((model) => model.id === settings.effective.model);
 }
 
-/** The recommended choice the person hasn't picked, in words: "Hebrew + English: best for Hebrew, keeps the English you mix in (72 MB more)." */
+/** The recommended choice the person hasn't picked, in words: "<choice> is recommended (72 MB more)." Only a choice with benchmark data is ever recommended. */
 export function recommendWords(model: ModelInfo | undefined, current: string | null, helperBytes?: number): string | null {
   const choice = model?.choices.find((item) => item.recommended && item.id !== current);
   if (!choice) return null;
   const size = choice.needs && helperBytes ? ` (${megabytes(helperBytes)} more)` : "";
-  return `${choice.label}: best for Hebrew, keeps the English you mix in${size}.`;
+  return `${choice.label} is recommended${size}.`;
 }
 
 /** The Language row's hint, one short sentence: what runs, what's wrong, the recommendation, or how to pick. */
