@@ -3,7 +3,7 @@
 import { Platform } from "react-native";
 import { joinPrompt } from "./text";
 import { ownLine, type LineElement } from "./setup-line";
-import { railPills, railRoom, type RailElement } from "./rail";
+import { ownRow, railOf, railRoom, type RailElement } from "./rail";
 import { MIC_TAKEN, type StoredChunk } from "./session";
 
 // The plugin's tsconfig has no DOM lib: the few browser APIs used here are typed at the call.
@@ -212,32 +212,31 @@ export function captureEnter(node: unknown, onEnter: () => void): () => void {
 }
 
 /**
- * The room for the live bar in the composer's pill rail around `node` (Paseo's content-width track: the nearest
- * ancestor with a max-width), less the other pills beside it (a "N waiting" pill) and their gaps, kept current with a
- * ResizeObserver and a MutationObserver (pills come and go). The rail wraps each item in content-sized elements in a
- * scrolling track, so a plugin can't fill it with a percentage, and a bar as wide as the whole rail pushed its own
- * buttons past the edge (12-16). Returns a cleanup; calls nothing off the web.
+ * The live bar's width in the composer's pill track around `node`: the composer's (the rail, Paseo's content-width
+ * viewport), kept current with a ResizeObserver. While `own` (the bar or its rows show), the bar takes a row of its
+ * own in the track, last, so Paseo's pills ("2 working", "3 waiting") never share its line (client/rail.ts; 12-16,
+ * beta.9: beside them the bar ran past the composer). Pills come and go, so a MutationObserver re-applies it.
+ * Returns a cleanup that gives Paseo's styles back; calls nothing off the web.
  */
-export function watchRailWidth(node: unknown, onWidth: (width: number) => void): () => void {
+export function watchRailWidth(node: unknown, own: boolean, onWidth: (width: number) => void): () => void {
   if (!isWeb || !node || !g.ResizeObserver || !g.getComputedStyle) return () => undefined;
   const el = node as RailElement;
   const css = (element: RailElement) => g.getComputedStyle(element);
-  const measure = (element: RailElement) => (element as Any).getBoundingClientRect().width;
-  const report = () => { const room = railRoom(el, css, measure); if (room !== null) onWidth(room); };
-  const resize = new g.ResizeObserver(report);
-  // The track and each pill beside the bar (pills come and go); with no track, the window.
-  const observe = () => {
-    resize.disconnect();
-    const [track, ...pills] = railPills(el, css) as Any[];
-    resize.observe(track ?? g.document.body);
-    for (const pill of pills) resize.observe(pill.firstElementChild ?? pill);
-    return track;
+  let undo: () => void = () => undefined;
+  const report = () => {
+    const room = railRoom(el, css);
+    if (room === null) return;
+    onWidth(room);
+    undo();
+    undo = own ? ownRow(el, css, room) : () => undefined;
   };
-  const track = observe();
-  const mutation = track && g.MutationObserver ? new g.MutationObserver(() => { observe(); report(); }) : null;
-  mutation?.observe(track, { childList: true });
+  const { scroller, rail } = railOf(el, css) as { scroller: Any; rail: Any };
+  const resize = new g.ResizeObserver(report);
+  resize.observe(rail ?? scroller ?? g.document.body);
+  const mutation = scroller && g.MutationObserver ? new g.MutationObserver(report) : null;
+  mutation?.observe(scroller, { childList: true, subtree: true });
   report();
-  return () => { resize.disconnect(); mutation?.disconnect(); };
+  return () => { resize.disconnect(); mutation?.disconnect(); undo(); };
 }
 
 /** New workspace: the live bar on a line of its own, last among the setup fields (client/setup-line.ts). */

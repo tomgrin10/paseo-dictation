@@ -16,6 +16,8 @@ export interface FakeCloud extends CloudProvider {
   failAfterWrites: number | null;
   /** end() never answers. */
   hangEnd: boolean;
+  /** Hears no words at all: no text while streaming, and end() answers "" (a provider that hears nothing). */
+  silent: boolean;
 }
 
 export function fakeCloud(id = "fake", label = "Invented Cloud"): FakeCloud {
@@ -27,6 +29,7 @@ export function fakeCloud(id = "fake", label = "Invented Cloud"): FakeCloud {
     failOpen: false,
     failAfterWrites: null,
     hangEnd: false,
+    silent: false,
     checkResult: { ok: true, message: "Key works." },
     async check() { return fake.checkResult; },
     async open(options: CloudStreamOptions): Promise<CloudStream> {
@@ -47,6 +50,7 @@ export function fakeCloud(id = "fake", label = "Invented Cloud"): FakeCloud {
             return;
           }
           ms += pcm.length / 32;
+          if (fake.silent) return;
           partial.push({ text: wordFor(pcm), endMs: ms });
           // Tokens carry their own spacing, like the real thing: joined with "" they read right.
           if (partial.length >= 2) { final.push(...partial.map((word) => word.text)); finalTokens.push(...partial.map((word) => ({ text: ` ${word.text}`, endMs: word.endMs }))); partial = []; }
@@ -56,6 +60,7 @@ export function fakeCloud(id = "fake", label = "Invented Cloud"): FakeCloud {
         async end() {
           record.ended = true;
           if (fake.hangEnd) return new Promise<string>(() => undefined);
+          if (fake.silent) return "";
           return [...final, ...partial.map((word) => word.text)].join(" ");
         },
         close() { record.closed = true; },

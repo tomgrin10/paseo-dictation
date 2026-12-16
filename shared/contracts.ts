@@ -14,7 +14,7 @@ export const recordingState = z.enum(["recording", "transcribing", "done", "fail
 export type RecordingStateName = z.infer<typeof recordingState>;
 
 /** Why a recording (or its rest) went to the local model: the provider, the reason, and where it took over. */
-export const cloudFallback = z.object({ provider: z.string(), reason: z.enum(["no-answer", "dropped", "cap"]), localFromMs: z.number().optional() });
+export const cloudFallback = z.object({ provider: z.string(), reason: z.enum(["no-answer", "dropped", "cap", "empty"]), localFromMs: z.number().optional() });
 export type CloudFallbackInfo = z.infer<typeof cloudFallback>;
 
 export const recordingSummary = z.object({
@@ -219,6 +219,12 @@ export const dictationSettings = z.object({
     needs: z.object({ id: z.string(), label: z.string(), bytes: z.number() }).optional(),
     /** The second model in use beside the main one. */
     helper: z.string().optional(),
+    /**
+     * The engine and language the next recording runs on: the cloud provider when it's the one (a key saved, not at
+     * the cap), else the local model above. The same decision the recording takes, so the bar names what transcribes
+     * and a recording's `via` always agrees with it (AGENTS.md "The bar names the engine that transcribes").
+     */
+    now: z.object({ via: z.enum(["cloud", "local"]), label: z.string().nullable(), language: z.string().nullable(), languageLabel: z.string().nullable() }).optional(),
   }),
   models: z.array(modelInfo),
   /**
