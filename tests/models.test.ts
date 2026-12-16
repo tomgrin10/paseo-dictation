@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { createHash, pbkdf2 } from "node:crypto";
+import { existsSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, request as loopbackRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -399,6 +399,31 @@ describe("downloads", () => {
     restart.start("example-model");
     assert.equal((await restart.settled("example-model"))?.state, "done", "a 200 answer to a Range request restarts from zero");
     honorRange = true;
+  });
+
+  test("a cut download's bytes are on disk before it says it failed, even on a busy machine", async () => {
+    // A busy machine: once the first bytes arrive, every libuv thread is taken, so the .part file's write waits in the
+    // queue while the server cuts the connection. "failed" must still mean every byte received is on disk and the
+    // file is closed, or a quick Start again resumes from the wrong offset (the flake in the resume test under a full
+    // verify). The size is read with statSync, which skips the queue, the moment the download says failed.
+    const models = join(dir, "models-g");
+    let busy: Promise<unknown>[] = [];
+    const occupy = (progress: DownloadProgress) => {
+      if (busy.length || progress.received === 0) return;
+      busy = Array.from({ length: 16 }, () => new Promise((resolve) => pbkdf2("x", "y", 200_000, 32, "sha256", resolve)));
+    };
+    const downloads = createDownloader({ loopbackRequest: loopbackRequest as never, dir: models, entry: () => entry(), onProgress: occupy, progressMs: 0 });
+    cut = Math.floor(archive.length / 2);
+    downloads.start("example-model");
+    const broken = await downloads.settled("example-model").finally(() => { cut = null; });
+    const part = join(models, ".downloads", "example-model.archive.part");
+    const onDisk = existsSync(part) ? statSync(part).size : 0;
+    await Promise.all(busy);
+    assert.ok(busy.length, "the machine was busy while bytes arrived");
+    assert.equal(broken?.state, "failed");
+    assert.ok(broken!.received > 0);
+    assert.equal(onDisk, broken!.received, "every byte received is written before failed is reported");
+    assert.match(broken?.error ?? "", /stopped early/, "the plain-words error, not the socket's");
   });
 
   test("a checksum mismatch deletes the file and says so", async () => {

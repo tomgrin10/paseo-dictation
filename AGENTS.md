@@ -134,6 +134,11 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   catalog that Paseo already downloaded keep using Paseo's files, and the plugin never deletes those. A download
   resumes (Range) or restarts safely, checks the catalog's size and sha256, writes to a temp file and unpacks into a
   temp folder, then renames into place; one at a time; https only. `tests/models.test.ts` covers each of these.
+  **A download settles only after its file is closed** (`fetchResumable` in `download.ts`): a dropped connection
+  ends the `.part` write stream and waits for `close`, never rejects while the open or writes still wait in libuv's
+  queue, so "failed" means every byte counted is on disk and nothing writes after it (12-16: on a busy machine the
+  resume test read an empty `.part`). Tests that check files a download left read them after `settled`, never on a
+  timer. Guarded by "a cut download's bytes are on disk before it says it failed, even on a busy machine".
 - **Whisper never gets a part without trailing silence.** sherpa-onnx stops Whisper after 6 tokens per second of audio
   (`csrc/offline-whisper-greedy-search-decoder.cc:193`, v1.12.28), and Hebrew needs 7 to 10, so dense Hebrew was cut off
   mid-word. The worker adds 10 s of silence to every Whisper part (at most 29 s in all) and sets `tailPaddings` to 50, so
