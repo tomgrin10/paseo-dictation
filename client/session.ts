@@ -205,6 +205,12 @@ export class DictationSession {
   private since = 0;
   private recovering = false;
   private local: LocalRecording[] = [];
+  /**
+   * Recordings handed to the line that the host hasn't accepted yet (`finish`). While the host can't be reached its
+   * line can't list them, so the first failed upload or finish puts them in `local` (the bar's "Saved on this
+   * device" note) until the host has them: the bar never goes blank over a recording (phone test A4, 12-16).
+   */
+  private handoffs = new Map<string, LocalRecording>();
   /** Recordings this page sent for an earlier one (reload, crash): their text goes after the box's draft. */
   private earlier = new Set<string>();
   /** Writes to this device, in order, never behind a network upload (a part reaches storage even while the host is unreachable). */
@@ -469,7 +475,7 @@ export class DictationSession {
           // Cancelled or dismissed: stop (cancel dropped this device's copies too). Handed to the line: keep trying
           // until the host has it (never lose audio).
           if (!track.handedOff && (this.view.id !== id || this.view.phase === "idle")) return;
-          if (!this.view.offline) this.set({ offline: true });
+          this.unreachable(id);
           await new Promise((resolve) => setTimeout(resolve, backoff(attempt)));
         }
       }
@@ -517,14 +523,15 @@ export class DictationSession {
     if (this.queued(id)) {
       // The line has it from here: parts keep uploading in order (each already in IndexedDB), and the mic is free.
       const uploads = this.uploads;
+      this.handoffs.set(id, { id, seconds: this.view.seconds, since: this.since, target: this.target });
       this.track.handedOff = true;
       this.generation++;
       this.set({ ...IDLE, ended: note ?? null });
       await uploads;
       // Handed to the line: ask until the host has it, whatever recording the session is on by then.
       for (let attempt = 0; ; attempt++) {
-        try { await this.deps.api.finish({ id, total, ...(where ?? {}) }); await this.forget(id); return; }
-        catch { await new Promise((resolve) => setTimeout(resolve, this.backoff(attempt))); }
+        try { await this.deps.api.finish({ id, total, ...(where ?? {}) }); this.reached(id); await this.forget(id); return; }
+        catch { this.unreachable(id); await new Promise((resolve) => setTimeout(resolve, this.backoff(attempt))); }
       }
     }
     this.set({ phase: "transcribing", level: 0, sending: Boolean(this.sender), ended: note ?? null });
@@ -545,6 +552,21 @@ export class DictationSession {
         await new Promise((resolve) => setTimeout(resolve, this.backoff(attempt)));
       }
     }
+  }
+
+  /** The host can't be reached: a handed-off recording shows as kept on this device (`local`) until it has it. */
+  private unreachable(id: string): void {
+    const handoff = this.handoffs.get(id);
+    if (handoff && !this.local.some((item) => item.id === id)) this.local = [...this.local, handoff];
+    if (!this.view.offline || handoff) this.set({ offline: true });
+  }
+
+  /** The host accepted a handed-off recording: its line row takes over from the note. */
+  private reached(id: string): void {
+    this.handoffs.delete(id);
+    if (!this.local.some((item) => item.id === id)) return;
+    this.local = this.local.filter((item) => item.id !== id);
+    this.set({ offline: this.local.length > 0 && this.view.offline });
   }
 
   async cancel(): Promise<void> {
@@ -588,12 +610,12 @@ export class DictationSession {
       if (leases.length) this.recheckAt(Math.min(...leases.map((part) => part.alive! + lease)) - now + 1);
       const byId = new Map<string, StoredChunk[]>();
       for (const part of parts) byId.set(part.id, [...(byId.get(part.id) ?? []), part]);
-      this.local = [...byId].map(([id, list]) => ({
+      this.local = [...this.local.filter((item) => this.handoffs.has(item.id)), ...[...byId].map(([id, list]) => ({
         id,
         seconds: Math.round(list.reduce((sum, part) => sum + (part.seq < 0 ? 0 : part.pcm.byteLength / 2), 0) / 16_000),
         since: list.find((part) => part.since)?.since ?? 0,
         target: list.find((part) => part.target)?.target ?? null,
-      }));
+      }))];
       this.set({});
       const backoff = this.deps.uploadBackoffMs ?? ((attempt: number) => Math.min(30_000, 500 * 2 ** attempt));
       for (const [id, list] of byId) {

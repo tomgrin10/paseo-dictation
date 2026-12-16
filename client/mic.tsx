@@ -363,12 +363,15 @@ export function MicNewWorkspace({ theme, host, layout }: PluginNewWorkspaceItemP
   // The bar gets a line of its own, last among the setup fields, right above the box (like in a chat): never beside
   // or over the project, host or directory (client/setup-line.ts). One root, always mounted, so the probe stays put.
   const root = useRef<View>(null);
-  const shown = !((view.phase === "idle" || !mine) && !items.length && !landed.length && !tap);
+  // Recordings only on this device (offline, a reload) say so here too, like a chat's bar: never a blank bar.
+  const notes = mine ? notesFor(view, entry.session) : [];
+  const shown = !((view.phase === "idle" || !mine) && !items.length && !landed.length && !tap && !notes.length);
   useEffect(() => (shown ? ownSetupLine(root.current) : undefined), [shown]);
   if (!canRecord()) return null;
   return <View ref={root} style={shown ? { width: "100%" } : { position: "absolute", width: 0, height: 0 }}>
     <View ref={probe} pointerEvents="none" style={{ position: "absolute", width: 0, height: 0 }} />
     {shown ? <>
+      <Notes theme={theme} notes={notes} compact={layout.compact} />
       <Rows entry={entry} items={items} landed={landed} theme={theme} compact={layout.compact} wav={wav} />
       {mine ? <SessionBar entry={entry} view={view} where={where} wav={wav} theme={theme} layout={layout} send={null} stop={() => void entry.session.stop({ intent: "edit", target: NEW_WORKSPACE_BOX })} idle={tap} /> : tap}
     </> : null}
