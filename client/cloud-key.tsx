@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Text, TextInput, View } from "react-native";
 import { Button, text } from "./kit";
 import { useDictationSettings } from "./models";
-import { cloudKeyProvider, ENGINE_WORDS } from "./choices";
+import { capReached, cloudKeyProvider, ENGINE_WORDS } from "./choices";
 import type { Theme } from "./theme";
 
 export function CloudKeyRow({ theme, compact, hostLabel }: { theme: Theme; compact: boolean; hostLabel: string }) {
@@ -27,7 +27,12 @@ export function CloudKeyRow({ theme, compact, hostLabel }: { theme: Theme; compa
   if (cloud.hasKey && cloud.provider === provider.id) {
     const check = cloud.check;
     const local = api.data?.effective.label ?? ENGINE_WORDS.local;
-    const engineHint = cloud.active
+    // At the monthly cap the cloud engine is skipped until next month, so the row names the local one.
+    const capped = capReached(api.data);
+    const runsCloud = cloud.active && !capped;
+    const engineHint = capped && cloud.active
+      ? `Monthly cap reached: ${local} transcribes until next month.`
+      : runsCloud
       ? `Live text from ${provider.label}; ${local} takes over when it doesn't answer.`
       : `${local} transcribes on ${hostLabel}.${cloud.isDefault ? "" : ` Auto runs it until you make ${provider.label} the default.`}`;
     // The Engine row below says what runs; this row is only about the key.
@@ -38,7 +43,7 @@ export function CloudKeyRow({ theme, compact, hostLabel }: { theme: Theme; compa
       </SettingsRow>
       <SettingsSelect label="Engine" hint={engineHint} value={cloud.engine ?? "auto"}
         options={[
-          { label: `${ENGINE_WORDS.auto} (now ${cloud.isDefault ? provider.label : local})`, value: "auto" as const },
+          { label: `${ENGINE_WORDS.auto} (now ${cloud.isDefault && !capped ? provider.label : local})`, value: "auto" as const },
           { label: local, value: "local" as const },
           { label: provider.label, value: "cloud" as const },
         ]}

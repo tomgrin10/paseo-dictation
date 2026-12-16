@@ -125,6 +125,8 @@ describe("the bar's menu: engine and language", () => {
     assert.equal(autoEngine(cloud(true))?.label, "Acme Speech");
     assert.deepEqual(autoEngine(cloud(true))?.choices.map((choice) => choice.id), ["auto", "he", "en"], "the provider's own languages");
     assert.match(menuLabel(cloud(true)), /Auto, now Acme Speech/);
+    const capped = on({ cloud: { ...cloud(true).cloud!, cap: { usd: 10, spentUsd: 10 } } });
+    assert.equal(autoEngine(capped)?.label, "Whisper Turbo", "at the monthly cap Auto runs the local engine");
     assert.equal(autoEngine(on({ model: "whisper-base" })), null, "a pick isn't Auto");
   });
 

@@ -123,9 +123,15 @@ export function autoEngine(settings: DictationSettings | undefined): { label: st
   const model = effectiveModel(settings);
   // A keyed cloud provider routes Auto only once it's the default (staged until then; AGENTS.md "The cloud engine").
   const cloud = settings.cloud;
-  const provider = cloud?.hasKey && cloud.isDefault ? cloud.providers.find((item) => item.id === cloud.provider) : undefined;
+  const provider = cloud?.hasKey && cloud.isDefault && !capReached(settings) ? cloud.providers.find((item) => item.id === cloud.provider) : undefined;
   if (provider) return { label: provider.label, choices: providerChoices(provider.languages, model?.choices ?? []) };
   return model ? { label: model.label, choices: model.choices } : null;
+}
+
+/** The monthly cap is reached: the cloud engine is skipped until next month (the server's capWords), so Auto names the local one. */
+export function capReached(settings: DictationSettings | undefined): boolean {
+  const cap = settings?.cloud?.cap;
+  return Boolean(cap && cap.spentUsd >= cap.usd);
 }
 
 /** A cloud provider's languages as menu choices: Detect, then each code, named like the local model names it. */
