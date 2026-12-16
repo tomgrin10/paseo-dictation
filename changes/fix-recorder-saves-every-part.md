@@ -1,0 +1,1 @@
+- Offline, dictation keeps every part on your device, says so honestly when it can't, and a recording cut off before it finished still finishes after a reload.

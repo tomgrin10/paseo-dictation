@@ -117,7 +117,11 @@ export type MirroredChunk = StoredChunk;
 const key = (chunk: Pick<MirroredChunk, "host" | "id" | "seq">) => `${chunk.host}/${chunk.id}/${String(chunk.seq).padStart(4, "0")}`;
 
 export const mirror = {
-  async put(chunk: MirroredChunk) { await run("readwrite", (store) => store.put(chunk, key(chunk))).catch(() => undefined); },
+  /** False when this device couldn't keep it (no IndexedDB here, or the write failed): the bar then never says it's saved. */
+  async put(chunk: MirroredChunk): Promise<boolean> {
+    if (!db()) return false;
+    try { await run("readwrite", (store) => store.put(chunk, key(chunk))); return true; } catch { return false; }
+  },
   async drop(chunk: Pick<MirroredChunk, "host" | "id" | "seq">) { await run("readwrite", (store) => store.delete(key(chunk))).catch(() => undefined); },
   async pending(host: string): Promise<MirroredChunk[]> {
     const all = await run<MirroredChunk[]>("readonly", (store) => store.getAll()).catch(() => undefined);
