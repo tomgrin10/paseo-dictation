@@ -32,7 +32,7 @@ export interface CloudStreamOptions {
   onError(error: Error): void;
 }
 
-/** What a stream cost: the provider's own numbers ("provider"), or the open-to-close time ("metered"). */
+/** What a stream cost: the provider's own numbers ("provider"), or the stream's time from its start message to close ("metered"; the connect before it is not billed). */
 export interface CloudUsage {
   seconds: number;
   source: "provider" | "metered";

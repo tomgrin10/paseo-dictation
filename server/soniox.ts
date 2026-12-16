@@ -106,7 +106,8 @@ export function sonioxProvider(options: SonioxOptions = {}): CloudProvider & { c
   async function open(stream: CloudStreamOptions): Promise<CloudStream> {
     if (!SocketClass) throw new Error("This Node has no web sockets.");
     const key = stream.key;
-    const openedAt = Date.now();
+    /** Metered from the start message (Soniox bills the stream from there, waits included), not the connect before it. */
+    let openedAt: number | null = null;
     let closedAt: number | null = null;
     let socket = connect(url, key);
     let closed = false;
@@ -212,7 +213,7 @@ export function sonioxProvider(options: SonioxOptions = {}): CloudProvider & { c
     };
 
     const wire = (target: Socket, first: string) => new Promise<void>((resolve, reject) => {
-      target.onopen = () => { target.send(first); lastSentAt = Date.now(); resolve(); };
+      target.onopen = () => { target.send(first); lastSentAt = Date.now(); openedAt ??= lastSentAt; resolve(); };
       target.onmessage = onMessage as unknown as typeof target.onmessage;
       target.onerror = () => reject(new Error("Soniox couldn't be reached."));
       target.onclose = () => {
@@ -245,7 +246,7 @@ export function sonioxProvider(options: SonioxOptions = {}): CloudProvider & { c
 
     return {
       meta: { provider: SONIOX.id, model: SONIOX.model },
-      usage: () => ({ seconds: ((closedAt ?? Date.now()) - openedAt) / 1000, source: "metered" }),
+      usage: () => ({ seconds: openedAt === null ? 0 : ((closedAt ?? Date.now()) - openedAt) / 1000, source: "metered" }),
       write(pcm) {
         if (closed || failed || ending) return;
         queue.push(pcm);
