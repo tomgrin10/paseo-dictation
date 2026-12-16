@@ -20,6 +20,18 @@ export interface MockOptions {
   hebrewFrom?: number;
   /** Never answer finalize or end. */
   hang?: boolean;
+  /** Answer the start message with this error, as Soniox does past auth (billing 402, 403, rate 429). */
+  startReply?: { code: number; type: string; message: string };
+  /** Answer the end of the stream with this error instead of the final words. */
+  endReply?: { code: number; type: string; message: string };
+}
+
+/**
+ * Soniox's own reply to a stream with no audio: the message is what the real service answered on 12-16 (the code and
+ * type are assumed; the check doesn't depend on them). It means the key got past auth.
+ */
+export const RECORDED = {
+  NO_AUDIO: { code: 400, type: "invalid_request", message: "No audio received." },
 }
 
 interface Session {
@@ -132,6 +144,7 @@ export async function startMock(options: MockOptions): Promise<Mock> {
           for (const old of session.sent.slice(lastSeq)) socket.write(frame(1, Buffer.from(old)));
           return;
         }
+        if (options.startReply) { fail(options.startReply.code, options.startReply.type, options.startReply.message); return; }
         mock.starts.push(message);
         session = { start: message, pending: [], ms: 0, seq: 0, requests: 0, sent: [], token: randomBytes(6).toString("hex") };
         sessions.set(session.token, session);
@@ -153,6 +166,9 @@ export async function startMock(options: MockOptions): Promise<Mock> {
       session.requests++;
       mock.controls.push("end");
       if (options.hang) return;
+      // Real Soniox refuses a stream that ended with no audio at all.
+      const reply = options.endReply ?? (session.ms === 0 ? RECORDED.NO_AUDIO : undefined);
+      if (reply) { fail(reply.code, reply.type, reply.message); return; }
       const finals = session.pending.splice(0, session.pending.length);
       send({ tokens: finals.map((t) => ({ ...t, is_final: true, confidence: 0.9 })), final_audio_proc_ms: session.ms, total_audio_proc_ms: session.ms, finished: true }, session);
       socket.end(frame(8, Buffer.alloc(0)));

@@ -89,8 +89,12 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   same core, so they use it too. **The key** lives in `<PASEO_HOME>/dictation/cloud/<provider>.key` (0600, folder
   0700, `server/cloud-keys.ts`), is read only to open a stream, and is never in settings, status, RPC output, the audit
   line, a log or an error; agents set it from a key file (`dictation_settings` `cloudKeyFile`), never as text. Saving runs the provider's
-  no-audio `check`: `refused` (the provider says the key is wrong) isn't saved; one it couldn't reach is saved, and
-  Settings shows the answer. **Context is only the person's list** (`cloudTerms`, `CloudStreamOptions.terms`): never
+  `check` (100 ms of silence, no speech): `refused` (the provider says the key is wrong) isn't saved; one it couldn't reach is saved, and
+  Settings shows the answer. **A check reads auth, not the reply's shape** (`checkReply` in `server/soniox.ts`): only
+  401/403/unauthenticated refuse a key; 402, 429 and 5xx keep it with the provider's words; any other reply came past
+  auth, so the key works (12-16: Soniox's "No audio received." to the old empty check read as a failure). The mock
+  answers an empty stream the way Soniox does (`RECORDED.NO_AUDIO` in `tests/soniox-mock.ts`), and each reply has a
+  case in "the key check reads each of Soniox's replies" (`tests/soniox.test.ts`). **Context is only the person's list** (`cloudTerms`, `CloudStreamOptions.terms`): never
   workspace, file or chat content; none listed, none sent. **Every cloud call comes from the server**: the Mac copy and
   phones send audio to the server, which holds the key; Auto routes a recording to it while its cloud engine is on
   (`ChooseInput.hostCloud`), and `Router.stream` sends live frames only there. Logs

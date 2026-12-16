@@ -165,7 +165,7 @@ is ready as soon as you stop. Every recording is still saved on your host first,
   drops mid-recording, its words up to the drop stay and the local model transcribes the rest, in order; the bar says
   where it dropped. **Retry** sends a saved recording through the cloud engine again.
 - **The key** is saved on your host (readable only by Paseo's user) and is never shown again, sent to the app or
-  logged. Saving it checks it with a call that sends no audio and shows "Key works." or the provider's answer. A key the
+  logged. Saving it checks it with a call that sends a moment of silence (no speech) and shows "Key works." or the provider's answer. A key the
   provider refuses isn't saved. **Remove key** goes back to local only.
 - **Words it should know:** names and jargon you list are sent as context with your audio. Nothing else is: no
   workspace, file or chat content.
