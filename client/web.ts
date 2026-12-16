@@ -2,6 +2,7 @@
 // Native clients get no mic here; see capture.ts for how a host recordAudio API plugs in.
 import { Platform } from "react-native";
 import { joinPrompt } from "./text";
+import { ownLine, type LineElement } from "./setup-line";
 import { MIC_TAKEN, type StoredChunk } from "./session";
 
 // The plugin's tsconfig has no DOM lib: the few browser APIs used here are typed at the call.
@@ -219,6 +220,12 @@ export function watchRailWidth(node: unknown, onWidth: (width: number) => void):
   observer.observe(rail);
   onWidth(rail.clientWidth);
   return () => observer.disconnect();
+}
+
+/** New workspace: the live bar on a line of its own, last among the setup fields (client/setup-line.ts). */
+export function ownSetupLine(node: unknown): () => void {
+  if (!isWeb || !node || typeof g.getComputedStyle !== "function") return () => undefined;
+  return ownLine(node as LineElement, (element) => g.getComputedStyle(element));
 }
 
 /**

@@ -20,7 +20,7 @@ import { clock, joinPrompt } from "./text";
 import { withAlpha, type Theme } from "./theme";
 import { BarChoices, ModelChip, useDictationSettings } from "./models";
 import { WatchLeases, type Lease } from "./watch";
-import { canSaveFiles, captureEnter, desktopHost, downloadFile, insertNearBox, mirror, paneHasAttachments, TOOLBAR_MIC, watchRailWidth, watchToolbarMic, whenOnline, whenPageHides } from "./web";
+import { canSaveFiles, captureEnter, desktopHost, downloadFile, insertNearBox, mirror, paneHasAttachments, TOOLBAR_MIC, ownSetupLine, watchRailWidth, watchToolbarMic, whenOnline, whenPageHides } from "./web";
 
 export const TOGGLE_ACTION = "toggle";
 export const CANCEL_ACTION = "cancel";
@@ -348,29 +348,26 @@ export function MicNewWorkspace({ theme, host, layout }: PluginNewWorkspaceItemP
   const { items, landed } = useLine(entry, NEW_WORKSPACE_BOX, { insert: (value, id) => entry.newBox.current ? place(entry, entry.newBox.current, value, id) : insertNearBox(probe.current, value) });
   const [toolbarMic, setToolbarMic] = useState(true);
   useEffect(() => watchToolbarMic(probe.current, setToolbarMic), []);
-  // On wide layouts the bar shares one row with the setup fields and the launch control. It takes up to FULL_BAR;
-  // when the row squeezes it below that, it goes to its short form (no live words, no shortcut hint) so it never
-  // spills over the launch control. Phones stack the fields, so it gets the whole width there.
-  const [tight, setTight] = useState(false);
-  useEffect(() => { if (view.phase === "idle") setTight(false); }, [view.phase]);
   // Only for a recording that started in a New workspace composer; a chat's has its own bar.
   const mine = entry.target.current?.context === "new-workspace" || entry.onNewWorkspace.current;
   // Paseo folded the toolbar mic into the model sheet (phones, a narrow window): one tap here instead.
   const tap = !toolbarMic && view.phase === "idle"
     ? <OneTap theme={theme} onPress={() => startFrom(entry, entry.newBox.current, NEW_WORKSPACE_BOX, true)} />
     : null;
+  // The bar gets a line of its own, last among the setup fields, right above the box (like in a chat): never beside
+  // or over the project, host or directory (client/setup-line.ts). One root, always mounted, so the probe stays put.
+  const root = useRef<View>(null);
+  const shown = !((view.phase === "idle" || !mine) && !items.length && !landed.length && !tap);
+  useEffect(() => (shown ? ownSetupLine(root.current) : undefined), [shown]);
   if (!canRecord()) return null;
-  const anchor = <View ref={probe} pointerEvents="none" style={{ position: "absolute", width: 0, height: 0 }} />;
-  if ((view.phase === "idle" || !mine) && !items.length && !landed.length && !tap) return anchor;
-  const content = <>
-    <Rows entry={entry} items={items} landed={landed} theme={theme} compact={layout.compact} wav={wav} />
-    {mine ? <SessionBar entry={entry} view={view} where={where} wav={wav} theme={theme} layout={layout} inline={tight && !layout.compact} send={null} stop={() => void entry.session.stop({ intent: "edit", target: NEW_WORKSPACE_BOX })} idle={tap} /> : tap}
-  </>;
-  if (layout.compact) return <>{anchor}<View style={{ width: "100%" }}>{content}</View></>;
-  return <>{anchor}<View onLayout={(event) => { if (!tight && event.nativeEvent.layout.width < FULL_BAR - 1) setTight(true); }}
-    style={tight ? { flexShrink: 0, alignItems: "flex-start" } : { width: FULL_BAR, flexShrink: 1, minWidth: 0 }}>{content}</View></>;
+  return <View ref={root} style={shown ? { width: "100%" } : { position: "absolute", width: 0, height: 0 }}>
+    <View ref={probe} pointerEvents="none" style={{ position: "absolute", width: 0, height: 0 }} />
+    {shown ? <>
+      <Rows entry={entry} items={items} landed={landed} theme={theme} compact={layout.compact} wav={wav} />
+      {mine ? <SessionBar entry={entry} view={view} where={where} wav={wav} theme={theme} layout={layout} send={null} stop={() => void entry.session.stop({ intent: "edit", target: NEW_WORKSPACE_BOX })} idle={tap} /> : tap}
+    </> : null}
+  </View>;
 }
-const FULL_BAR = 340;
 
 /** Every start names the box it came from; `newWorkspace` marks the New workspace screen's own mic (no composer). */
 function startFrom(entry: Shared, box: PluginComposer | null, endTarget: string | null, newWorkspace = false): void {
@@ -500,10 +497,10 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, width
     // Phones get two lines: what you're saying on top, the actions under your thumb (44pt each).
     const stacked = stackBar({ compact, inline, width });
     // Where it runs, unless a note already says so (the note names the host).
-    const place = where.note ? null : <Text numberOfLines={1} style={{ ...t.meta, color: c.foregroundMuted, flexShrink: 0.25, minWidth: 0 }}>{`on ${where.label}`}</Text>;
+    const place = where.note ? null : <Text numberOfLines={1} style={{ ...t.meta, color: c.foregroundMuted, flexShrink: 0.05, minWidth: 0 }}>{`on ${where.label}`}</Text>;
     const line = <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 8 : 10, minHeight: stacked ? 36 : undefined, flex: stacked ? undefined : 1, minWidth: 0 }}>
       <LevelDot theme={theme} level={view.level} live={live} />
-      <Meter theme={theme} levels={live ? view.levels : []} count={stacked ? 14 : bars} tone="live" />
+      <Meter theme={theme} levels={live ? view.levels : []} count={stacked ? 14 : bars} tone="live" fit />
       <Clock theme={theme} value={clock(view.seconds)} />
       {stacked || inline ? null : place}
       <View accessibilityLiveRegion="polite" style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>

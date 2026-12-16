@@ -65,11 +65,21 @@ describe("a narrow bar never draws over its buttons", () => {
     assert.match(meter, /justifyContent: "flex-end"/, "clip the oldest bars, keep the newest");
   });
 
+  test("the meter takes only the room the words leave, so the host's name isn't cut while bars remain", async () => {
+    // A shrinking item gives way in proportion to its full width, so a full-width meter still took a
+    // few pixels from "on dev-box" at 600 px ("on dev-…"). Starting from zero, it only grows into
+    // what's left, up to its full width.
+    const meter = body(await read("client/bar.tsx"), "Meter");
+    assert.match(meter, /fit \? \{ flexGrow: 1, flexBasis: 0, maxWidth: count \* 4 - 2 \}/, "never wider than its bars");
+    const bar = body(await read("client/mic.tsx"), "BarBody");
+    assert.match(bar, /<Meter [^>]*tone="live" fit \/>/, "the live line's meter fits; other rows keep theirs (a column's flex-basis is height)");
+  });
+
   test("the where-it-runs label can shrink", async () => {
     const bar = body(await read("client/mic.tsx"), "BarBody");
     const place = bar.match(/const place = [^\n]*/)?.[0] ?? "";
     assert.doesNotMatch(place, /flexShrink: 0[,\s}]/);
-    assert.match(place, /flexShrink: 0\.25/, "it gives way after the meter, so it doesn't collapse to \"on …\" first");
+    assert.match(place, /flexShrink: 0\.05/, "the meter gives up its bars first; the host's name is cut only when nothing else is left");
   });
 });
 
@@ -122,5 +132,20 @@ describe("the live bar fits its pane", () => {
     const mic = await read("client/mic.tsx");
     assert.match(body(mic, "BarBody"), /stackBar\(\{ compact, inline, width \}\)/);
     assert.match(mic, /width=\{width\}/, "SessionBar gets the rail's width");
+  });
+});
+
+describe("New workspace: the bar has a line of its own", () => {
+  // Ruling 12-16: on New workspace the bar sits on its own line right above the box at every width, never beside or
+  // over the project, host or directory, and never in a short form without words.
+  test("the item takes its own line while it shows anything", async () => {
+    const item = body(await read("client/mic.tsx"), "MicNewWorkspace");
+    assert.match(item, /ownSetupLine\(root\.current\)/);
+    assert.match(item, /width: "100%"/);
+  });
+
+  test("no squeezed or short form beside the setup fields", async () => {
+    const item = body(await read("client/mic.tsx"), "MicNewWorkspace");
+    assert.doesNotMatch(item, /FULL_BAR|tight|inline=/);
   });
 });
