@@ -27,7 +27,7 @@ export function Meter({ theme, levels, count, tone, fill }: { theme: Theme; leve
   const ink = tone === "warning" ? c.statusWarning : tone === "danger" ? c.statusDanger : c.foreground;
   const dim = withAlpha(ink, tone === "live" ? 0.28 : 0.22);
   const inked = fill === undefined ? count : Math.round(fill * count);
-  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ height: 20, flexDirection: "row", alignItems: "center", gap: 2 }}>
+  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ height: 20, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 2, flexShrink: 1, minWidth: 24, overflow: "hidden" }}>
     {heights.map((h, i) => {
       // Live: the newest readings in full ink, older ones settle back, like a trace.
       const age = count - 1 - i;
@@ -210,9 +210,9 @@ export function QueuedRows<Item extends QueueItem>({ theme, items, landed, compa
         <View accessibilityLabel={`${item.intent === "send" ? "Sends" : "Goes in the box"} when transcribed`}>
           <Icon name={failed ? "TriangleAlert" : item.intent === "send" ? "ArrowUp" : "Pencil"} size={12} color={failed ? c.statusWarning : c.foregroundMuted} />
         </View>
-        <View accessibilityRole="progressbar" accessibilityLabel="Transcribed" accessibilityValue={{ min: 0, max: 100, now: Math.round(doneFraction(item.parts, item.pending) * 100) }}>
+        {failed && compact ? null : <View accessibilityRole="progressbar" accessibilityLabel="Transcribed" accessibilityValue={{ min: 0, max: 100, now: Math.round(doneFraction(item.parts, item.pending) * 100) }}>
           <Meter theme={theme} levels={[]} count={bars} tone={failed ? "warning" : "working"} fill={doneFraction(item.parts, item.pending)} />
-        </View>
+        </View>}
         <Text numberOfLines={1} accessibilityHint={failed ? item.error : undefined} style={{ ...words, color: failed ? c.foreground : c.foregroundMuted }}>{tail(queuedWords(item), compact ? 32 : 80)}</Text>
         {place && !failed ? <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, color: c.foregroundMuted, flexShrink: 1, minWidth: 0 }}>{place(item)}</Text> : null}
         {failed ? <>

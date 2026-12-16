@@ -11,7 +11,7 @@ const read = (path: string) => readFile(join(root, path), "utf8");
 
 /** The body of `function <name>(` in a source file, up to the next top-level function. */
 function body(source: string, name: string): string {
-  const start = source.search(new RegExp(`^export function ${name}\\(|^function ${name}\\(`, "m"));
+  const start = source.search(new RegExp(`^(export )?function ${name}(<[^(]*>)?\\(`, "m"));
   assert.ok(start >= 0, `${name} not found`);
   const rest = source.slice(start + 1);
   const end = rest.search(/^(export )?function /m);
@@ -53,6 +53,35 @@ describe("where the live bar lives", () => {
     for (const context of COMPOSER_CONTEXTS) assert.ok(context in LIVE_BAR, context);
   });
 });
+
+describe("a narrow bar never draws over its buttons", () => {
+  // At 600 px (Paseo's side panel) the one-row bar had less room than its meter, clock and
+  // "on <host>" label wanted, so the label slid under the X and the pencil. Whatever doesn't fit
+  // must give way inside its own box: the meter clips its oldest bars, the label ellipsizes.
+  test("the meter shrinks and clips instead of overflowing", async () => {
+    const meter = body(await read("client/bar.tsx"), "Meter");
+    assert.match(meter, /overflow: "hidden"/);
+    assert.match(meter, /flexShrink: 1/);
+    assert.match(meter, /justifyContent: "flex-end"/, "clip the oldest bars, keep the newest");
+  });
+
+  test("the where-it-runs label can shrink", async () => {
+    const bar = body(await read("client/mic.tsx"), "BarBody");
+    const place = bar.match(/const place = [^\n]*/)?.[0] ?? "";
+    assert.doesNotMatch(place, /flexShrink: 0[,\s}]/);
+    assert.match(place, /flexShrink: 0\.25/, "it gives way after the meter, so it doesn't collapse to \"on …\" first");
+  });
+});
+
+describe("a failed row on a phone says what happened", () => {
+  // Three 44pt buttons (Retry, Download, Dismiss) leave little room on a phone; the meter of a failed
+  // recording carries nothing you act on, so it gives its room to the words ("Couldn't transcr…" before).
+  test("the queued row drops its meter when it failed on a phone", async () => {
+    const rows = body(await read("client/bar.tsx"), "QueuedRows");
+    assert.match(rows, /failed && compact \? null : <View accessibilityRole="progressbar"/);
+  });
+});
+
 
 describe("the bar's line spans this Mac and the host", () => {
   // Since rendezvous v2 a recording on this Mac joins the Mac copy's line like a host one joins the host's; the bar
