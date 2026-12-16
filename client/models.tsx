@@ -3,7 +3,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { ExternalLink, Icon, SettingsRow, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ScrollView, Text, View, type LayoutChangeEvent, type ViewStyle } from "react-native";
-import { modelDeleteRpc, modelDownloadRpc, settingsGetRpc, settingsSetRpc, type BarAction, type DictationSettings, type ModelInfo } from "../shared/contracts.ts";
+import { cloudKeyRpc, modelDeleteRpc, modelDownloadRpc, settingsGetRpc, settingsSetRpc, type BarAction, type DictationSettings, type ModelInfo } from "../shared/contracts.ts";
 import { chipWords, languageHint, splitModels, downloadFraction, downloading, downloadWords, effectiveModel, hasMoreLanguages, languageOptions, languagesWords, megabytes } from "./choices";
 import { Button, errorText, IconButton, text } from "./kit";
 import { PressScale } from "./motion";
@@ -26,6 +26,8 @@ export interface SettingsApi {
   change(patch: Patch): Promise<void>;
   download(id: string): Promise<void>;
   remove(id: string): Promise<void>;
+  /** Saves (or with null, deletes) the cloud engine's key. The key only goes to the host; nothing sends it back. */
+  setCloudKey(provider: string, key: string | null): Promise<void>;
 }
 
 export function useDictationSettings(): SettingsApi {
@@ -33,6 +35,7 @@ export function useDictationSettings(): SettingsApi {
   const set = useRpc(settingsSetRpc);
   const download = useRpc(modelDownloadRpc);
   const remove = useRpc(modelDeleteRpc);
+  const cloudKey = useRpc(cloudKeyRpc);
   useSyncExternalStore((listener) => { store.listeners.add(listener); return () => store.listeners.delete(listener); }, () => store.version);
   const busy = downloading(store.data);
   useEffect(() => {
@@ -50,6 +53,7 @@ export function useDictationSettings(): SettingsApi {
     change: (patch) => run(() => set(patch)),
     download: (id) => run(() => download({ id })),
     remove: (id) => run(() => remove({ id })),
+    setCloudKey: (provider, key) => run(() => cloudKey({ provider, key })),
   };
 }
 

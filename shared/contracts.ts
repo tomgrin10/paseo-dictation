@@ -25,6 +25,10 @@ export const recordingSummary = z.object({
   source: z.string(),
   /** When it's deleted on its own; absent while it's kept until you delete it. */
   deletesAt: z.number().optional(),
+  /** Streaming to the cloud engine: the client sends live audio (`dictation.stream`) for live text. */
+  via: z.literal("cloud").optional(),
+  /** Plain words for the bar, only when the cloud engine fell back to the local model. */
+  note: z.string().optional(),
 });
 export type RecordingSummary = z.infer<typeof recordingSummary>;
 
@@ -86,6 +90,8 @@ export const queueItem = z.object({
   deliverable: z.boolean(),
   fallback: queueFallback.optional(),
   error: z.string().optional(),
+  /** Only when the cloud engine fell back to the local model. */
+  note: z.string().optional(),
   source: z.string(),
   createdAt: z.number(),
   /** The starting client's clock; order several hosts' lines by it (createdAt is each host's own clock). */
@@ -128,6 +134,8 @@ export const engineStatus = z.object({
   line: z.array(queueItem),
   root: z.string(),
   socket: z.string().nullable(),
+  /** The cloud engine in use (its provider's name), or null when the local model does everything. */
+  cloud: z.string().nullable().optional(),
 });
 export type EngineStatusInfo = z.infer<typeof engineStatus>;
 export const statusRpc = defineRpc({ name: "dictation.status", input: z.object({}), output: engineStatus });
@@ -140,6 +148,7 @@ export const dictationEvent = z.object({
   text: z.string(),
   pending: z.number(),
   error: z.string().optional(),
+  note: z.string().optional(),
 });
 export type DictationEventInfo = z.infer<typeof dictationEvent>;
 export const watchSubscription = defineSubscription({ name: "dictation.watch", input: byId, event: dictationEvent });
@@ -199,6 +208,11 @@ export const dictationSettings = z.object({
     helper: z.string().optional(),
   }),
   models: z.array(modelInfo),
+  /**
+   * The cloud engine (opt-in): the providers this plugin has, the chosen one, and whether its key is saved. Never the
+   * key. Absent when no provider is registered: then nothing about a cloud shows anywhere (AGENTS.md).
+   */
+  cloud: z.object({ providers: z.array(z.object({ id: z.string(), label: z.string() })).min(1), provider: z.string().nullable(), hasKey: z.boolean() }).optional(),
 });
 export type DictationSettings = z.infer<typeof dictationSettings>;
 export const settingsGetRpc = defineRpc({ name: "dictation.settings.get", input: z.object({}), output: dictationSettings });
@@ -207,6 +221,18 @@ export const settingsSetRpc = defineRpc({
   name: "dictation.settings.set",
   input: z.object({ model: z.string().max(100).nullable().optional(), language: z.string().max(40).nullable().optional(), mainAction: barAction.optional(), enterKey: barAction.optional(), moreModels: z.boolean().optional() }),
   output: dictationSettings,
+});
+/** Saves a cloud provider's key (it becomes the default engine) or, with null, deletes it. The key only goes in. */
+export const cloudKeyRpc = defineRpc({
+  name: "dictation.cloud.key",
+  input: z.object({ provider: z.string().max(40), key: z.string().max(4096).nullable() }),
+  output: dictationSettings,
+});
+/** Live audio for a recording streaming to the cloud engine: `at` is its first sample's offset. Not saved (parts are). */
+export const streamRpc = defineRpc({
+  name: "dictation.stream",
+  input: z.object({ id: recordingId, at: z.number().int().min(0), pcm: z.string().max(400_000) }),
+  output: z.object({ ok: z.boolean() }),
 });
 export const modelDownloadRpc = defineRpc({ name: "dictation.model.download", input: z.object({ id: z.string().max(100) }), output: dictationSettings });
 export const modelDeleteRpc = defineRpc({ name: "dictation.model.delete", input: z.object({ id: z.string().max(100) }), output: dictationSettings });

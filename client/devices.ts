@@ -15,7 +15,7 @@ import type { SessionApi } from "./session.ts";
  * The handshake. Bump it on any change to `DeviceEngine` or `RegisteredCopy`: copies with a different number never
  * see each other, and dictation runs on the workspace's host.
  */
-export const RENDEZVOUS_VERSION = 2;
+export const RENDEZVOUS_VERSION = 3;
 const KEY = Symbol.for("paseo-dictation.rendezvous");
 /** The container's own shape. It never changes: new fields go on the entries, behind RENDEZVOUS_VERSION. */
 const SHAPE = 1;
