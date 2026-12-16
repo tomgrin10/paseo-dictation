@@ -85,7 +85,7 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   (every saved part from disk, usage kind `retry`), else local. The cap (`cloudCapUsd`, off by default) and any other
   reason `open()` says no reach the bar through `LiveEngine.why`. Words come with the cloud's language tags as `dir`
   (rtl/ltr), which the live line follows. Every bar note fits one phone line (`NOTE_MAX`, 33 characters with the
-  provider's label; longer ones were cut off mid-word in the 12-16 renders). The endpoint (Use for Paseo's dictation) and the socket go through the
+  provider's label; `fallbackWords`' short forms too, tested in `tests/choices.test.ts`; longer ones were cut off mid-word in the 12-16 renders). The endpoint (Use for Paseo's dictation) and the socket go through the
   same core, so they use it too. **The key** lives in `<PASEO_HOME>/dictation/cloud/<provider>.key` (0600, folder
   0700, `server/cloud-keys.ts`), is read only to open a stream, and is never in settings, status, RPC output, the audit
   line, a log or an error; agents set it from a key file (`dictation_settings` `cloudKeyFile`), never as text. Saving runs the provider's

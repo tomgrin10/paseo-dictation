@@ -194,7 +194,8 @@ export function fallbackWords(fallback: EngineFallback, where: { local: string; 
   if (where.short) {
     const short = shortName(where.local);
     if (fallback.reason === "cap") return `Cap reached; ${short} now`;
-    return `${fallback.provider} ${fallback.reason === "dropped" ? "dropped" : "didn't answer"}; ${short} now`;
+    // One phone line holds about 33 characters (NOTE_MAX): "didn't answer" pushed "now" off a 390 px phone.
+    return `${fallback.provider} ${fallback.reason === "dropped" ? "dropped" : "down"}; ${short} now`;
   }
   if (fallback.reason === "cap") return `Monthly cap reached, so ${local} is transcribing`;
   const why = fallback.reason === "dropped" ? `dropped${at ? ` at ${at}` : ""}` : "didn't answer";
