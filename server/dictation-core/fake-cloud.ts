@@ -8,7 +8,9 @@ export const wordFor = (pcm: Uint8Array) => WORDS[pcm[0]! % WORDS.length]!;
 
 export interface FakeCloud extends CloudProvider {
   /** Every stream opened, with what it was given. */
-  opened: { key: string; language: string; writes: Uint8Array[]; ended: boolean; closed: boolean }[];
+  opened: { key: string; language: string; terms?: string[]; writes: Uint8Array[]; ended: boolean; closed: boolean }[];
+  /** What check(key) answers. */
+  checkResult: { ok: boolean; message: string; refused?: boolean };
   failOpen: boolean;
   /** The stream errors after this many writes. */
   failAfterWrites: number | null;
@@ -25,9 +27,11 @@ export function fakeCloud(id = "fake", label = "Invented Cloud"): FakeCloud {
     failOpen: false,
     failAfterWrites: null,
     hangEnd: false,
+    checkResult: { ok: true, message: "Key works." },
+    async check() { return fake.checkResult; },
     async open(options: CloudStreamOptions): Promise<CloudStream> {
       if (fake.failOpen) throw new Error("invented provider refused the connection");
-      const record = { key: options.key, language: options.language, writes: [] as Uint8Array[], ended: false, closed: false };
+      const record = { key: options.key, language: options.language, ...(options.terms ? { terms: options.terms } : {}), writes: [] as Uint8Array[], ended: false, closed: false };
       fake.opened.push(record);
       const final: string[] = [];
       const finalTokens: { text: string; endMs: number }[] = [];

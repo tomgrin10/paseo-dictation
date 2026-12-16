@@ -12,6 +12,12 @@ export interface CloudText {
   dir?: "rtl" | "ltr";
 }
 
+export interface KeyCheck {
+  ok: boolean;
+  message: string;
+  refused?: boolean;
+}
+
 export interface CloudStreamOptions {
   /** The person's key for this provider. Never logged, never sent anywhere but the provider. */
   key: string;
@@ -19,6 +25,8 @@ export interface CloudStreamOptions {
   language: string;
   /** Audio is 16 kHz mono PCM16 little-endian, in order, with no gaps. */
   sampleRate: 16_000;
+  /** Words the person listed in Settings to help recognition (names, jargon). Absent: nothing is sent as context. */
+  terms?: string[];
   onText(text: CloudText): void;
   /** The stream can't go on (dropped, refused, rate limited). The core falls back to the local model. */
   onError(error: Error): void;
@@ -52,8 +60,11 @@ export interface CloudProvider {
   /** The published price, for estimates (the cost page and the spend cap); Settings can override it. */
   rate?: { usdPerHour: number; source: string };
   open(options: CloudStreamOptions): Promise<CloudStream>;
-  /** A no-audio call to check a key: "Key works." or the provider's own words, never the key. */
-  check?(key: string): Promise<{ ok: boolean; message: string }>;
+  /**
+   * A no-audio call to check a key: "Key works." or the provider's own words, never the key. `refused`: the provider
+   * said the key is wrong (it isn't saved); a check that couldn't reach the provider saves the key and says so.
+   */
+  check?(key: string): Promise<KeyCheck>;
 }
 
 /**

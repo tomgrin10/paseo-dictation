@@ -215,14 +215,26 @@ export const dictationSettings = z.object({
    * The cloud engine (opt-in): the providers this plugin has, the chosen one, and whether its key is saved. Never the
    * key. Absent when no provider is registered: then nothing about a cloud shows anywhere (AGENTS.md).
    */
-  cloud: z.object({ providers: z.array(z.object({ id: z.string(), label: z.string() })).min(1), provider: z.string().nullable(), hasKey: z.boolean() }).optional(),
+  cloud: z.object({
+    providers: z.array(z.object({ id: z.string(), label: z.string() })).min(1),
+    provider: z.string().nullable(),
+    hasKey: z.boolean(),
+    /** The last key check's answer ("Key works." or the provider's words), until the key changes. */
+    check: z.object({ ok: z.boolean(), message: z.string() }).optional(),
+    /** The person's words for the cloud engine's context; nothing else is sent. */
+    terms: z.array(z.string()),
+    /** The monthly spend cap and this month's spend; null: no cap (the default). */
+    cap: z.object({ usd: z.number(), spentUsd: z.number() }).nullable(),
+  }).optional(),
 });
 export type DictationSettings = z.infer<typeof dictationSettings>;
 export const settingsGetRpc = defineRpc({ name: "dictation.settings.get", input: z.object({}), output: dictationSettings });
 /** Each key given changes; null clears a choice (back to Paseo's setting). */
 export const settingsSetRpc = defineRpc({
   name: "dictation.settings.set",
-  input: z.object({ model: z.string().max(100).nullable().optional(), language: z.string().max(40).nullable().optional(), mainAction: barAction.optional(), enterKey: barAction.optional(), moreModels: z.boolean().optional() }),
+  input: z.object({ model: z.string().max(100).nullable().optional(), language: z.string().max(40).nullable().optional(), mainAction: barAction.optional(), enterKey: barAction.optional(), moreModels: z.boolean().optional(),
+    cloudTerms: z.array(z.string().max(100)).max(200).nullable().optional(),
+    cloudCapUsd: z.number().min(0).max(100_000).nullable().optional() }),
   output: dictationSettings,
 });
 /** Saves a cloud provider's key (it becomes the default engine) or, with null, deletes it. The key only goes in. */

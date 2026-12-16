@@ -1,11 +1,12 @@
-// The Soniox adapter for the cloud engine (server/dictation-core/cloud.ts). Real-time WebSocket API as documented
+// The Soniox adapter for the cloud engine (server/dictation-core/cloud.ts). Real-time socket API as documented
 // on 2026-12-16 (soniox.com/docs/stt/api-reference/websocket-api): the key goes in the connection's subprotocol,
 // never in a message; a JSON start message; 16 kHz PCM16 audio; {"type":"finalize"} then "" ends at once (Done);
 // enable_reconnect with seq replay; a JSON ping only during pauses. Logs never carry the key, audio or words.
 // AGENTS.md "The cloud engine". The one network exception for it is in tests/plugin.test.ts.
-import type { CloudProvider, CloudStream, CloudStreamOptions, CloudText } from "./dictation-core/cloud.ts";
+import type { CloudProvider, CloudStream, CloudStreamOptions, CloudText, KeyCheck } from "./dictation-core/cloud.ts";
 
 const SocketClass = globalThis.WebSocket;
+type Socket = InstanceType<typeof SocketClass>;
 
 /** The catalog data: one place to change the model or the rate. */
 export const SONIOX = {
@@ -30,8 +31,6 @@ export interface SonioxOptions {
   /** Tests only: a stand-in server on 127.0.0.1. Production always uses SONIOX.url. */
   url?: string;
   pingMs?: number;
-  /** The words the person listed in Settings (Soniox's context terms); nothing else is ever sent as context. */
-  terms: () => string[];
   log?: (line: string) => void;
 }
 
@@ -59,20 +58,21 @@ function direction(tokens: Token[]): "rtl" | "ltr" | undefined {
   return he > other ? "rtl" : "ltr";
 }
 
-export function sonioxProvider(options: SonioxOptions): CloudProvider & { check(key: string): Promise<{ ok: boolean; message: string }> } {
+export function sonioxProvider(options: SonioxOptions = {}): CloudProvider & { check(key: string): Promise<KeyCheck> } {
   const url = options.url ?? SONIOX.url;
   if (!/^wss:\/\/stt-rt\.soniox\.com\//.test(url) && !/^ws:\/\/127\.0\.0\.1:\d+\//.test(url)) throw new Error("Soniox's address is fixed.");
   const pingMs = options.pingMs ?? PING_MS;
   const log = options.log ?? (() => undefined);
 
-  function connect(target: string, key: string): WebSocket {
+  function connect(target: string, key: string): Socket {
     const socket = new SocketClass(target, ["soniox-api-key", key]);
     socket.binaryType = "arraybuffer";
     return socket;
   }
 
-  function startMessage(language: string): string {
-    const terms = options.terms().map((term) => term.trim()).filter(Boolean);
+  /** Context terms: only the person's list from Settings (`CloudStreamOptions.terms`); nothing else is ever sent. */
+  function startMessage(language: string, listed: string[] = []): string {
+    const terms = listed.map((term) => term.trim()).filter(Boolean);
     return JSON.stringify({
       model: SONIOX.model, audio_format: "pcm_s16le", sample_rate: 16000, num_channels: 1, language_hints: hints(language),
       enable_language_identification: true, enable_reconnect: true, ...(terms.length ? { context: { terms } } : {}),
@@ -80,7 +80,7 @@ export function sonioxProvider(options: SonioxOptions): CloudProvider & { check(
   }
 
   async function open(stream: CloudStreamOptions): Promise<CloudStream> {
-    if (!SocketClass) throw new Error("This Node has no WebSocket.");
+    if (!SocketClass) throw new Error("This Node has no web sockets.");
     const key = stream.key;
     const openedAt = Date.now();
     let closedAt: number | null = null;
@@ -187,7 +187,7 @@ export function sonioxProvider(options: SonioxOptions): CloudProvider & { check(
       }
     };
 
-    const wire = (target: WebSocket, first: string) => new Promise<void>((resolve, reject) => {
+    const wire = (target: Socket, first: string) => new Promise<void>((resolve, reject) => {
       target.onopen = () => { target.send(first); lastSentAt = Date.now(); resolve(); };
       target.onmessage = onMessage as unknown as typeof target.onmessage;
       target.onerror = () => reject(new Error("Soniox couldn't be reached."));
@@ -217,7 +217,7 @@ export function sonioxProvider(options: SonioxOptions): CloudProvider & { check(
     }, Math.max(10, Math.floor(pingMs / 4)));
     pinger.unref?.();
 
-    await wire(socket, startMessage(stream.language)).catch((error) => { shut(); throw error; });
+    await wire(socket, startMessage(stream.language, stream.terms)).catch((error) => { shut(); throw error; });
 
     return {
       meta: { provider: SONIOX.id, model: SONIOX.model },
@@ -244,18 +244,19 @@ export function sonioxProvider(options: SonioxOptions): CloudProvider & { check(
   }
 
   /** Opens a stream with no audio and ends it at once: "Key works." or Soniox's own words. Never the key. */
-  async function check(key: string): Promise<{ ok: boolean; message: string }> {
-    let socket: WebSocket;
+  async function check(key: string): Promise<KeyCheck> {
+    let socket: Socket;
     try { socket = connect(url, key); } catch { return { ok: false, message: "Soniox couldn't be reached." }; }
     return new Promise((resolve) => {
       let settled = false;
-      const done = (result: { ok: boolean; message: string }) => { if (settled) return; settled = true; clearTimeout(timer); try { socket.close(); } catch { /* closed */ } resolve(result); };
+      const done = (result: KeyCheck) => { if (settled) return; settled = true; clearTimeout(timer); try { socket.close(); } catch { /* closed */ } resolve(result); };
       const timer = setTimeout(() => done({ ok: false, message: "Soniox didn't answer in 10 seconds." }), 10_000);
       socket.onopen = () => { socket.send(JSON.stringify({ model: SONIOX.model, audio_format: "pcm_s16le", sample_rate: 16000, num_channels: 1 })); socket.send(""); };
       socket.onmessage = (event) => {
         let response: Response;
         try { response = JSON.parse(String(event.data)) as Response; } catch { return; }
-        if (response.error_code) done({ ok: false, message: `Soniox: ${plain(response.error_message, key)}` });
+        // 401: Soniox says the key is wrong, so it isn't saved. Anything else (402 billing, 429) keeps it.
+        if (response.error_code) done({ ok: false, message: `Soniox: ${plain(response.error_message, key)}`, ...(response.error_code === 401 || response.error_type === "unauthenticated" ? { refused: true } : {}) });
         else if (response.finished) done({ ok: true, message: "Key works." });
       };
       socket.onerror = () => done({ ok: false, message: "Soniox couldn't be reached." });

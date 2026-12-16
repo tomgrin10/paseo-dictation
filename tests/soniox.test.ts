@@ -19,8 +19,8 @@ afterEach(async () => { await mock?.close(); mock = null; });
 async function open(options: { terms?: string[]; language?: string; pingMs?: number; log?: string[] } = {}) {
   const texts: CloudText[] = [];
   const errors: Error[] = [];
-  const provider = sonioxProvider({ url: mock!.url, pingMs: options.pingMs, terms: () => options.terms ?? [], log: (line) => options.log?.push(line) });
-  const stream: CloudStream = await provider.open({ key: KEY, language: options.language ?? "auto", sampleRate: 16_000, onText: (text) => texts.push(text), onError: (error) => errors.push(error) });
+  const provider = sonioxProvider({ url: mock!.url, pingMs: options.pingMs, log: (line) => options.log?.push(line) });
+  const stream: CloudStream = await provider.open({ key: KEY, language: options.language ?? "auto", sampleRate: 16_000, ...(options.terms ? { terms: options.terms } : {}), onText: (text) => texts.push(text), onError: (error) => errors.push(error) });
   return { stream, texts, errors };
 }
 
@@ -116,9 +116,10 @@ describe("the Soniox adapter", () => {
 
   test("a wrong key: the provider's error, never the key", async () => {
     mock = await startMock({ key: "snx-the-right-one" });
-    const provider = sonioxProvider({ url: mock.url, terms: () => [] });
+    const provider = sonioxProvider({ url: mock.url });
     const bad = await provider.check!(KEY);
     assert.equal(bad.ok, false);
+    assert.equal(bad.refused, true, "Soniox said the key is wrong: it isn't saved");
     assert.match(bad.message, /Incorrect API key provided/);
     assert.ok(!bad.message.includes(KEY));
     const errors: Error[] = [];
@@ -130,7 +131,7 @@ describe("the Soniox adapter", () => {
 
   test("the key check sends no audio and says the key works", async () => {
     mock = await startMock({ key: KEY });
-    const provider = sonioxProvider({ url: mock.url, terms: () => [] });
+    const provider = sonioxProvider({ url: mock.url });
     assert.deepEqual(await provider.check!(KEY), { ok: true, message: "Key works." });
     assert.equal(mock.audioFrames, 0);
     assert.deepEqual(mock.controls, ["end"]);
