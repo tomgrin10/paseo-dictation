@@ -1,10 +1,21 @@
 // Family kit (Transcript Search, Follow-up, Defer): one button vocabulary and type scale.
+import type React from "react";
 import { Text, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { PressScale, Spinner } from "./motion";
 import { raised, tabular, withAlpha, type Colors, type Theme } from "./theme";
 
 export type { Theme } from "./theme";
+
+/**
+ * Paseo's SettingsSection gives its content no inset, and SettingsRow pads its own text 16 px each side. Anything else
+ * placed straight in a section (a chart, a meter, a field under a row) goes through RowInset, so it lines up with the
+ * rows. The usage renders measure this (`CHECK_INSET=1`).
+ */
+export const ROW_INSET = 16;
+export function RowInset({ children }: { children: React.ReactNode }) {
+  return <View style={{ paddingHorizontal: ROW_INSET }}>{children}</View>;
+}
 
 export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

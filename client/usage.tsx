@@ -5,7 +5,7 @@ import { SettingsRow, SettingsSection } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { usageGetRpc, usageSetRpc, type UsageInfo } from "../shared/contracts";
-import { Button, errorText, text } from "./kit";
+import { Button, errorText, RowInset, text } from "./kit";
 import { usageWords } from "./choices";
 import { useDictationSettings } from "./models";
 import { tabular, withAlpha, type Theme } from "./theme";
@@ -34,10 +34,10 @@ export function UsageSection({ theme, compact }: { theme: Theme; compact: boolea
   const change = (patch: { period?: UsageInfo["period"]; usdPerHour?: number | null }) =>
     set(patch).then((data) => { setUsage(data.usage); setProblem(null); }, (error) => setProblem(errorText(error)));
   return <SettingsSection title="Cloud cost">
-    <UsageCard theme={theme} compact={compact} usage={usage} onPeriod={(period) => void change({ period })} />
-    {usage.cap ? <CapMeter theme={theme} cap={usage.cap} /> : null}
+    <RowInset><UsageCard theme={theme} compact={compact} usage={usage} onPeriod={(period) => void change({ period })} /></RowInset>
+    {usage.cap ? <RowInset><CapMeter theme={theme} cap={usage.cap} /></RowInset> : null}
     <RateRow theme={theme} compact={compact} usage={usage} onRate={(usdPerHour) => change({ usdPerHour })} />
-    {problem ? <Text style={{ ...text(theme.colors).meta, color: theme.colors.statusDanger }}>{problem}</Text> : null}
+    {problem ? <RowInset><Text style={{ ...text(theme.colors).meta, color: theme.colors.statusDanger }}>{problem}</Text></RowInset> : null}
   </SettingsSection>;
 }
 
@@ -119,6 +119,7 @@ function RateRow({ theme, compact, usage, onRate }: { theme: Theme; compact: boo
     <SettingsRow label="Price per hour" hint={hint}>
       {rate?.source === "user" ? <Button title="Use published" theme={theme} compact={compact} small loading={busy} onPress={() => save(null)} accessibilityLabel={`Use ${usage.provider}'s published price`} /> : null}
     </SettingsRow>
+    <RowInset>
     <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
       <TextInput
         testID="dictation-usage-rate"
@@ -133,5 +134,6 @@ function RateRow({ theme, compact, usage, onRate }: { theme: Theme; compact: boo
       <Text style={t.meta}>US$ per hour</Text>
       <Button title="Save" theme={theme} compact={compact} small disabled={!valid} loading={busy} onPress={() => save(value)} accessibilityLabel="Save the price per hour" />
     </View>
+    </RowInset>
   </View>;
 }
