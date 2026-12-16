@@ -1,0 +1,1 @@
+- Settings: the Cloud cost block (total, chart, cap meter, price field) lines up with the rows above it.

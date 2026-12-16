@@ -276,6 +276,10 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   once (`watchDeviceLine` gives `null`), never a stale snapshot. Text that went in while the Mac vanished before hearing
   `inserted` is owed: when the id shows up on the host (moved), it's marked inserted there, never delivered twice.
   `tests/across.test.ts`: skewed clocks both ways, a Mac that vanishes mid-claim, two windows racing, unlisted items.
+- **Settings content lines up with the rows.** Paseo's `SettingsSection` gives its content no inset and `SettingsRow`
+  pads its own text 16 px each side, so anything else placed in a section (a chart, a meter, a field under a row) goes
+  through `RowInset` (`client/kit.tsx`, `ROW_INSET`). "the Cloud cost block lines up with the settings rows" in
+  `tests/usage.test.ts`; the usage renders measure it with `CHECK_INSET=1`.
 - **Settings file**: every plugin setting goes through `server/settings-file.ts` (`SettingsFile.read()`,
   `update(patch)`): it keeps keys it doesn't know, serializes writes, writes atomically (tmp, fsync, rename) and keeps
   an unreadable file aside instead of overwriting it.

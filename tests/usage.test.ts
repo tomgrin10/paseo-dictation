@@ -144,3 +144,23 @@ describe("spend vs cap shows once", () => {
     assert.match(page, /cap\.spentUsd/);
   });
 });
+
+describe("the Cloud cost block lines up with the settings rows", () => {
+  // Paseo's SettingsSection gives its content no inset; SettingsRow pads its own text (16 px each side). Anything
+  // else placed straight in a section sits 16 px left of the rows, and the chart's last axis label reached the edge.
+  // The render check (`CHECK_INSET=1` in the usage renders) measures it in the page; this holds the code side.
+  test("every free-standing piece of the section goes through RowInset", async () => {
+    const kit = await readFile(new URL("../client/kit.tsx", import.meta.url), "utf8");
+    assert.match(kit, /export const ROW_INSET = 16;/);
+    assert.match(kit, /export function RowInset\(/);
+    const page = await readFile(new URL("../client/usage.tsx", import.meta.url), "utf8");
+    const section = page.slice(page.indexOf('<SettingsSection title="Cloud cost">'), page.indexOf("</SettingsSection>"));
+    for (const piece of ["<UsageCard", "<CapMeter", "{problem ?"]) {
+      const line = section.split("\n").find((each) => each.includes(piece));
+      assert.ok(line, piece);
+      assert.match(line, /<RowInset>/, `${piece} sits inside RowInset`);
+    }
+    const rate = page.slice(page.indexOf("function RateRow"));
+    assert.match(rate, /<RowInset>\s*<View style=\{\{ flexDirection: "row"/, "the price field lines up with the row above it");
+  });
+});
