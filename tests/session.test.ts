@@ -7,7 +7,7 @@ const summary = (id: string, patch: Partial<RecordingSummary> = {}): RecordingSu
 const wait = () => new Promise((resolve) => setTimeout(resolve, 5));
 async function until(check: () => boolean) { for (let i = 0; i < 300; i++) { if (check()) return; await wait(); } throw new Error("timed out"); }
 
-function harness(options: { finishFailures?: number; stored?: StoredChunk[]; chunkFailures?: number; micError?: Error; insert?: boolean; silentAfterMs?: number; now?: () => number; queue?: boolean | ((id: string) => boolean); ids?: string[]; endTarget?: string; putFails?: (chunk: StoredChunk) => boolean; putDelay?: (chunk: StoredChunk) => Promise<void> } = {}) {
+function harness(options: { finishFailures?: number; stored?: StoredChunk[]; chunkFailures?: number; micError?: Error; insert?: boolean; silentAfterMs?: number; now?: () => number; queue?: boolean | ((id: string) => boolean); ids?: string[]; endTarget?: string; putFails?: (chunk: StoredChunk) => boolean; putDelay?: (chunk: StoredChunk) => Promise<void>; leaseMs?: number } = {}) {
   const calls: string[] = [];
   /** This session's own recordings (logged without their id); parts left by an earlier page show theirs. */
   const own = (id: string) => id === "rec123456" || (options.ids ?? []).includes(id);
@@ -38,6 +38,7 @@ function harness(options: { finishFailures?: number; stored?: StoredChunk[]; chu
     uploadBackoffMs: () => 1,
     ...(options.silentAfterMs ? { silentAfterMs: options.silentAfterMs } : {}),
     ...(options.now ? { now: options.now } : {}),
+    ...(options.leaseMs ? { leaseMs: options.leaseMs } : {}),
     async openMic(onAudio, _onLevel, onEnded) {
       if (options.micError) throw options.micError;
       feed = onAudio;
@@ -634,6 +635,75 @@ describe("dictation session", () => {
       await reload.session.recover();
       assert.equal(reload.calls.filter((call) => call.startsWith("chunk")).length, 1, "part 0 only: the stale tail's audio is in it");
       await h.session.cancel();
+    });
+
+    // Review follow-ups (CodeRabbit on Follow-up's copy): each one a way this device's copy could be wrong.
+    test("a start that fails, or a mic that ends before any sound, leaves no record on this device to hold a lease", async () => {
+      const failed = harness({ micError: new Error("Permission denied") });
+      await failed.session.start();
+      assert.equal(failed.session.state.phase, "error");
+      await until(() => failed.stored.size === 0);
+      for (let i = 0; i < 10; i++) await wait();
+      assert.equal(failed.stored.size, 0, "and no heartbeat writes it back");
+      const quiet = harness();
+      await quiet.session.start();
+      quiet.endMic(null);
+      assert.equal(quiet.session.state.phase, "error");
+      await until(() => quiet.stored.size === 0);
+    });
+
+    test("a tail this device couldn't write is unsaved too, never 'saved on this device'", async () => {
+      let clock = 1_000_000;
+      const h = harness({ chunkFailures: 1000, now: () => clock, putFails: (chunk) => chunk.seq === TAIL });
+      await h.session.start();
+      for (let s = 0; s < 4; s++) { clock += 1_000; h.speak(1); }
+      await until(() => h.session.state.unsaved);
+      await h.session.cancel();
+    });
+
+    test("a cancelled recording's unsaved part never makes the next recording unsaved", async () => {
+      const h = harness({ chunkFailures: 1000, ids: ["recA00001", "recB00001"], putFails: (chunk) => chunk.id === "recA00001" && chunk.seq === 0 });
+      await h.session.start();
+      h.speak(11);
+      await until(() => h.session.state.unsaved);
+      await h.session.cancel();
+      for (let i = 0; i < 10; i++) await wait();
+      h.online();
+      await h.session.start();
+      h.speak(11);
+      await until(() => h.sent.length === 1);
+      assert.equal(h.session.state.unsaved, false);
+      await h.session.cancel();
+    });
+
+    test("a recording skipped for its fresh lease is recovered once the lease runs out, without a reload", async () => {
+      const recording = harness({ chunkFailures: 1000, leaseMs: 60 });
+      await recording.session.start();
+      recording.speak(11);
+      await until(() => recording.mirrored.has("rec123456/0"));
+      // The tab dies here: what it left stops being renewed.
+      const other = harness({ stored: [...recording.stored.values()], ids: ["recZ00001"], leaseMs: 60 });
+      await recording.session.cancel();
+      await other.session.recover();
+      assert.deepEqual(other.calls, [], "still inside the lease: left to its tab");
+      await until(() => other.calls.some((call) => call.startsWith("finish")));
+    });
+
+    test("a tail keeps its own part number when the stored count fell behind", async () => {
+      const id = "recOLD0001";
+      const reload = harness({ stored: [
+        { host: "dev-box", id, seq: HEAD, pcm: new Uint8Array(0), final: false, parts: 0, alive: 0 },
+        { host: "dev-box", id, seq: TAIL, pcm: new Uint8Array(3_200), final: false, at: 1 },
+      ] });
+      await reload.session.recover();
+      assert.deepEqual(reload.calls, [`start ${id}`, `chunk ${id} 1`, "finish 2"], "part 0 is on the host already; the tail is part 1");
+    });
+
+    test("an empty record a reload clears goes from the list of recordings on this device", async () => {
+      const reload = harness({ stored: [{ host: "dev-box", id: "recOLD0002", seq: HEAD, pcm: new Uint8Array(0), final: false, parts: 0, alive: 0 }] });
+      await reload.session.recover();
+      assert.deepEqual(reload.session.state.local, []);
+      assert.equal(reload.stored.size, 0);
     });
 
     test("queue mode: Done offline hands it to the line, which keeps asking until the host has it", async () => {

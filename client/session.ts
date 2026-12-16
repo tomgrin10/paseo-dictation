@@ -202,8 +202,12 @@ export class DictationSession {
   private tailAt = 0;
   /** Cancelled recordings: no write for them lands after Cancel cleared this device. */
   private cancelled = new Set<string>();
-  /** Parts this device couldn't keep that haven't reached the host yet (SessionView.unsaved). */
-  private unstored = 0;
+  /** Parts this device couldn't keep that haven't reached the host yet, per recording (SessionView.unsaved). */
+  private unstored = new Map<string, number>();
+  /** Recordings whose latest tail write failed: the audio since the last cut is only in memory (SessionView.unsaved). */
+  private lostTails = new Set<string>();
+  /** A recording skipped for another tab's fresh lease is looked at again once that lease runs out. */
+  private recheck: ReturnType<typeof setTimeout> | null = null;
   private watchdog: ReturnType<typeof setInterval> | null = null;
 
   private readonly deps: SessionDeps;
@@ -212,7 +216,7 @@ export class DictationSession {
   get state(): SessionView { return this.view; }
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   private set(patch: Partial<SessionView>) {
-    this.view = { ...this.view, ...patch, pending: patch.pending ?? this.uploading + this.serverPending, saved: this.uploading === 0, unsaved: this.unstored > 0, local: this.local };
+    this.view = { ...this.view, ...patch, pending: patch.pending ?? this.uploading + this.serverPending, saved: this.uploading === 0, unsaved: this.unstored.size > 0 || this.lostTails.size > 0, local: this.local };
     for (const listener of this.listeners) listener();
   }
 
@@ -250,6 +254,10 @@ export class DictationSession {
   /** Everything this device keeps for `id`: once the host accepted its finish, or it was cancelled. */
   private async forget(id: string): Promise<void> {
     this.heads.delete(id);
+    // What this device couldn't keep of it no longer matters: it's on the host, or it was cancelled.
+    const lostParts = this.unstored.delete(id);
+    const lostTail = this.lostTails.delete(id);
+    if (lostParts || lostTail) this.set({});
     await this.writes;
     const parts = (await this.deps.mirror.pending?.(this.deps.host).catch(() => [])) ?? [];
     for (const part of parts) if (part.id === id) await this.deps.mirror.drop(part).catch(() => undefined);
@@ -305,8 +313,17 @@ export class DictationSession {
     } catch (error) {
       if (generation !== this.generation) return;
       this.set({ phase: "error", message: error instanceof Error ? error.message : String(error) });
-      void this.deps.api.cancel({ id }).catch(() => undefined);
+      void this.release(id);
     }
+  }
+
+  /** A recording that ends with nothing to keep (cancelled, failed to start, no sound): gone here and on the host. */
+  private async release(id: string): Promise<void> {
+    // Marked first, so no queued write lands after the clear-out (forget waits for the writes already under way), and
+    // its HEAD is out of `heads`, so no heartbeat keeps its lease alive.
+    this.cancelled.add(id);
+    await this.forget(id);
+    await this.deps.api.cancel({ id }).catch(() => undefined);
   }
 
   /** The mic ended on its own: keep and transcribe what was said; with nothing said yet, it's an error. */
@@ -319,7 +336,7 @@ export class DictationSession {
       this.mic?.stop();
       this.mic = null;
       this.set({ phase: "error", level: 0, message: problem ?? MIC_WENT_QUIET.replace(" What you said is kept.", "") });
-      if (id) void this.deps.api.cancel({ id }).catch(() => undefined);
+      if (id) void this.release(id);
       return;
     }
     // A self-stop hands the text over as "edit" (to the box it started from), never "send".
@@ -366,11 +383,20 @@ export class DictationSession {
       const rest = this.cutter.peek();
       if (rest.length > 1600) {
         const pcm16 = floatToPcm16(rest);
-        void this.store({ host: this.deps.host, id: this.view.id!, seq: TAIL, pcm: new Uint8Array(pcm16.buffer, pcm16.byteOffset, pcm16.byteLength), final: false, at: this.seq, target: this.target, since: this.since });
+        const id = this.view.id!;
+        void this.store({ host: this.deps.host, id, seq: TAIL, pcm: new Uint8Array(pcm16.buffer, pcm16.byteOffset, pcm16.byteLength), final: false, at: this.seq, target: this.target, since: this.since })
+          .then((ok) => this.tailKept(id, ok));
       }
     }
     const seconds = Math.floor(this.samples / 16_000);
     if (seconds !== this.view.seconds) this.set({ seconds });
+  }
+
+  /** A tail write's result: a failed one is unsaved until a later tail or part write covers that audio. */
+  private tailKept(id: string, ok: boolean) {
+    if (this.cancelled.has(id) || ok === !this.lostTails.has(id)) return;
+    if (ok) this.lostTails.delete(id); else this.lostTails.add(id);
+    this.set({});
   }
 
   private send(samples: Float32Array, final: boolean) {
@@ -388,7 +414,14 @@ export class DictationSession {
     this.head(id, { parts: this.seq });
     const stored = this.store(chunk);
     let kept = true;
-    void stored.then((ok) => { if (!ok && !this.cancelled.has(id)) { kept = false; this.unstored++; this.set({}); } });
+    void stored.then((ok) => {
+      if (this.cancelled.has(id)) return;
+      // A part cut and kept holds the audio a failed tail write missed.
+      if (ok) { this.tailKept(id, true); return; }
+      kept = false;
+      this.unstored.set(id, (this.unstored.get(id) ?? 0) + 1);
+      this.set({});
+    });
     // Uploads go one at a time, in order, and retry until the server has it.
     this.uploads = this.uploads.then(async () => {
       await stored;
@@ -405,7 +438,11 @@ export class DictationSession {
         }
       }
       await this.deps.mirror.drop(chunk);
-      if (!kept) { kept = true; this.unstored--; }
+      if (!kept) {
+        kept = true;
+        const left = (this.unstored.get(id) ?? 0) - 1;
+        if (left > 0) this.unstored.set(id, left); else this.unstored.delete(id);
+      }
       track.uploading--;
       this.set({ offline: false });
     });
@@ -480,11 +517,8 @@ export class DictationSession {
     this.mic = null;
     this.set({ ...IDLE });
     if (!id) return;
-    // Cancelled means gone from this device too, so a reload never sends it again: marked first, so no queued write
-    // lands after the clear-out (forget waits for the writes already under way).
-    this.cancelled.add(id);
-    await this.forget(id);
-    await this.deps.api.cancel({ id }).catch(() => undefined);
+    // Cancelled means gone from this device too, so a reload never sends it again.
+    await this.release(id);
   }
 
   /**
@@ -508,8 +542,11 @@ export class DictationSession {
       // Another tab's live recording: its lease is fresh, so it's left to that tab.
       const now = this.now();
       const lease = this.deps.leaseMs ?? LEASE_MS;
-      const live = new Set(parts.filter((part) => part.seq === HEAD && part.alive !== undefined && now - part.alive < lease).map((part) => part.id));
+      const leases = parts.filter((part) => part.seq === HEAD && part.alive !== undefined && now - part.alive < lease);
+      const live = new Set(leases.map((part) => part.id));
       for (let i = parts.length - 1; i >= 0; i--) if (live.has(parts[i]!.id)) parts.splice(i, 1);
+      // If that tab dies, its recording is this page's once the lease runs out: look again then, not at the next load.
+      if (leases.length) this.recheckAt(Math.min(...leases.map((part) => part.alive! + lease)) - now + 1);
       const byId = new Map<string, StoredChunk[]>();
       for (const part of parts) byId.set(part.id, [...(byId.get(part.id) ?? []), part]);
       this.local = [...byId].map(([id, list]) => ({
@@ -528,8 +565,9 @@ export class DictationSession {
         let total = Math.max(head?.parts ?? 0, (audio[audio.length - 1]?.seq ?? -1) + 1);
         // The tail written since the last cut becomes the next part, unless a part already took its number.
         const tail = list.find((part) => part.seq === TAIL);
-        if (tail && (tail.at ?? -1) >= total) { audio.push({ ...tail, seq: total }); total++; }
-        if (total === 0) { await this.forget(id); this.local = this.local.filter((item) => item.id !== id); continue; }
+        // It keeps its own number: a stale count (a HEAD write that failed) never renumbers it onto a part the host has.
+        if (tail && (tail.at ?? -1) >= total) { audio.push({ ...tail, seq: tail.at! }); total = tail.at! + 1; }
+        if (total === 0) { await this.forget(id); this.local = this.local.filter((item) => item.id !== id); this.set({}); continue; }
         for (let attempt = 0; ; attempt++) {
           try {
             await this.deps.api.start({ id });
@@ -554,6 +592,12 @@ export class DictationSession {
     } finally {
       this.recovering = false;
     }
+  }
+
+  private recheckAt(delay: number) {
+    if (this.recheck) clearTimeout(this.recheck);
+    this.recheck = setTimeout(() => { this.recheck = null; void this.recover(); }, Math.max(10, delay));
+    (this.recheck as { unref?: () => void }).unref?.();
   }
 
   async retry(): Promise<void> {

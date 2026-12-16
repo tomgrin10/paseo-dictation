@@ -13,14 +13,16 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   a part reaches IndexedDB at once, never behind an earlier upload (offline, the hiding page's tail still gets
   there); each recording keeps a `HEAD` record with its part count until the host accepted `finish`, so a drop
   between the last part and `finish` still finishes after a reload; Cancel marks the recording first, so no queued
-  write lands after it; a part the device couldn't keep sets `unsaved`, and the bar says it couldn't save instead
-  of "Saved on this device". Guarded by "a dropped connection never loses or fails a recording" in
+  write lands after it; a part or a tail write the device couldn't keep sets `unsaved` (counted per recording, so a
+  cancelled one never marks the next), and the bar says it couldn't save instead of "Saved on this device"; a
+  recording that ends with nothing to keep (Cancel, a failed start, a mic that ended before any sound) goes through
+  `release()`, so no `HEAD` stays behind holding a lease. Guarded by "a dropped connection never loses or fails a recording" in
   `tests/session.test.ts`.
   **A crash loses seconds, not a part** (`a-crash-loses-seconds-not-a-part`): while recording, the audio not cut yet is
   rewritten as the `TAIL` record every `TAIL_MS` (3 s), and a reload sends it as the next part unless a part already
-  took its number. **Recovery never takes a live recording** (`recovery-never-takes-a-live-recording`): the page
+  took its number; the tail keeps its own number (`at`) even when the stored count fell behind. **Recovery never takes a live recording** (`recovery-never-takes-a-live-recording`): the page
   recording keeps its `HEAD`'s `alive` fresh (every `LEASE_MS` / 3), and `recover()` in another tab leaves a
-  recording alone until its lease (15 s) ran out. Same tests.
+  recording alone until its lease (15 s) ran out, then looks again by itself (no reload needed). Same tests.
 - **The recording queue.** Starting a recording never waits for earlier ones (`DictationSession` with `queue: true`;
   only a live recording blocks a start). Each stopped recording joins the line (`server/dictation-core/queue.ts`,
   one pure function for state, position and `deliverable`): saved first, transcribed in line order (`queuedAt`: start
