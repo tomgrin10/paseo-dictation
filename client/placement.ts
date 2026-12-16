@@ -41,28 +41,22 @@ export function micButton(view: Pick<SessionView, "phase" | "message">): MicButt
 }
 
 /**
- * Below this width (px) one row can't hold the controls, the model chip and some words (X, pencil and Send are about
- * 230 px, the chip up to 160, the dot, meter and time 100, words 60+), so the live bar takes two lines.
+ * Below this width (px) one row can't hold the controls, the menu button and some words (X, pencil and Send are about
+ * 230 px, the menu button up to 160, the dot, meter and time 100, words 60+), so the live bar takes two lines.
  */
 export const NARROW_BAR = 600;
 
-/** On two lines, "on <host>" shows from this width (X, the chip, the actions and the name, whole). */
-export const TWO_LINE_PLACE = 480;
-
 /**
  * What a bar of this width shows besides its controls. X and the actions never drop and never shrink; the rest gives
- * way in this order: the Enter hint, where it runs, then (on two lines) the chip ellipsizes, the words, the meter's
- * bars, and the time last.
+ * way in this order: the Enter hint, then (on two lines) the menu button's words ellipsize, the words, the meter's
+ * bars, and the time last. Where it runs isn't a standing part: a note says so only when it matters (item 4).
  */
-export function barParts({ width, compact }: { width: number; compact: boolean }): { hint: boolean; place: boolean } {
-  // One row: it goes below 660. Two lines: it shares the second with X, the chip and the actions, so it shows only
-  // where it fits whole (a sliver like "o·" says nothing).
-  const twoLines = compact || width < NARROW_BAR;
-  return { hint: !compact && width >= 720, place: twoLines ? width >= TWO_LINE_PLACE : width >= 660 };
+export function barParts({ width, compact }: { width: number; compact: boolean }): { hint: boolean } {
+  return { hint: !compact && width >= 720 };
 }
 
 /**
- * Whether the live bar takes two lines (the meter, time and words; then the choices and buttons): on phones, and in
+ * Whether the live bar takes two lines (the meter, time and words; then the menu and buttons): on phones, and in
  * any pane narrower than one row needs (a 600 px window with the sidebar open). The toolbar's inline bar never does.
  */
 export function stackBar({ compact, inline, width }: { compact: boolean; inline: boolean; width: number }): boolean {

@@ -244,9 +244,22 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   only. Send never drops what's in the box: typed text goes with it, and with attachments (Paseo's
   `composer-attachment-tray` in the same pane, `paneHasAttachments` in `client/web.ts`; the plugin API lists only a
   plugin's own) the text goes in the box with a one-line notice instead. A send that fails puts the text back in the box (`tests/session.test.ts`), and a Retry never sends on its own.
-- **The live bar's choices** come from the same settings as Settings → Dictation (`client/models.tsx`, one store per
-  window): the chip shows the model and language in use and opens a slim row of choices above the bar (the language's
-  short list, the downloaded models). `mainAction` picks the big button (Send by default, like Paseo's), `enterKey` what
+- **The live bar is the meter, time, words, one menu, X and the actions; nothing else while you talk** (item 4,
+  12-16). The menu button says "Auto" until something is picked, then the engine's short name and/or the language; its
+  accessible name always names the real engine and language (`menuLabel`). The menu (`BarMenu` in `client/models.tsx`)
+  offers only what can run now: Engine = Auto plus downloaded engines (`menuEngines`), Language = the verified choices
+  of the engine in effect, Auto's resolved one included (`menuLanguages`; a choice needing a model that isn't on disk
+  isn't offered). So the bar never shows a warning chip or a mismatch: picking an engine that doesn't handle the
+  language also picks its own language (`pickEngine`). Everything else (downloads, More models) is in Settings. Where
+  it runs is no standing label: a note (`where.note`, the cloud fallback line from `fallbackWords`) names the host only
+  when a recording didn't go where you'd expect, in one line. The words Settings and the menu share (Auto, the local
+  engine, the fallback line) live once in `client/choices.ts` (`ENGINE_WORDS`, `autoEngine`, `fallbackWords`); the
+  cloud engine answers through `autoEngine` too. "auto" is a `dictation_settings` value for the engine (no pick, the
+  plugin chooses) as for the language. The menu sits in the flow above the bar (never over the chat), side by side on
+  phones with 44 pt rows. Tests: "the bar's menu" in `tests/placement.test.ts`, `tests/choices.test.ts`, the agent
+  parity test in `tests/models.test.ts`.
+- **The live bar's settings** come from the same store as Settings → Dictation (`client/models.tsx`, one per
+  window). `mainAction` picks the big button (Send by default, like Paseo's), `enterKey` what
   Enter does while recording; the accessible names stay "Stop and send" and "Stop and insert the text to edit". Settings lists the models you can use now
   first and folds the rest under one More models row (`splitModels` in `client/choices.ts`; open or closed is
   `moreModels` in settings.json, settable by `dictation_settings`).
@@ -286,7 +299,7 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   bar takes only the room the other pills leave (`railRoom` in `client/rail.ts`, watched by `watchRailWidth`; 12-16: beside a
   "N waiting" pill a rail-wide bar scrolled X and the pencil past the edge). X and the actions keep their size
   (`flexShrink: 0`); everything else clips inside its own part and gives way in a set order (`barParts`): the Enter
-  hint, where it runs, then two lines below `NARROW_BAR`, where the chip ellipsizes, then the words, the meter's bars,
+  hint, then two lines below `NARROW_BAR`, where the menu button ellipsizes, then the words, the meter's bars,
   and the time last. Cancel and Send/Edit never drop. Tests: "no bar control is ever cut off" in
   `tests/placement.test.ts` and `tests/rail.test.ts`; renders check it beside a pill at every width.
 - **New workspace: the bar has a line of its own**, last among the setup fields, right above the box, at every width

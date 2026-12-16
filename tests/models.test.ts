@@ -245,6 +245,21 @@ describe("settings, tools and switching", () => {
     await service.setDictationSettings({ model: null, language: null, mainAction: "send", moreModels: false });
     await service.stop();
   });
+
+  test("agent parity: \"auto\" is a value for the engine and the language, as the bar's menu offers", async () => {
+    const service = new DictationService({ home, serveSocket: false, engine: { transcribe: async () => "" } });
+    await service.start();
+    const tool = dictationTools(service).find((candidate) => candidate.name === "dictation_settings")!;
+    await tool.execute({ model: "whisper-base", language: "en" }, {} as never);
+    const auto = await tool.execute({ model: "auto", language: "auto" }, {} as never);
+    assert.equal(service.dictationSettings().model, null, "Auto: no pick, the plugin chooses");
+    assert.equal(service.dictationSettings().language, "auto");
+    assert.match(auto.text ?? "", /^Engine: Auto/m, "agents read the same word the menu shows");
+    assert.equal((await service.setDictationSettings({ model: "auto" })).model, null, "the RPC takes it too");
+    assert.match(tool.description, /"auto"/);
+    await service.setDictationSettings({ model: null, language: null });
+    await service.stop();
+  });
 });
 
 describe("no choice, plans and the audit", () => {

@@ -33,7 +33,9 @@ const ACTION_WORDS = { send: "Send", edit: "the pencil (edit first)" } as const;
 export function describeSettings(settings: DictationSettings): string {
   const e = settings.effective;
   const lines = [
-    `Model: ${e.label ?? "none"}${settings.model ? " (this plugin's choice)" : e.from === "paseo" ? " (Paseo's dictation setting)" : e.label ? " (the first downloaded)" : ""}`,
+    settings.model
+      ? `Engine: ${e.label ?? "none"} (this plugin's choice)`
+      : `Engine: Auto, now ${e.label ?? "none"}${e.from === "paseo" ? " (Paseo's dictation setting)" : e.label ? " (the first downloaded)" : ""}`,
     `Language: ${e.languageLabel ?? "none"}${settings.language ? "" : " (not chosen; follows Paseo's setting)"}`,
     ...(e.mismatch ? [`Note: ${e.mismatch}`] : []),
     ...(e.helper ? [`With: ${e.helper} (re-decodes the parts that aren't Latin script)`] : []),
@@ -167,7 +169,7 @@ export function dictationTools(service: DictationService, now: () => number = Da
     defineAgentTool({
       name: "dictation_settings",
       title: "Change dictation's model, language or buttons",
-      description: "Changes what Settings → Dictation and the live bar change: the model, the language choice (\"auto\" detects; a code like \"he\" or \"en\" forces one; each model offers its own, see dictation_models), which button is the main one (send or edit), what Enter does while recording, and whether Settings shows the models under \"More models\" (moreModels). null puts a model or language back to Paseo's dictation setting. Change only what the user asks for. A model switch finishes parts already in progress on the old model, unloads it, then loads the new one.",
+      description: "Changes what Settings → Dictation and the live bar's menu change: the model (\"auto\" lets the plugin choose, as the menu's Auto), the language choice (\"auto\" detects; a code like \"he\" or \"en\" forces one; each model offers its own, see dictation_models), which button is the main one (send or edit), what Enter does while recording, and whether Settings shows the models under \"More models\" (moreModels). null puts a model or language back to Paseo's dictation setting (for the model, the same as \"auto\"). Change only what the user asks for. A model switch finishes parts already in progress on the old model, unloads it, then loads the new one.",
       input: z.object({
         model: z.string().max(100).nullable().optional(),
         language: z.string().max(40).nullable().optional(),
