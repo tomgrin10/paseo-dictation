@@ -1,0 +1,2 @@
+- New workspace: the dictation bar gets its own line right above the message box, at every width, like in a chat. It never covers the project, host or directory.
+- On a narrow panel the bar's level meter gives up bars before the host's name ("on dev-box") gets cut.
