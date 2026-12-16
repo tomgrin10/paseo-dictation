@@ -6,6 +6,16 @@
 export interface CloudText {
   final: string;
   partial: string;
+  /** The final words with where each ends in the audio (ms from the start), so a drop can be stitched at a part. */
+  finalTokens?: { text: string; endMs: number }[];
+  /** From the provider's per-word language tags: mostly right-to-left (Hebrew) or not. */
+  dir?: "rtl" | "ltr";
+}
+
+export interface KeyCheck {
+  ok: boolean;
+  message: string;
+  refused?: boolean;
 }
 
 export interface CloudStreamOptions {
@@ -15,12 +25,25 @@ export interface CloudStreamOptions {
   language: string;
   /** Audio is 16 kHz mono PCM16 little-endian, in order, with no gaps. */
   sampleRate: 16_000;
+  /** Words the person listed in Settings to help recognition (names, jargon). Absent: nothing is sent as context. */
+  terms?: string[];
   onText(text: CloudText): void;
   /** The stream can't go on (dropped, refused, rate limited). The core falls back to the local model. */
   onError(error: Error): void;
 }
 
+/** What a stream cost: the provider's own numbers ("provider"), or the open-to-close time ("metered"). */
+export interface CloudUsage {
+  seconds: number;
+  source: "provider" | "metered";
+  tokens?: { audio?: number; text?: number };
+}
+
 export interface CloudStream {
+  /** Which provider and model this stream runs on (for the usage line). */
+  meta?: { provider: string; model: string };
+  /** What the stream used so far; null when it can't say (the core meters it then). Read once, after it closes. */
+  usage?(): CloudUsage | null;
   write(pcm: Uint8Array): void;
   /** No more audio: resolves with the whole text once the provider has finished. */
   end(): Promise<string>;
@@ -34,7 +57,20 @@ export interface CloudProvider {
   label: string;
   /** Language choices it handles, verified (AGENTS.md: a choice exists only where it's checked). */
   languages: string[];
+  /** The published price, for estimates (the cost page and the spend cap); Settings can override it. */
+  rate?: { usdPerHour: number; source: string };
   open(options: CloudStreamOptions): Promise<CloudStream>;
+  /**
+   * Rolled out in stages, all stored and live (no restart): with no key nothing about it shows to a person (agents
+   * can still save a key from a file); with a key it runs only when picked (`engine: "cloud"`); `cloudDefault` makes
+   * it the default. Not staged: the default as soon as its key is saved.
+   */
+  staged?: boolean;
+  /**
+   * A no-audio call to check a key: "Key works." or the provider's own words, never the key. `refused`: the provider
+   * said the key is wrong (it isn't saved); a check that couldn't reach the provider saves the key and says so.
+   */
+  check?(key: string): Promise<KeyCheck>;
 }
 
 /**
@@ -44,6 +80,28 @@ export interface CloudProvider {
 export interface LiveEngine {
   open(callbacks: Pick<CloudStreamOptions, "onText" | "onError">): Promise<CloudStream> | null;
   endTimeoutMs?: number;
+  /** The provider's name, for the bar's fallback words ("Local from 0:42 (Soniox dropped)"). */
+  label?: () => string;
+  /** When open() says no although a provider is set (the monthly cap): the plain words for the bar. */
+  why?: () => CloudFallback | null;
+}
+
+/**
+ * One line per closed stream (`onUsage`), for the cost page and the spend cap (server/usage.ts). Never text, audio or
+ * a key. `costUsd` only when the provider reports a cost; otherwise cost is seconds x the rate, worked out when read.
+ */
+export interface UsageLine {
+  v: 1;
+  id: string | null;
+  provider: string;
+  model: string;
+  kind: "dictation" | "retry" | "key-check";
+  outcome: "ok" | "fallback" | "error";
+  at: string;
+  seconds: number;
+  source: "provider" | "metered";
+  tokens?: { audio?: number; text?: number };
+  costUsd?: number;
 }
 
 export const END_TIMEOUT_MS = 15_000;
@@ -51,3 +109,28 @@ export const END_TIMEOUT_MS = 15_000;
 /** The bar shows a note on one line; on a phone that's about 33 characters, so every note fits in NOTE_MAX. */
 export const NOTE_MAX = 33;
 export const FALLBACK_NOTE = "Cloud didn't answer; local now";
+
+/**
+ * Why a recording (or part of it) went to the local model, as data. The client builds the bar's words from it
+ * (`fallbackWords` in client/choices.ts: it knows the local model's name and the host's); `note` stays the server's
+ * one-line text for agents and older clients.
+ */
+export interface CloudFallback {
+  provider: string;
+  reason: "no-answer" | "dropped" | "cap";
+  /** Dropped: where the local model took over (the cloud's words before it are kept). */
+  localFromMs?: number;
+}
+
+/** The server's one line for a fallback (NOTE_MAX): what agents read and what older clients show. */
+export function fallbackNote(fallback: CloudFallback): string {
+  if (fallback.reason === "cap") return "Monthly cap reached; local now";
+  if (fallback.reason === "dropped" && fallback.localFromMs !== undefined) {
+    const seconds = Math.floor(fallback.localFromMs / 1000);
+    return `Local from ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} (${fallback.provider} dropped)`;
+  }
+  return fallback.provider === UNNAMED ? FALLBACK_NOTE : `${fallback.provider} didn't answer; local now`;
+}
+
+/** The provider's name when the engine doesn't give one. */
+export const UNNAMED = "The cloud engine";

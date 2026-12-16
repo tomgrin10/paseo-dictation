@@ -13,8 +13,8 @@ import { PaseoLink, type SttSetting } from "./paseo-link.ts";
 import { serveSocket, type SocketServer } from "./dictation-core/socket.ts";
 import { secondsOf } from "./dictation-core/queue.ts";
 import { SettingsFile } from "./settings-file.ts";
-import type { CloudProvider, CloudStreamOptions } from "./dictation-core/cloud.ts";
-import { CloudKeys } from "./cloud-keys.ts";
+import type { CloudFallback, CloudProvider, CloudStreamOptions, KeyCheck, UsageLine } from "./dictation-core/cloud.ts";
+import { CloudKeys, keyShape } from "./cloud-keys.ts";
 import { cloudProviders } from "./cloud-providers.ts";
 
 const SWEEP_MS = 30 * 60_000;
@@ -38,6 +38,8 @@ export function summarize(rec: Recording, retentionMs = RETENTION_MS): Recording
     ...(since !== undefined ? { deletesAt: since + retentionMs } : {}),
     ...(rec.via ? { via: rec.via } : {}),
     ...(rec.note ? { note: rec.note } : {}),
+    ...(rec.cloudFallback ? { cloudFallback: rec.cloudFallback } : {}),
+    ...(rec.dir ? { dir: rec.dir } : {}),
   };
 }
 
@@ -73,7 +75,19 @@ interface Choices extends PluginChoice {
   moreModels: boolean;
   /** The cloud provider whose key was saved last: with its key, it's the default engine. */
   cloudProvider?: string;
+  /** Words to help the cloud engine (names, jargon), sent as its context; nothing else is ever sent. */
+  cloudTerms?: string[];
+  /** The monthly spend cap in US dollars; absent: off. */
+  cloudCapUsd?: number;
+  /** An explicit pick of the engine; absent: the default (the cloud engine once it's the default, else local). */
+  engine?: "cloud" | "local";
+  /** A staged provider (Soniox) is the default engine: set once its mixed Hebrew + English numbers are OK'd. */
+  cloudDefault: boolean;
 }
+
+/** Limits for the cloud terms list (Soniox takes a few thousand words of context; this stays well inside it). */
+const MAX_TERMS = 200;
+const MAX_TERM = 100;
 
 export class DictationService {
   readonly home: string;
@@ -89,12 +103,20 @@ export class DictationService {
   readonly downloads: Downloader;
   readonly catalog: CatalogEntry[];
   /** Read from settings.json at start and kept current by every change, so the engine reads it without a disk hit. */
-  private choices: Choices = { mainAction: "send", enterKey: "send", moreModels: false };
+  private choices: Choices = { mainAction: "send", enterKey: "send", moreModels: false, cloudDefault: false };
 
   private readonly options: DictationServiceOptions;
   readonly link: PaseoLink;
   readonly providers: CloudProvider[];
   private readonly keys: CloudKeys;
+  /**
+   * This month's cloud spend in US dollars, for the cap. The cost store (server/usage.ts) sets it; until then 0.
+   * Read at start, after every usage line and on every cap change, so opening a stream never waits on disk.
+   */
+  monthSpend: () => Promise<number> = async () => 0;
+  private spentUsd = 0;
+  /** The last key check's answer, shown under the key field. Never the key. */
+  private lastCheck: { provider: string; ok: boolean; message: string } | null = null;
 
   constructor(options: DictationServiceOptions = {}) {
     this.options = options;
@@ -117,11 +139,16 @@ export class DictationService {
       onProgress: (progress) => { if (progress.state === "done" || progress.state === "failed") this.log(`download ${progress.id}: ${progress.state}${progress.error ? ` (${progress.error})` : ""}`); },
     });
     const engine = this.engine;
-    this.providers = options.providers ?? cloudProviders();
+    this.providers = options.providers ?? cloudProviders(process.env, this.log);
     this.keys = new CloudKeys(this.root);
     this.core = createDictationCore({
       root: this.root,
-      live: { open: (callbacks) => this.openCloud(callbacks) },
+      live: {
+        open: (callbacks) => this.openCloud(callbacks),
+        label: () => this.cloudEngine()?.label ?? "The cloud engine",
+        why: () => this.capWords(),
+      },
+      onUsage: (line) => this.usageLine(line),
       engine: { transcribe: (pcm) => engine.transcribe(pcm).catch(async (error) => { await this.checkEngine(); throw error; }) },
       log: this.log,
     });
@@ -138,17 +165,62 @@ export class DictationService {
   /** The cloud provider in use: one that's chosen and has a key. Null: the local model does everything. */
   cloudEngine(): CloudProvider | null {
     const provider = this.providers.find((item) => item.id === this.choices.cloudProvider);
-    return provider && this.keys.has(provider.id) ? provider : null;
+    if (!provider || !this.keys.has(provider.id)) return null;
+    if (this.choices.engine === "local") return null;
+    if (this.choices.engine === "cloud") return provider;
+    return this.isDefault(provider) ? provider : null;
+  }
+
+  /** Whether a provider with a key runs without being picked: staged ones only after cloudDefault. */
+  private isDefault(provider: CloudProvider): boolean {
+    return !provider.staged || this.choices.cloudDefault;
+  }
+
+  /** The providers a person sees: every one that isn't staged, and a staged one only once its key is saved. */
+  private shownProviders(): CloudProvider[] {
+    return this.providers.filter((provider) => !provider.staged || this.keys.has(provider.id));
   }
 
   /** A stream for a new recording when the cloud engine is set (read the key now, never kept in memory). */
   private openCloud(callbacks: Pick<CloudStreamOptions, "onText" | "onError">) {
     const provider = this.cloudEngine();
-    if (!provider) return null;
+    if (!provider || this.capReached()) return null;
+    // Keeps the cap current for the next one (a new month starts at 0).
+    void this.refreshSpend();
+    const terms = this.choices.cloudTerms;
     const chosen = this.choices.language;
     const language = chosen && provider.languages.includes(chosen) ? chosen : provider.languages.includes("auto") ? "auto" : provider.languages[0] ?? "auto";
-    return this.keys.read(provider.id).then((key) => provider.open({ key, language, sampleRate: 16_000, ...callbacks }));
+    return this.keys.read(provider.id).then((key) => provider.open({ key, language, sampleRate: 16_000, ...(terms?.length ? { terms } : {}), ...callbacks }));
   }
+
+  private chosenProvider(): CloudProvider | null {
+    return this.providers.find((item) => item.id === this.choices.cloudProvider) ?? null;
+  }
+
+  private capReached(): boolean {
+    const cap = this.choices.cloudCapUsd;
+    return cap !== undefined && this.spentUsd >= cap;
+  }
+
+  /** Why the cap keeps a recording local (the bar builds its words from it); null when it doesn't. */
+  private capWords(): CloudFallback | null {
+    const provider = this.cloudEngine();
+    if (!provider || !this.capReached()) return null;
+    return { provider: provider.label, reason: "cap" };
+  }
+
+  /** Reads this month's spend again (the cap). */
+  async refreshSpend(): Promise<void> {
+    try { this.spentUsd = await this.monthSpend(); } catch (error) { this.log(`cloud spend: ${(error as Error).message}`); }
+  }
+
+  /** One line per closed cloud stream: the cost store keeps it (recordUsage), then the cap reads the new total. */
+  private usageLine(line: UsageLine): void {
+    void this.recordUsage(line).catch((error) => this.log(`usage: ${error.message}`)).then(() => this.refreshSpend());
+  }
+
+  /** Keeps a usage line; the cost store (server/usage.ts) replaces this. */
+  protected async recordUsage(_line: UsageLine): Promise<void> {}
 
   /**
    * Saves (or with null, deletes) a provider's key. Saving makes it the default engine. The key is checked for shape
@@ -160,9 +232,15 @@ export class DictationService {
     if (key === null) {
       await this.keys.clear(provider.id);
       if (this.choices.cloudProvider === provider.id) this.choices = parseChoices(await this.settings.update({ cloudProvider: undefined }));
+      if (this.lastCheck?.provider === provider.id) this.lastCheck = null;
     } else {
-      await this.keys.set(provider.id, key);
+      const value = keyShape(key);
+      // A no-audio call first: a key the provider refuses isn't saved; one it couldn't check is, and Settings says so.
+      const check: KeyCheck | null = provider.check ? await provider.check(value).catch(() => ({ ok: false, message: `${provider.label} couldn't be reached.` })) : null;
+      if (check?.refused) throw new Error(check.message);
+      await this.keys.set(provider.id, value);
       this.choices = parseChoices(await this.settings.update({ cloudProvider: provider.id }));
+      this.lastCheck = check ? { provider: provider.id, ok: check.ok, message: check.message } : null;
     }
     await this.audit({ what: "cloud-key", provider: provider.id, key: key === null ? "cleared" : "set", by });
     return this.dictationSettings();
@@ -224,6 +302,7 @@ export class DictationService {
   async start(): Promise<void> {
     this.choices = parseChoices(await this.settings.read());
     await this.keys.load(this.providers.map((provider) => provider.id)).catch((error) => this.log(`cloud keys: ${error.message}`));
+    await this.refreshSpend();
     await this.core.ready();
     await this.link.load();
     await this.sweep();
@@ -283,7 +362,7 @@ export class DictationService {
       line: this.core.queue(),
       root: this.root,
       socket: this.socket?.path ?? null,
-      ...(this.providers.length ? { cloud: this.cloudEngine()?.label ?? null } : {}),
+      ...(this.shownProviders().length ? { cloud: this.cloudEngine()?.label ?? null } : {}),
     };
   }
 
@@ -328,12 +407,18 @@ export class DictationService {
         ...(resolved.helper ? { helper: resolved.helper.label } : {}),
       },
       models,
-      // Built from the registered providers: none, and there's no cloud anything (no key field, no tool words).
-      ...(this.providers.length ? {
+      // Built from the providers a person may see: none, and there's no cloud anything (no key field, no words).
+      ...(this.shownProviders().length ? {
         cloud: {
-          providers: this.providers.map((provider) => ({ id: provider.id, label: provider.label })),
+          providers: this.shownProviders().map((provider) => ({ id: provider.id, label: provider.label, languages: provider.languages })),
           provider: this.choices.cloudProvider ?? null,
           hasKey: this.choices.cloudProvider ? this.keys.has(this.choices.cloudProvider) : false,
+          ...(this.lastCheck && this.lastCheck.provider === this.choices.cloudProvider ? { check: { ok: this.lastCheck.ok, message: this.lastCheck.message } } : {}),
+          terms: this.choices.cloudTerms ?? [],
+          cap: this.choices.cloudCapUsd !== undefined ? { usd: this.choices.cloudCapUsd, spentUsd: this.spentUsd } : null,
+          engine: this.choices.engine ?? null,
+          isDefault: this.chosenProvider() ? this.isDefault(this.chosenProvider()!) : false,
+          active: this.cloudEngine() !== null,
         },
       } : {}),
     };
@@ -343,9 +428,17 @@ export class DictationService {
    * Changes this plugin's choices (null clears one, back to Paseo's setting). A model or language change switches the
    * engine now when it's loaded: parts it already has finish on the old model, which unloads before the new one loads.
    */
-  async setDictationSettings(patch: { model?: string | null; language?: string | null; mainAction?: BarAction; enterKey?: BarAction; moreModels?: boolean }, by = "settings"): Promise<DictationSettings> {
-    // "auto" (the bar menu's Auto, and agents'): no pick, the plugin chooses. Same as null.
+  async setDictationSettings(patch: { model?: string | null; language?: string | null; mainAction?: BarAction; enterKey?: BarAction; moreModels?: boolean; cloudTerms?: string[] | null; cloudCapUsd?: number | null; engine?: "cloud" | "local" | null; cloudDefault?: boolean }, by = "settings"): Promise<DictationSettings> {
+    // "auto" (the bar menu's Auto, and agents') and null: no pick, the plugin chooses; the engine pick goes too.
     if (patch.model === "auto") patch = { ...patch, model: null };
+    if (patch.model === null && patch.engine === undefined && this.choices.engine) patch = { ...patch, engine: null };
+    if ((patch.cloudTerms !== undefined || patch.cloudCapUsd !== undefined || patch.engine !== undefined || patch.cloudDefault !== undefined) && !this.providers.length) throw new Error("No cloud speech provider is available yet; dictation runs on the local model.");
+    const terms = patch.cloudTerms ? [...new Set(patch.cloudTerms.map((term) => term.trim()).filter(Boolean))] : patch.cloudTerms;
+    if (terms && terms.length > MAX_TERMS) throw new Error(`The cloud terms list holds at most ${MAX_TERMS} words or names.`);
+    if (terms?.some((term) => term.length > MAX_TERM || /[\r\n]/.test(term))) throw new Error(`Each cloud term is one line of at most ${MAX_TERM} characters.`);
+    if (patch.engine && patch.engine !== "cloud" && patch.engine !== "local") throw new Error('The engine is "cloud", "local" or null (the default).');
+    if (patch.engine === "cloud" && !this.chosenProvider()) throw new Error("Save a cloud provider's key first (cloudProvider + cloudKeyFile).");
+    if (typeof patch.cloudCapUsd === "number" && (!Number.isFinite(patch.cloudCapUsd) || patch.cloudCapUsd < 0 || patch.cloudCapUsd > 100_000)) throw new Error("The monthly cap is an amount of 0 or more, in US dollars.");
     if (patch.model && !catalogEntry(patch.model, this.catalog)) throw new Error(`"${patch.model}" isn't a model this plugin lists. dictation_models lists them.`);
     if (patch.language && !this.catalog.some((entry) => offeredChoices(entry).some((item) => item.id === patch.language))) throw new Error(`"${patch.language}" isn't a language choice any model offers.`);
     const saved = await this.settings.update({
@@ -354,10 +447,17 @@ export class DictationService {
       ...(patch.mainAction ? { mainAction: barAction.parse(patch.mainAction) } : {}),
       ...(patch.enterKey ? { enterKey: barAction.parse(patch.enterKey) } : {}),
       ...(typeof patch.moreModels === "boolean" ? { moreModels: patch.moreModels } : {}),
+      ...(terms !== undefined ? { cloudTerms: terms?.length ? terms : undefined } : {}),
+      ...(patch.cloudCapUsd !== undefined ? { cloudCapUsd: patch.cloudCapUsd ?? undefined } : {}),
+      ...(patch.engine !== undefined ? { engine: patch.engine ?? undefined } : {}),
+      ...(typeof patch.cloudDefault === "boolean" ? { cloudDefault: patch.cloudDefault } : {}),
     });
     const before = JSON.stringify([this.choices.model, this.choices.language]);
     this.choices = parseChoices(saved);
-    await this.audit({ what: "settings", ...patch, by });
+    // The terms go in the audit line by count only: they're the person's own words.
+    const { cloudTerms: _terms, ...audited } = patch;
+    await this.audit({ what: "settings", ...audited, ...(terms !== undefined ? { cloudTerms: terms?.length ?? 0 } : {}), by });
+    if (patch.cloudCapUsd !== undefined) await this.refreshSpend();
     if (before !== JSON.stringify([this.choices.model, this.choices.language])) void this.switchEngine();
     return this.dictationSettings();
   }
@@ -455,7 +555,10 @@ export function parseChoices(values: Record<string, unknown>): Choices {
   const model = text(values.model);
   const language = text(values.language);
   const cloudProvider = text(values.cloudProvider);
-  return { ...(model ? { model } : {}), ...(language ? { language } : {}), ...(cloudProvider ? { cloudProvider } : {}), mainAction: action(values.mainAction), enterKey: action(values.enterKey), moreModels: values.moreModels === true };
+  const cloudTerms = Array.isArray(values.cloudTerms) ? values.cloudTerms.filter((term): term is string => typeof term === "string" && term.trim() !== "").slice(0, MAX_TERMS) : [];
+  const engine = values.engine === "cloud" || values.engine === "local" ? values.engine : undefined;
+  const cap = typeof values.cloudCapUsd === "number" && Number.isFinite(values.cloudCapUsd) && values.cloudCapUsd >= 0 ? values.cloudCapUsd : undefined;
+  return { ...(model ? { model } : {}), ...(language ? { language } : {}), ...(cloudProvider ? { cloudProvider } : {}), ...(cloudTerms.length ? { cloudTerms } : {}), ...(cap !== undefined ? { cloudCapUsd: cap } : {}), ...(engine ? { engine } : {}), cloudDefault: values.cloudDefault === true, mainAction: action(values.mainAction), enterKey: action(values.enterKey), moreModels: values.moreModels === true };
 }
 
 export { megabytes };

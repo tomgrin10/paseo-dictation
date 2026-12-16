@@ -3,7 +3,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Animated, Text, useWindowDimensions, View } from "react-native";
 import { base64ToBytes } from "../shared/audio.ts";
-import { cancelRpc, chunkRpc, claimRpc, fallbackRpc, finishRpc, insertedRpc, parkRpc, queueRpc, queueSubscription, retryRpc, startRpc, streamRpc, targetKey, transcribeOnGetRpc, warmRpc, watchSubscription, wavRpc, type DictationEventInfo, type QueueItem, type TranscribeOn } from "../shared/contracts.ts";
+import { cancelRpc, chunkRpc, claimRpc, fallbackRpc, finishRpc, insertedRpc, parkRpc, queueRpc, queueSubscription, retryRpc, startRpc, statusRpc, streamRpc, targetKey, transcribeOnGetRpc, warmRpc, watchSubscription, wavRpc, type DictationEventInfo, type QueueItem, type TranscribeOn } from "../shared/contracts.ts";
 import { chooseWhere, deviceName, findThisDevice, isRegistered, onCopiesChange, savedSetting } from "./devices";
 import { watchDeviceLine, type LineItem, type QueueApi } from "./across.ts";
 import { MergedLine } from "./merged.ts";
@@ -19,6 +19,7 @@ import { DictationSession, randomId, type SendResult, type SessionView } from ".
 import { clock, joinPrompt } from "./text";
 import type { Theme } from "./theme";
 import { BarMenu, MenuButton, useDictationSettings } from "./models";
+import { fallbackWords } from "./choices";
 import { WatchLeases, type Lease } from "./watch";
 import { canSaveFiles, captureEnter, desktopHost, downloadFile, insertNearBox, mirror, paneHasAttachments, TOOLBAR_MIC, ownSetupLine, watchRailWidth, watchToolbarMic, whenOnline, whenPageHides } from "./web";
 
@@ -153,7 +154,9 @@ function sharedFor(hostId: string): Shared {
       const desktop = await desktopHost();
       const saved = await savedSetting(setting.current);
       const hostIsThisDevice = Boolean(desktop?.serverId && desktop.serverId === hostId);
-      return chooseWhere({ setting: saved, copy: findThisDevice(desktop), hostIsThisDevice, hostLabel: label.current, desktop });
+      // The host's cloud engine is on (its status names it): Auto goes to the host, the only one holding the key.
+      const hostCloud = saved === "auto" && !hostIsThisDevice && desktop ? Boolean((await api.current?.status?.({}).catch(() => null))?.cloud) : false;
+      return chooseWhere({ setting: saved, copy: findThisDevice(desktop), hostIsThisDevice, hostLabel: label.current, desktop, hostCloud });
     },
     isRegistered: (copy) => isRegistered(copy),
     onCopiesChange: (listener) => onCopiesChange(listener),
@@ -184,7 +187,7 @@ function useShared(host: { id: string; label: string }): { entry: Shared; view: 
   entry.api.current = {
     start: useRpc(startRpc), chunk: useRpc(chunkRpc), finish: useRpc(finishRpc), cancel: useRpc(cancelRpc),
     retry: useRpc(retryRpc), inserted: useRpc(insertedRpc), warm: useRpc(warmRpc), wav: useRpc(wavRpc),
-    stream: useRpc(streamRpc),
+    stream: useRpc(streamRpc), status: useRpc(statusRpc),
   };
   entry.setting.current = useRpc(transcribeOnGetRpc);
   entry.label.current = useHostLabel(host);
@@ -491,6 +494,10 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, width
   const slot = landing || inline ? null : <MenuButton theme={theme} settings={settings.data} compact={compact} open={choosing} onPress={() => setChoosing(!choosing)} />;
   const panel = choosing && !landing && (view.phase === "recording" || view.phase === "starting")
     ? <BarMenu theme={theme} api={settings} compact={compact} onClose={() => setChoosing(false)} /> : null;
+  // The cloud fallback in words (one helper with Settings): the local model and the host by name; short on a phone.
+  const fellBack = view.cloudFallback
+    ? fallbackWords(view.cloudFallback, { local: settings.data?.effective.label ?? "the local model", host: where.onDevice ? null : where.label, short: inline || compact })
+    : view.fallback;
   const main = settings.data?.mainAction ?? "send";
   const enter = settings.data?.enterKey ?? "send";
 
@@ -507,7 +514,7 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, width
       <Clock theme={theme} value={clock(view.seconds)} />
       <View accessibilityLiveRegion="polite" style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>
         {offline ? <Icon name="CloudOff" size={12} color={c.foregroundMuted} /> : null}
-        <LiveWords theme={theme} value={offline ? ((view as SessionView & Mobile).unsaved ? UNSAVED : OFFLINE) : view.message ?? view.text} max={inline || compact ? 40 : 96} placeholder={view.fallback ?? where.note ?? (view.phase === "starting" ? "Starting the mic…" : "Listening…")} />
+        <LiveWords theme={theme} value={offline ? ((view as SessionView & Mobile).unsaved ? UNSAVED : OFFLINE) : view.message ?? view.text} max={inline || compact ? 40 : 96} dir={offline || view.message ? null : view.dir} placeholder={fellBack ?? where.note ?? (view.phase === "starting" ? "Starting the mic…" : "Listening…")} />
       </View>
     </View>;
     // Which one is the big button, and which one Enter presses, are in Settings; Send by default, like Paseo's own.
@@ -536,7 +543,7 @@ function BarBody({ entry, view, where, wav, theme, layout, inline = false, width
     const landed = landing === "inserted";
     const fill = landed ? 1 : doneFraction(view.parts, view.pending);
     const left = view.pending > 1 ? ` · ${view.pending} parts left` : "";
-    const words = landed ? (view.sending ? "Sent" : "In the message box") : view.ended ?? (view.offline ? (view.unsaved ? UNSAVED : OFFLINE) : !view.saved ? "Saving your recording…" : view.fallback ?? where.note ?? (view.sending ? `Transcribing, then it sends${left}` : `Transcribing${left}`));
+    const words = landed ? (view.sending ? "Sent" : "In the message box") : view.ended ?? (view.offline ? (view.unsaved ? UNSAVED : OFFLINE) : !view.saved ? "Saving your recording…" : fellBack ?? where.note ?? (view.sending ? `Transcribing, then it sends${left}` : `Transcribing${left}`));
     return <>{watch}{panel}<Landing motion={motion} landing={landing}><Shell theme={theme} tone="working" compact={compact}>
       <View style={{ width: 16, alignItems: "center" }}>{landed ? <Icon name={view.sending ? "ArrowUp" : "Check"} size={14} color={c.foreground} /> : <Spinner color={c.foregroundMuted} size={12} label="Transcribing" />}</View>
       <View accessibilityRole="progressbar" accessibilityLabel="Transcribed" accessibilityValue={{ min: 0, max: 100, now: Math.round(fill * 100) }}>

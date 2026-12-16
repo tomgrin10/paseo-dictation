@@ -13,6 +13,10 @@ export const recordingId = z.string().regex(/^[A-Za-z0-9_-]{6,64}$/);
 export const recordingState = z.enum(["recording", "transcribing", "done", "failed", "cancelled"]);
 export type RecordingStateName = z.infer<typeof recordingState>;
 
+/** Why a recording (or its rest) went to the local model: the provider, the reason, and where it took over. */
+export const cloudFallback = z.object({ provider: z.string(), reason: z.enum(["no-answer", "dropped", "cap"]), localFromMs: z.number().optional() });
+export type CloudFallbackInfo = z.infer<typeof cloudFallback>;
+
 export const recordingSummary = z.object({
   id: z.string(),
   createdAt: z.number(),
@@ -29,6 +33,10 @@ export const recordingSummary = z.object({
   via: z.literal("cloud").optional(),
   /** Plain words for the bar, only when the cloud engine fell back to the local model. */
   note: z.string().optional(),
+  /** The same as data, for the bar's words (fallbackWords in client/choices.ts). */
+  cloudFallback: cloudFallback.optional(),
+  /** From the cloud's language tags: the text reads right to left. */
+  dir: z.enum(["rtl", "ltr"]).optional(),
 });
 export type RecordingSummary = z.infer<typeof recordingSummary>;
 
@@ -92,6 +100,8 @@ export const queueItem = z.object({
   error: z.string().optional(),
   /** Only when the cloud engine fell back to the local model. */
   note: z.string().optional(),
+  /** The same as data, for the bar's words (fallbackWords in client/choices.ts). */
+  cloudFallback: cloudFallback.optional(),
   source: z.string(),
   createdAt: z.number(),
   /** The starting client's clock; order several hosts' lines by it (createdAt is each host's own clock). */
@@ -149,6 +159,9 @@ export const dictationEvent = z.object({
   pending: z.number(),
   error: z.string().optional(),
   note: z.string().optional(),
+  /** The same as data, for the bar's words (fallbackWords in client/choices.ts). */
+  cloudFallback: cloudFallback.optional(),
+  dir: z.enum(["rtl", "ltr"]).optional(),
 });
 export type DictationEventInfo = z.infer<typeof dictationEvent>;
 export const watchSubscription = defineSubscription({ name: "dictation.watch", input: byId, event: dictationEvent });
@@ -212,14 +225,34 @@ export const dictationSettings = z.object({
    * The cloud engine (opt-in): the providers this plugin has, the chosen one, and whether its key is saved. Never the
    * key. Absent when no provider is registered: then nothing about a cloud shows anywhere (AGENTS.md).
    */
-  cloud: z.object({ providers: z.array(z.object({ id: z.string(), label: z.string() })).min(1), provider: z.string().nullable(), hasKey: z.boolean() }).optional(),
+  cloud: z.object({
+    providers: z.array(z.object({ id: z.string(), label: z.string(), languages: z.array(z.string()) })).min(1),
+    provider: z.string().nullable(),
+    hasKey: z.boolean(),
+    /** The last key check's answer ("Key works." or the provider's words), until the key changes. */
+    check: z.object({ ok: z.boolean(), message: z.string() }).optional(),
+    /** The person's words for the cloud engine's context; nothing else is sent. */
+    terms: z.array(z.string()),
+    /** The monthly spend cap and this month's spend; null: no cap (the default). */
+    cap: z.object({ usd: z.number(), spentUsd: z.number() }).nullable(),
+    /** The person's or agent's explicit pick; null: the default. */
+    engine: z.enum(["cloud", "local"]).nullable(),
+    /** The chosen provider runs without a pick (a staged one only after cloudDefault). */
+    isDefault: z.boolean(),
+    /** Dictation goes to the cloud engine now. */
+    active: z.boolean(),
+  }).optional(),
 });
 export type DictationSettings = z.infer<typeof dictationSettings>;
 export const settingsGetRpc = defineRpc({ name: "dictation.settings.get", input: z.object({}), output: dictationSettings });
 /** Each key given changes; null clears a choice (back to Paseo's setting). */
 export const settingsSetRpc = defineRpc({
   name: "dictation.settings.set",
-  input: z.object({ model: z.string().max(100).nullable().optional(), language: z.string().max(40).nullable().optional(), mainAction: barAction.optional(), enterKey: barAction.optional(), moreModels: z.boolean().optional() }),
+  input: z.object({ model: z.string().max(100).nullable().optional(), language: z.string().max(40).nullable().optional(), mainAction: barAction.optional(), enterKey: barAction.optional(), moreModels: z.boolean().optional(),
+    cloudTerms: z.array(z.string().max(100)).max(200).nullable().optional(),
+    cloudCapUsd: z.number().min(0).max(100_000).nullable().optional(),
+    engine: z.enum(["cloud", "local"]).nullable().optional(),
+    cloudDefault: z.boolean().optional() }),
   output: dictationSettings,
 });
 /** Saves a cloud provider's key (it becomes the default engine) or, with null, deletes it. The key only goes in. */

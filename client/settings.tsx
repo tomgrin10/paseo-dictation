@@ -10,8 +10,8 @@ import { deviceName, findThisDevice, movedLeftovers, onCopiesChange, type Device
 import { Button, errorText, text } from "./kit";
 import { raised, tabular, type Theme } from "./theme";
 import { canSaveFiles, desktopHost, downloadFile, isWeb } from "./web";
-import { ModelSettings } from "./models";
-import { transcribeOnRow } from "./choices";
+import { ModelSettings, useDictationSettings } from "./models";
+import { fallbackWords, transcribeOnRow } from "./choices";
 import type { DesktopHost } from "./devices";
 import { PaseoDictationRow } from "./paseo-dictation-row";
 import { CloudKeyRow } from "./cloud-key";
@@ -46,7 +46,8 @@ export function engineLine(status: EngineStatusInfo | undefined): string {
 /** Retry, Delete and Download go to the copy that holds the recording. */
 type RowApi = Pick<DeviceEngine, "retry" | "remove" | "wav">;
 
-function Row({ rec, api, where, theme, compact, onChange }: { rec: RecordingSummary; api: RowApi; where: string | null; theme: Theme; compact: boolean; onChange: () => void }) {
+function Row({ rec, api, where, hostLabel, theme, compact, onChange }: { rec: RecordingSummary; api: RowApi; where: string | null; hostLabel: string; theme: Theme; compact: boolean; onChange: () => void }) {
+  const local = useDictationSettings().data?.effective.label ?? "the local model";
   const c = theme.colors;
   const t = text(c);
   const { retry, remove, wav } = api;
@@ -68,6 +69,7 @@ function Row({ rec, api, where, theme, compact, onChange }: { rec: RecordingSumm
       <Text style={{ ...t.meta, ...tabular }}>{when(rec.createdAt)} · {length(rec.seconds)}{where ? ` · on ${where}` : ""}{rec.insertedAt ? " · text used" : ""}</Text>
     </View>
     {rec.text ? <Text selectable numberOfLines={3} style={t.body}>{rec.text}</Text> : null}
+    {rec.state === "done" && rec.cloudFallback ? <Text style={t.meta}>{fallbackWords(rec.cloudFallback, { local, host: where ?? hostLabel, done: true })}</Text> : null}
     {rec.state === "failed" && rec.error ? <Text style={{ ...t.meta, color: c.statusWarning }}>{rec.error}</Text> : null}
     {error ? <Text style={{ ...t.meta, color: c.statusDanger }}>{error}</Text> : null}
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
@@ -159,7 +161,7 @@ export function SettingsScreen({ theme, host, layout }: PluginSurfaceProps) {
       <Text style={t.meta}>Every recording is saved before it's transcribed. It's deleted 24 hours after its text is used; anything else stays until you delete it.</Text>
       {recordings.error ? <Text style={{ ...t.meta, color: theme.colors.statusDanger }}>{errorText(recordings.error)}</Text> : null}
       {recordings.isLoading ? <Text style={t.meta}>Loading…</Text> : items.length === 0 ? <Text style={t.meta}>No recordings yet.</Text> : null}
-      <View style={{ gap: 8 }}>{items.map((item) => <Row key={`${item.where ?? ""}/${item.rec.id}`} rec={item.rec} api={item.api} where={item.where} theme={theme} compact={layout.compact} onChange={refresh} />)}</View>
+      <View style={{ gap: 8 }}>{items.map((item) => <Row key={`${item.where ?? ""}/${item.rec.id}`} rec={item.rec} api={item.api} where={item.where} hostLabel={host.label} theme={theme} compact={layout.compact} onChange={refresh} />)}</View>
     </SettingsSection>
   </View>;
 }

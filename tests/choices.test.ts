@@ -1,3 +1,4 @@
+import { NOTE_MAX } from "../server/dictation-core/cloud.ts";
 import { strict as assert } from "node:assert";
 import { describe, test } from "node:test";
 import { ENGINE_WORDS, autoEngine, fallbackWords, menuEngines, menuLabel, menuLanguages, menuWords, pickEngine, languageHint, recommendWords, splitModels, transcribeOnRow, downloadFraction, downloading, downloadWords, languageOptions, languagesWords } from "../client/choices.ts";
@@ -118,10 +119,14 @@ describe("the bar's menu: engine and language", () => {
 
   test("Auto resolves to the keyed cloud provider, else the local engine in effect", () => {
     assert.equal(autoEngine(on({}))?.label, "Whisper Turbo");
-    const cloud = (hasKey: boolean) => on({ cloud: { providers: [{ id: "acme", label: "Acme Speech" }], provider: "acme", hasKey } });
+    const cloud = (hasKey: boolean, isDefault = true) => on({ cloud: { providers: [{ id: "acme", label: "Acme Speech", languages: ["he", "en"] }], provider: "acme", hasKey, terms: [], cap: null, engine: null, isDefault, active: hasKey && isDefault } });
     assert.equal(autoEngine(cloud(false))?.label, "Whisper Turbo", "no key: local");
+    assert.equal(autoEngine(cloud(true, false))?.label, "Whisper Turbo", "keyed but staged (not the default yet): local");
     assert.equal(autoEngine(cloud(true))?.label, "Acme Speech");
+    assert.deepEqual(autoEngine(cloud(true))?.choices.map((choice) => choice.id), ["auto", "he", "en"], "the provider's own languages");
     assert.match(menuLabel(cloud(true)), /Auto, now Acme Speech/);
+    const capped = on({ cloud: { ...cloud(true).cloud!, cap: { usd: 10, spentUsd: 10 } } });
+    assert.equal(autoEngine(capped)?.label, "Whisper Turbo", "at the monthly cap Auto runs the local engine");
     assert.equal(autoEngine(on({ model: "whisper-base" })), null, "a pick isn't Auto");
   });
 
@@ -153,9 +158,11 @@ describe("the bar's menu: engine and language", () => {
     assert.equal(fallbackWords({ provider: "Soniox", reason: "no-answer" }, { ...where, done: true }), "Whisper Turbo on dev-box transcribed this (Soniox didn't answer)", "done without a start time says why, never 'is finishing'");
     assert.equal(fallbackWords({ provider: "Soniox", reason: "cap" }, { ...where, done: true }), "Whisper Turbo on dev-box transcribed this (monthly cap reached)");
     assert.equal(fallbackWords({ provider: "Soniox", reason: "no-answer" }, { local: "Whisper Turbo", host: null }), "Soniox didn't answer, so Whisper Turbo is finishing this", "no host when it runs here");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "no-answer" }, { ...where, short: true }), "Soniox down; Whisper Turbo now");
+    assert.equal(fallbackWords({ provider: "Soniox", reason: "dropped", localFromMs: 42_000 }, { ...where, short: true }), "Soniox dropped; Whisper Turbo now");
     for (const reason of ["no-answer", "dropped", "cap"] as const) {
       const short = fallbackWords({ provider: "Soniox", reason, localFromMs: 42_000 }, { ...where, short: true });
-      assert.ok(short.length <= 40 && !short.includes("\n"), `fits one phone line: ${short}`);
+      assert.ok(short.length <= NOTE_MAX && !short.includes("\n"), `fits one phone line (NOTE_MAX; at 40 the 12-16 phone render cut "now" off): ${short}`);
     }
   });
 });

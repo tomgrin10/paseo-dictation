@@ -1,5 +1,5 @@
 // Plain words and short lists for the model and language choices (Settings and the live bar). No React, so it's tested.
-import type { DictationSettings, ModelInfo } from "../shared/contracts.ts";
+import type { CloudFallbackInfo, DictationSettings, ModelInfo } from "../shared/contracts.ts";
 
 /**
  * A recommended choice (benchmark-backed) and Detect first, then Hebrew and English, then the one in effect. The list
@@ -121,11 +121,23 @@ const shortName = (label: string) => label.replace(/\s*\(.*\)\s*$/, "");
 export function autoEngine(settings: DictationSettings | undefined): { label: string; choices: ModelInfo["choices"] } | null {
   if (!settings || settings.model !== null) return null;
   const model = effectiveModel(settings);
-  // A keyed cloud provider is the default engine (AGENTS.md "The cloud engine"); its languages come with #37.
+  // A keyed cloud provider routes Auto only once it's the default (staged until then; AGENTS.md "The cloud engine").
   const cloud = settings.cloud;
-  const provider = cloud?.hasKey ? cloud.providers.find((item) => item.id === cloud.provider) : undefined;
-  if (provider) return { label: provider.label, choices: model?.choices ?? [] };
+  const provider = cloud?.hasKey && cloud.isDefault && !capReached(settings) ? cloud.providers.find((item) => item.id === cloud.provider) : undefined;
+  if (provider) return { label: provider.label, choices: providerChoices(provider.languages, model?.choices ?? []) };
   return model ? { label: model.label, choices: model.choices } : null;
+}
+
+/** The monthly cap is reached: the cloud engine is skipped until next month (the server's capWords), so Auto names the local one. */
+export function capReached(settings: DictationSettings | undefined): boolean {
+  const cap = settings?.cloud?.cap;
+  return Boolean(cap && cap.spentUsd >= cap.usd);
+}
+
+/** A cloud provider's languages as menu choices: Detect, then each code, named like the local model names it. */
+function providerChoices(languages: string[], local: ModelInfo["choices"]): ModelInfo["choices"] {
+  const name = (id: string) => local.find((choice) => choice.id === id)?.label ?? id;
+  return [{ id: "auto", label: name("auto") === "auto" ? "Detect" : name("auto") }, ...languages.map((id) => ({ id, label: name(id) }))];
 }
 
 /** The engines the menu offers: the ones that can run now (on disk, not mid-download). The rest live in Settings. */
@@ -175,7 +187,7 @@ export function pickEngine(settings: DictationSettings, id: string): { model: st
 }
 
 /** Why a recording left its preferred engine for the local one (data from the server; the words are built here). */
-export interface EngineFallback { provider: string; reason: "no-answer" | "dropped" | "cap"; localFromMs?: number }
+export type EngineFallback = CloudFallbackInfo;
 
 /**
  * The bar's one line while the local engine stands in: plain words, never wrapping. `host` is null when it runs on
@@ -188,7 +200,8 @@ export function fallbackWords(fallback: EngineFallback, where: { local: string; 
   if (where.short) {
     const short = shortName(where.local);
     if (fallback.reason === "cap") return `Cap reached; ${short} now`;
-    return `${fallback.provider} ${fallback.reason === "dropped" ? "dropped" : "didn't answer"}; ${short} now`;
+    // One phone line holds about 33 characters (NOTE_MAX): "didn't answer" pushed "now" off a 390 px phone.
+    return `${fallback.provider} ${fallback.reason === "dropped" ? "dropped" : "down"}; ${short} now`;
   }
   if (fallback.reason === "cap") return `Monthly cap reached, so ${local} is transcribing`;
   const why = fallback.reason === "dropped" ? `dropped${at ? ` at ${at}` : ""}` : "didn't answer";

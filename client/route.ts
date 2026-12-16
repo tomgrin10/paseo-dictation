@@ -16,7 +16,7 @@ export interface Where {
   note: string | null;
 }
 
-export type HostApi = SessionApi & Pick<DeviceEngine, "wav">;
+export type HostApi = SessionApi & Pick<DeviceEngine, "wav"> & { status?(input: Record<string, never>): Promise<{ cloud?: string | null }> };
 
 export interface RouterDeps {
   /** The message box's host (its own copy's RPCs). Null until the box has mounted. */

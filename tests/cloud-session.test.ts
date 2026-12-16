@@ -84,6 +84,29 @@ describe("live audio for the cloud engine", () => {
     await h.session.cancel();
     assert.equal(h.session.view.fallback, null, "gone with the recording");
   });
+
+  test("the cloud's language tags set which way the live line reads, per recording", async () => {
+    const h = harness("cloud");
+    await h.session.start();
+    await until(() => h.session.view.phase === "recording");
+    assert.equal(h.session.view.dir, null);
+    h.session.apply({ id: "rec123456", state: "recording", text: "שלום amber", pending: 0, dir: "rtl" });
+    assert.equal(h.session.view.dir, "rtl");
+    await h.session.cancel();
+    assert.equal(h.session.view.dir, null, "the next recording starts with no direction");
+  });
+});
+
+describe("every cloud call comes from the host", () => {
+  test("Auto sends the recording to the host when the host's cloud engine is on, even with a ready Mac copy", async () => {
+    const { chooseWhere } = await import("../client/devices.ts");
+    const copy = { version: 3, device: { platform: "darwin" }, engine: { status: async () => ({ state: "ready", model: "Whisper Turbo", problem: null }) } } as never;
+    const desktop = { serverId: "mac", platform: "darwin" } as never;
+    assert.equal((await chooseWhere({ setting: "auto", copy, hostIsThisDevice: false, hostLabel: "dev-box", desktop, hostCloud: true })).where, "host");
+    assert.equal((await chooseWhere({ setting: "auto", copy, hostIsThisDevice: false, hostLabel: "dev-box", desktop, hostCloud: false })).where, "device");
+    // Chosen explicitly: this Mac, local (the Mac never calls the cloud: it has no key).
+    assert.equal((await chooseWhere({ setting: "this-device", copy, hostIsThisDevice: false, hostLabel: "dev-box", desktop, hostCloud: true })).where, "device");
+  });
 });
 
 describe("live audio through the app's router", () => {

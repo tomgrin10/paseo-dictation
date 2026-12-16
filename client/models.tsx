@@ -9,7 +9,7 @@ import { Button, errorText, text } from "./kit";
 import { PressScale } from "./motion";
 import { raised, tabular, withAlpha, type Theme } from "./theme";
 
-type Patch = { model?: string | null; language?: string | null; mainAction?: BarAction; enterKey?: BarAction; moreModels?: boolean };
+type Patch = { model?: string | null; language?: string | null; mainAction?: BarAction; enterKey?: BarAction; moreModels?: boolean; cloudTerms?: string[] | null; cloudCapUsd?: number | null; engine?: "cloud" | "local" | null; cloudDefault?: boolean };
 
 /** One copy of the settings per window, shared by Settings and every live bar, refreshed while anything shows it. */
 const store = { data: undefined as DictationSettings | undefined, error: null as string | null, version: 0, listeners: new Set<() => void>() };

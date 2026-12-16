@@ -53,29 +53,47 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   through the SDK; name new ones `dictation.kebab-case`.
 - **Local by default; the cloud engine is opt-in** (Tom 12-16, overriding Q280 "never cloud" for an opt-in third-party
   engine; see "The cloud engine"). No other network call with audio, ever. `tests/plugin.test.ts`
-  fails on `fetch`, `node:http(s)`, `XMLHttpRequest` or `WebSocket` in plugin code, except the files in its
+  fails on any mention of `fetch`, `node:http(s)`/`net`/`tls`/`dgram`, `XMLHttpRequest`, `WebSocket` or `EventSource`
+  in plugin code (a mention, not a call: `globalThis.WebSocket` once slipped past a `WebSocket(` pattern), except the files in its
   `NETWORK_EXCEPTIONS` list (each with why, its one allowed import and its own checks; a new one is a row there, never
   a second test). The model download (`server/dictation-core/download.ts`) is one: https only (plain http only to
   127.0.0.1, in tests), it imports only `node:` modules and the model list, never sees audio, and only
   `server/service.ts` imports it. The local endpoint (`server/endpoint.ts`, "Use for Paseo's dictation") is the
   other: it imports only `createServer` from `node:http`, listens on `127.0.0.1` only (`LOOPBACK`, never `0.0.0.0`),
   serves `POST /v1/audio/transcriptions` with a random key to Paseo's daemon on the same host, and makes no calls out.
+  The socket for other plugins (`server/dictation-core/socket.ts`) is a Unix socket file only. Soniox
+  (`server/soniox.ts`) imports only `cloud.ts`, talks only to its fixed address (127.0.0.1 in tests), sends the key
+  only in the subprotocol and logs nothing but lengths.
 - **The cloud engine** (`server/dictation-core/cloud.ts`, provider-neutral). A provider is an adapter
   (`CloudProvider`: `open()` → `write`/`end`/`close`, `onText` with final + partial text, `onError`) listed in
-  `server/cloud-providers.ts`; none ships until Tom picks one (Q299), and each one gets its own `NETWORK_EXCEPTIONS`
-  row. **No provider, no cloud anywhere**: everything a person or agent sees is built from the registered providers.
+  `server/cloud-providers.ts`; each one gets its own `NETWORK_EXCEPTIONS` row. Soniox (Q300, `server/soniox.ts`) is
+  **staged** (`CloudProvider.staged`), all in stored settings that change live, never an env var (that needs a Paseo
+  restart): no key, nothing about it shows to a person (`dictation_settings` still takes `cloudKeyFile`); key saved,
+  it runs only when picked (`engine: "cloud"`, Settings' "Engine" row: Auto / the local engine / the provider), never by default and never routes Auto;
+  `cloudDefault` (set only after Tom OKs the mixed Hebrew + English numbers) makes it the default. Tests: "staged, stage
+  1/2/3" in `tests/cloud-service.test.ts`. **No provider, no cloud anywhere**: everything a person or agent sees is built from the providers a person may see.
   With none, settings and status carry no `cloud`, Settings has no key row (`cloudKeyProvider`), `dictation_settings`
   offers no cloud fields or words (a stray one hears "No cloud speech provider is available yet"), and the bar never
   gets a note. "no adapter, no cloud anywhere" in `tests/cloud-service.test.ts` holds this. With a provider chosen and its key saved it's the default engine: the core opens a stream at `start()`, feeds it
   the audio in order with no gaps (live frames from `dictation.stream`, then the saved parts fill any gap), shows its
   text live, and on `end()` marks the parts done without the local model. **Never lose audio** still holds: parts are
   saved first, and on any trouble (refused, dropped, no final text within `END_TIMEOUT_MS` after the last audio, a
-  restart) the saved parts go to the local model with `FALLBACK_NOTE`, the only words the bar says about the cloud.
-  Every bar note fits one phone line (`NOTE_MAX`, 33 characters; longer ones were cut off mid-word in the 12-16 renders).
-  Slow is never failed. Retry is always local. The endpoint (Use for Paseo's dictation) and the socket go through the
+  restart) the saved parts go to the local model, and the bar says so only then. **A drop keeps the cloud's words for
+  whole parts** (`fallBack`): the final tokens' `endMs` mark how many whole parts it finished; those parts keep its
+  words, the rest go to the local model, stitched in order, and the note names the provider and where it dropped
+  (`FALLBACK_NOTE` when it finished none). The bar and Settings build their words only from the data (`cloudFallback`: provider, reason, `localFromMs`) through `fallbackWords` in `client/choices.ts`, the same helper as the bar's Engine menu (one source of strings; `note` stays for agents and old clients). Slow is never failed. Retry goes through the cloud engine when it's on
+  (every saved part from disk, usage kind `retry`), else local. The cap (`cloudCapUsd`, off by default) and any other
+  reason `open()` says no reach the bar through `LiveEngine.why`. Words come with the cloud's language tags as `dir`
+  (rtl/ltr), which the live line follows. Every bar note fits one phone line (`NOTE_MAX`, 33 characters with the
+  provider's label; `fallbackWords`' short forms too, tested in `tests/choices.test.ts`; longer ones were cut off mid-word in the 12-16 renders). The endpoint (Use for Paseo's dictation) and the socket go through the
   same core, so they use it too. **The key** lives in `<PASEO_HOME>/dictation/cloud/<provider>.key` (0600, folder
   0700, `server/cloud-keys.ts`), is read only to open a stream, and is never in settings, status, RPC output, the audit
-  line, a log or an error; agents set it from a key file (`dictation_settings` `cloudKeyFile`), never as text. Logs
+  line, a log or an error; agents set it from a key file (`dictation_settings` `cloudKeyFile`), never as text. Saving runs the provider's
+  no-audio `check`: `refused` (the provider says the key is wrong) isn't saved; one it couldn't reach is saved, and
+  Settings shows the answer. **Context is only the person's list** (`cloudTerms`, `CloudStreamOptions.terms`): never
+  workspace, file or chat content; none listed, none sent. **Every cloud call comes from the server**: the Mac copy and
+  phones send audio to the server, which holds the key; Auto routes a recording to it while its cloud engine is on
+  (`ChooseInput.hostCloud`), and `Router.stream` sends live frames only there. Logs
   never carry audio, transcripts, provider errors or keys. `PASEO_DICTATION_FAKE_CLOUD=1` adds an invented stand-in
   (`fake-cloud.ts`, no network) for renders. Tests: `tests/cloud.test.ts`, `tests/cloud-service.test.ts`,
   `tests/cloud-session.test.ts`.
