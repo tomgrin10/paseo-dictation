@@ -265,6 +265,14 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   composer with no such surface (a draft agent tab) gets the button's states only. The watch subscription is mounted
   by `MicItem` too, so text arrives with no bar on screen. A new composer context in Paseo gets a row in `LIVE_BAR`;
   `tests/placement.test.ts` holds this.
+- **No bar control is ever cut off or pushed out, at any width** (phone 360, a ~400 px panel, a chat with pills
+  beside the bar, 1440, 2560). Paseo's composer pills sit in a scrolling track whose items are content-sized, so the
+  bar takes only the room the other pills leave (`roomForBar`, measured by `watchRailWidth`; 12-16: beside a
+  "N waiting" pill a rail-wide bar scrolled X and the pencil past the edge). X and the actions keep their size
+  (`flexShrink: 0`); everything else clips inside its own part and gives way in a set order (`barParts`): the Enter
+  hint, where it runs, then two lines below `NARROW_BAR`, where the chip ellipsizes, then the words, the meter's bars,
+  and the time last. Cancel and Send/Edit never drop. Tests: "no bar control is ever cut off" in
+  `tests/placement.test.ts`; renders check it beside a pill at every width.
 - **New workspace: the bar has a line of its own**, last among the setup fields, right above the box, at every width
   (ruling 12-16). Paseo has no slot there, so the item wraps the fields' row and takes a whole line (stacked fields:
   it only moves last), through `ownSetupLine` (`client/web.ts`, logic in `client/setup-line.ts`), only while it shows

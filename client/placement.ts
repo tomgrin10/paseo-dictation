@@ -40,8 +40,32 @@ export function micButton(view: Pick<SessionView, "phase" | "message">): MicButt
   }
 }
 
-/** Below this width (px) one row squeezes the time and where it runs away, so the live bar takes two lines. */
-export const NARROW_BAR = 520;
+/**
+ * Below this width (px) one row can't hold the controls, the model chip and some words (X, pencil and Send are about
+ * 230 px, the chip up to 160, the dot, meter and time 100, words 60+), so the live bar takes two lines.
+ */
+export const NARROW_BAR = 600;
+
+/** The least room the bar takes, even beside wide pills: on two lines it still fits X, the pencil and Send. */
+export const MIN_BAR = 220;
+
+/**
+ * The bar's width in the composer's pill rail: the rail less the other pills and their gaps (12-16: beside a
+ * "N waiting" pill, a bar as wide as the whole rail made the rail scroll, and X and the pencil sat past its edge).
+ */
+export function roomForBar({ rail, others, gap }: { rail: number; others: readonly number[]; gap: number }): number {
+  const taken = others.reduce((sum, width) => sum + width + gap, 0);
+  return Math.max(MIN_BAR, Math.floor(rail - taken));
+}
+
+/**
+ * What a bar of this width shows besides its controls. X and the actions never drop and never shrink; the rest gives
+ * way in this order: the Enter hint, where it runs, then (on two lines) the chip ellipsizes, the words, the meter's
+ * bars, and the time last.
+ */
+export function barParts({ width, compact }: { width: number; compact: boolean }): { hint: boolean; place: boolean } {
+  return { hint: !compact && width >= 720, place: width >= 660 || width < NARROW_BAR || compact };
+}
 
 /**
  * Whether the live bar takes two lines (the meter, time and words; then the choices and buttons): on phones, and in
