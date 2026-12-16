@@ -6,6 +6,10 @@
 export interface CloudText {
   final: string;
   partial: string;
+  /** The final words with where each ends in the audio (ms from the start), so a drop can be stitched at a part. */
+  finalTokens?: { text: string; endMs: number }[];
+  /** From the provider's per-word language tags: mostly right-to-left (Hebrew) or not. */
+  dir?: "rtl" | "ltr";
 }
 
 export interface CloudStreamOptions {
@@ -48,6 +52,8 @@ export interface CloudProvider {
   /** The published price, for estimates (the cost page and the spend cap); Settings can override it. */
   rate?: { usdPerHour: number; source: string };
   open(options: CloudStreamOptions): Promise<CloudStream>;
+  /** A no-audio call to check a key: "Key works." or the provider's own words, never the key. */
+  check?(key: string): Promise<{ ok: boolean; message: string }>;
 }
 
 /**

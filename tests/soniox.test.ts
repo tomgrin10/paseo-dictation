@@ -1,0 +1,150 @@
+import { strict as assert } from "node:assert";
+import { afterEach, describe, test } from "node:test";
+import type { CloudStream, CloudText } from "../server/dictation-core/cloud.ts";
+import { SONIOX, sonioxProvider } from "../server/soniox.ts";
+import { MOCK_HE, startMock, type Mock } from "./soniox-mock.ts";
+
+// Invented key and words only; no call ever leaves 127.0.0.1.
+const KEY = "snx-invented-key-55aa";
+const frame = (word: number, ms = 250) => new Uint8Array(ms * 32).fill(word);
+const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until(check: () => boolean, label: string) {
+  for (let i = 0; i < 1000; i++) { if (check()) return; await tick(); }
+  throw new Error(`timed out waiting for ${label}`);
+}
+
+let mock: Mock | null = null;
+afterEach(async () => { await mock?.close(); mock = null; });
+
+async function open(options: { terms?: string[]; language?: string; pingMs?: number; log?: string[] } = {}) {
+  const texts: CloudText[] = [];
+  const errors: Error[] = [];
+  const provider = sonioxProvider({ url: mock!.url, pingMs: options.pingMs, terms: () => options.terms ?? [], log: (line) => options.log?.push(line) });
+  const stream: CloudStream = await provider.open({ key: KEY, language: options.language ?? "auto", sampleRate: 16_000, onText: (text) => texts.push(text), onError: (error) => errors.push(error) });
+  return { stream, texts, errors };
+}
+
+describe("the Soniox adapter", () => {
+  test("its catalog data: stt-rt-v6, the published rate, languages it handles", () => {
+    assert.equal(SONIOX.model, "stt-rt-v6");
+    assert.deepEqual(SONIOX.rate, { usdPerHour: 0.12, source: "soniox.com/pricing, read 2026-12-16" });
+    assert.equal(SONIOX.url, "wss://stt-rt.soniox.com/transcribe-websocket");
+  });
+
+  test("the start message: 16 kHz PCM, he + en hints, language tags, reconnect; the key only in the connection, never in a message", async () => {
+    mock = await startMock({ key: KEY });
+    const { stream } = await open({ terms: ["Paseo", "Follow-up"] });
+    await until(() => mock!.starts.length === 1, "start");
+    const start = mock.starts[0]!;
+    assert.deepEqual(start, {
+      model: "stt-rt-v6", audio_format: "pcm_s16le", sample_rate: 16000, num_channels: 1, language_hints: ["he", "en"],
+      enable_language_identification: true, enable_reconnect: true, context: { terms: ["Paseo", "Follow-up"] },
+    });
+    assert.ok(!JSON.stringify(mock.starts).includes(KEY));
+    stream.close();
+  });
+
+  test("no terms set: no context at all (nothing about the workspace goes out); one language: one hint", async () => {
+    mock = await startMock({ key: KEY });
+    const { stream } = await open({ language: "en" });
+    await until(() => mock!.starts.length === 1, "start");
+    assert.equal("context" in mock.starts[0]!, false);
+    assert.deepEqual(mock.starts[0]!.language_hints, ["en"]);
+    stream.close();
+  });
+
+  test("live partials, then Done: finalize and end right away, the whole text, the socket closed", async () => {
+    mock = await startMock({ key: KEY });
+    const { stream, texts, errors } = await open();
+    for (const word of [0, 1, 2]) stream.write(frame(word));
+    await until(() => texts.some((text) => text.final === "amber kettle" && text.partial === "orbit"), "live text");
+    const done = Date.now();
+    const text = await stream.end();
+    const doneToText = Date.now() - done;
+    assert.equal(text, "amber kettle orbit");
+    assert.deepEqual(mock.controls.filter((c) => c !== "ping"), ["finalize", "end"]);
+    assert.ok(doneToText < 500, `Done to text took ${doneToText} ms against the local stand-in`);
+    console.log(`# Done-to-text against the local stand-in: ${doneToText} ms`);
+    assert.deepEqual(errors, []);
+    assert.equal(stream.usage!()!.source, "metered");
+    assert.deepEqual(stream.meta, { provider: "soniox", model: "stt-rt-v6" });
+  });
+
+  test("per-token language tags: mostly Hebrew reads right to left", async () => {
+    mock = await startMock({ key: KEY, hebrewFrom: 100 });
+    const { stream, texts } = await open();
+    for (const word of [100, 101, 102, 1]) stream.write(frame(word));
+    const text = await stream.end();
+    assert.ok(text.startsWith(MOCK_HE[0]!));
+    assert.equal(texts.at(-1)!.dir, "rtl");
+    stream.close();
+  });
+
+  test("a drop mid-recording reconnects and loses no word", async () => {
+    mock = await startMock({ key: KEY, dropAfterFrames: 2 });
+    const { stream, errors } = await open();
+    for (const word of [0, 1, 2, 3, 4]) { stream.write(frame(word)); await tick(20); }
+    const text = await stream.end();
+    assert.equal(text, "amber kettle orbit velvet lantern");
+    assert.ok(mock.controls.includes("reconnect"));
+    assert.deepEqual(errors, []);
+  });
+
+  test("a drop it can't reconnect from is an error for the core's fallback, with the text final so far", async () => {
+    mock = await startMock({ key: KEY, dropAfterFrames: 2, noReconnect: true });
+    const { stream, texts, errors } = await open();
+    for (const word of [0, 1, 2]) { stream.write(frame(word)); await tick(20); }
+    await until(() => errors.length === 1, "error");
+    const last = texts.at(-1)!;
+    assert.equal(last.final, "amber kettle");
+    assert.deepEqual(last.finalTokens?.map((token) => token.endMs), [250, 500], "final words with where they end, for stitching");
+    stream.close();
+  });
+
+  test("pings only during a pause inside a recording", async () => {
+    mock = await startMock({ key: KEY });
+    const { stream } = await open({ pingMs: 60 });
+    for (let i = 0; i < 8; i++) { stream.write(frame(i, 20)); await tick(20); }
+    assert.equal(mock.controls.filter((c) => c === "ping").length, 0, "no ping while audio flows");
+    await tick(200);
+    assert.ok(mock.controls.filter((c) => c === "ping").length >= 1, "pings in the pause");
+    await stream.end();
+    const pings = mock.controls.filter((c) => c === "ping").length;
+    await tick(200);
+    assert.equal(mock.controls.filter((c) => c === "ping").length, pings, "none after the stream ends");
+  });
+
+  test("a wrong key: the provider's error, never the key", async () => {
+    mock = await startMock({ key: "snx-the-right-one" });
+    const provider = sonioxProvider({ url: mock.url, terms: () => [] });
+    const bad = await provider.check!(KEY);
+    assert.equal(bad.ok, false);
+    assert.match(bad.message, /Incorrect API key provided/);
+    assert.ok(!bad.message.includes(KEY));
+    const errors: Error[] = [];
+    const stream = await provider.open({ key: KEY, language: "auto", sampleRate: 16_000, onText: () => undefined, onError: (error) => errors.push(error) });
+    await until(() => errors.length === 1, "error");
+    assert.ok(!errors[0]!.message.includes(KEY));
+    stream.close();
+  });
+
+  test("the key check sends no audio and says the key works", async () => {
+    mock = await startMock({ key: KEY });
+    const provider = sonioxProvider({ url: mock.url, terms: () => [] });
+    assert.deepEqual(await provider.check!(KEY), { ok: true, message: "Key works." });
+    assert.equal(mock.audioFrames, 0);
+    assert.deepEqual(mock.controls, ["end"]);
+  });
+
+  test("logs never carry the key, audio or words", async () => {
+    mock = await startMock({ key: KEY, dropAfterFrames: 1, noReconnect: true });
+    const log: string[] = [];
+    const { stream, errors } = await open({ log });
+    stream.write(frame(0));
+    stream.write(frame(1));
+    await until(() => errors.length === 1, "error");
+    stream.close();
+    const all = log.join("\n");
+    for (const secret of [KEY, "amber", "kettle"]) assert.ok(!all.includes(secret), `log has ${secret}`);
+  });
+});
