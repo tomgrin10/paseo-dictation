@@ -153,20 +153,16 @@ describe("New workspace: the bar has a line of its own", () => {
 });
 
 describe("no bar control is ever cut off", () => {
-  // 12-16: in a chat with a "N waiting" pill left of the bar, the bar took the whole pill rail's width, so the rail
-  // scrolled and X and the pencil sat past its right edge. The bar takes only the room the other pills leave; the
-  // controls (X and the actions) never shrink; everything else gives way in a set order.
-  test("the bar gets the room the other pills leave, never the whole rail", async () => {
-    const { roomForBar, MIN_BAR } = await import("../client/rail.ts");
-    assert.equal(roomForBar({ rail: 820, others: [], gap: 8 }), 820);
-    assert.equal(roomForBar({ rail: 820, others: [96], gap: 8 }), 716, "a pill and its gap come off");
-    assert.equal(roomForBar({ rail: 400, others: [120, 90], gap: 8 }), 174 < MIN_BAR ? MIN_BAR : 174);
-    assert.ok(MIN_BAR >= 44 + 44 + 100 + 24, "two lines still fit X, the pencil and Send");
-  });
-
-  test("the rail watch measures the other pills too", async () => {
-    const web = await read("client/web.ts");
-    assert.match(body(web, "watchRailWidth"), /railRoom\(/);
+  // 12-16: in a chat with a "N waiting" pill left of the bar, the bar took the whole rail's width and pushed X and
+  // the pencil past the edge. Beta.9: Paseo's real pills sit one level deeper than #38 looked, so the bar shared their
+  // row again, ran past the composer and cut its words. Now the bar never shares the row: it takes a line of its own,
+  // as wide as the composer (tests/rail.test.ts); the controls never shrink; everything else gives way in a set order.
+  test("the rail watch gives the bar a row of its own while it shows, and the composer's width", async () => {
+    const web = body(await read("client/web.ts"), "watchRailWidth");
+    assert.match(web, /railRoom\(/);
+    assert.match(web, /ownRow\(/);
+    const footer = await read("client/mic.tsx");
+    assert.match(footer, /watchRailWidth\(here\.current, own, setRail\)/);
   });
 
   test("narrow bars drop parts in a set order; X and the actions never drop", async () => {

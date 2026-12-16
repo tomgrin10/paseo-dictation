@@ -367,13 +367,19 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   by `MicItem` too, so text arrives with no bar on screen. A new composer context in Paseo gets a row in `LIVE_BAR`;
   `tests/placement.test.ts` holds this.
 - **No bar control is ever cut off or pushed out, at any width** (phone 360, a ~400 px panel, a chat with pills
-  beside the bar, 1440, 2560). Paseo's composer pills sit in a scrolling track whose items are content-sized, so the
-  bar takes only the room the other pills leave (`railRoom` in `client/rail.ts`, watched by `watchRailWidth`; 12-16: beside a
-  "N waiting" pill a rail-wide bar scrolled X and the pencil past the edge). X and the actions keep their size
-  (`flexShrink: 0`); everything else clips inside its own part and gives way in a set order (`barParts`): the Enter
-  hint, then two lines below `NARROW_BAR`, where the menu button ellipsizes, then the words, the meter's bars,
-  and the time last. Cancel and Send/Edit never drop. Tests: "no bar control is ever cut off" in
-  `tests/placement.test.ts` and `tests/rail.test.ts`; renders check it beside a pill at every width.
+  beside the bar, 1440, 2560). **The bar never shares a line with Paseo's pills** ("2 working", "3 waiting"): they sit
+  in the same scrolling track row (viewport > scroller > content > row > a `display: contents` wrapper per item), and
+  sharing it the bar either ran past the composer or got squeezed until its words were cut mid-word (12-16, #38 and
+  again on beta.9, where #38's room maths looked one level too high and never saw the real pills). While the bar, its
+  rows, notes or the one-tap mic show, the row wraps and the item takes a line of its own, last, right above the box
+  (`ownRow` in `client/rail.ts`, applied and given back by `watchRailWidth`), as wide as the composer (`railRoom`: the
+  track's viewport, whatever else is in the track). Idle and empty, the item has no width. X and the actions keep
+  their size (`flexShrink: 0`); everything else clips inside its own part and gives way in a set order
+  (`barParts`): the Enter hint, then two lines below `NARROW_BAR`, where the menu button ellipsizes, then the words,
+  the meter's bars, and the time last. Cancel and Send/Edit never drop. Tests: `tests/rail.test.ts` (0, 2 and 5 pills
+  in Paseo's real track shape) and "no bar control is ever cut off" in `tests/placement.test.ts`. Renders put real
+  Paseo pills in every scene (`PILLS=0,2,5`: subagents made with the `paseo.parent-agent-id` label, never an
+  injected stand-in) and the bar renders' `edgecheck` fails when the bar's box leaves the composer's box.
 - **Every edge is drawn inside its box** (`edge()` in `client/edge.ts`: a 1px border, React Native Web boxes are
   border-box). Never a `0 0 0 1px` box-shadow ring: it paints outside the box, and the bar is as wide as Paseo's pill
   track, which scrolls and so clips; the ring lost its left and right pixel at every width (12-16). Soft outer shadows

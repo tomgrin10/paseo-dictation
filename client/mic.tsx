@@ -446,17 +446,23 @@ export function MicFooter({ theme, host, layout, agentId }: Pick<PluginChatFoote
   }, { enabled: canRecord() && Boolean(composer) });
   useActionHandler(CANCEL_ACTION, () => { void session.cancel(); }, { scope, enabled: live });
   if (!canRecord()) return null;
-  // The pill rail sizes items to their content: take the rail's width, or the window's less its 16px sides.
-  const windowWidth = useWindowDimensions().width;
-  const [rail, setRail] = useState<number | null>(null);
-  useEffect(() => watchRailWidth(here.current, setRail), []);
   // One tap from here whenever Paseo folded the toolbar mic into a sheet (phones, a narrow panel): never two mics.
   const [toolbarMic, setToolbarMic] = useState(true);
   useEffect(() => watchToolbarMic(here.current, setToolbarMic), []);
+  const notes = notesFor(view, session);
+  // Anything on screen here (the bar, its landing, rows, notes, the one-tap mic) takes a line of its own in Paseo's
+  // pill track, as wide as the composer: Paseo's pills keep the line above (client/rail.ts). Held a moment after the
+  // bar goes idle, so its landing fades on its own line.
+  const own = useLinger(view.phase !== "idle" || items.length > 0 || landed.length > 0 || notes.length > 0 || (!toolbarMic && Boolean(composer)), 1200);
+  // The pill track sizes items to their content: take the composer's width, or the window's less its 16px sides.
+  const windowWidth = useWindowDimensions().width;
+  const [rail, setRail] = useState<number | null>(null);
+  useEffect(() => watchRailWidth(here.current, own, setRail), [own]);
   const width = rail ?? Math.max(240, windowWidth - 32);
-  // Always mounted (it has no size while idle): Send looks for attachments from here.
-  return <View ref={here} style={{ width }}>
-    <Notes theme={theme} notes={notesFor(view, session)} compact={layout.compact} />
+  // Always mounted (it has no size while idle): Send looks for attachments from here. Idle, it has no width either,
+  // so it never makes the track scroll beside Paseo's pills.
+  return <View ref={here} style={own ? { width } : null}>
+    <Notes theme={theme} notes={notes} compact={layout.compact} />
     <Rows entry={entry} items={items} landed={landed} theme={theme} compact={layout.compact} wav={wav} />
     {/* Phones: Paseo moves the toolbar mic into the model sheet (three taps). Here it's one tap, under the thumb,
         right above the box; the live bar takes its place while you talk, and it comes back only once that bar is gone. */}
@@ -464,6 +470,17 @@ export function MicFooter({ theme, host, layout, agentId }: Pick<PluginChatFoote
       idle={!toolbarMic && view.phase === "idle" && composer ? <OneTap theme={theme} onPress={() => startFrom(entry, composer, target)} /> : null} />
 
   </View>;
+}
+
+/** True while `on`, and for `ms` after it turns false. */
+function useLinger(on: boolean, ms: number): boolean {
+  const [held, setHeld] = useState(on);
+  useEffect(() => {
+    if (on) { setHeld(true); return undefined; }
+    const timer = setTimeout(() => setHeld(false), ms);
+    return () => clearTimeout(timer);
+  }, [on, ms]);
+  return on || held;
 }
 
 /**
