@@ -1,0 +1,2 @@
+- Hebrew + English is gone from the language choices: no local model kept the English words in a Hebrew sentence on a mixed-language check. A choice of two languages now shows only for a model that passes that check. If you had picked it, dictation detects the language instead and Settings says why.
+- Hebrew (ivrit.ai) is listed as a Hebrew-only model; it's more accurate on Hebrew than Whisper.
