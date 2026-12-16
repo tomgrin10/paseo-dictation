@@ -106,6 +106,11 @@ export class ChunkCutter {
     }
   }
 
+  /** What's buffered and not cut yet (a copy), for the session's periodic tail write. */
+  peek(): Float32Array {
+    return this.buffer.slice();
+  }
+
   /** What's left after stop, or null when nothing is. */
   flush(): Float32Array | null {
     const rest = this.buffer;

@@ -70,6 +70,10 @@ export interface StoredChunk {
   since?: number;
   /** On the HEAD record: how many parts the recording has so far, so a reload can finish it with the right total. */
   parts?: number;
+  /** On the HEAD record: when the page recording it last said it's alive (its lease; LEASE_MS). */
+  alive?: number;
+  /** On the TAIL record: the part number this audio becomes (ignored once a part with that number exists). */
+  at?: number;
 }
 
 /**
@@ -78,6 +82,17 @@ export interface StoredChunk {
  * left a reload nothing to finish (`every-part-is-kept-until-the-host-has-it`).
  */
 export const HEAD = -1;
+/**
+ * The audio recorded since the last cut, rewritten every TAIL_MS while recording, so a crash with no warning (no page
+ * hide) loses at most that long, never a whole part (`a-crash-loses-seconds-not-a-part`).
+ */
+export const TAIL = -2;
+export const TAIL_MS = 3_000;
+/**
+ * A recording's lease: the page recording it rewrites its HEAD's `alive` every LEASE_MS / 3, and recover() in any other
+ * tab leaves it alone until `alive` is LEASE_MS old (`recovery-never-takes-a-live-recording`).
+ */
+export const LEASE_MS = 15_000;
 
 export type SendResult = { sent: true } | { sent: false; why: string };
 
@@ -126,6 +141,9 @@ export interface SessionDeps {
   /** Wait before upload retry number `attempt`. */
   uploadBackoffMs?: (attempt: number) => number;
   now?: () => number;
+  /** Tests: the lease length (LEASE_MS) and how often the tail is rewritten (TAIL_MS). */
+  leaseMs?: number;
+  tailMs?: number;
   /** No audio for this long while recording means the mic went quiet for good (a page back from the lock screen). */
   silentAfterMs?: number;
   /**
@@ -178,8 +196,10 @@ export class DictationSession {
   private earlier = new Set<string>();
   /** Writes to this device, in order, never behind a network upload (a part reaches storage even while the host is unreachable). */
   private writes: Promise<unknown> = Promise.resolve();
-  /** Recordings this page is still sending (live, or handed to the line): a recover() never takes them over. */
-  private owned = new Set<string>();
+  /** Recordings this page is still sending (live, or handed to the line), by their HEAD record: a recover() never takes them over. */
+  private heads = new Map<string, StoredChunk>();
+  private beat: ReturnType<typeof setInterval> | null = null;
+  private tailAt = 0;
   /** Cancelled recordings: no write for them lands after Cancel cleared this device. */
   private cancelled = new Set<string>();
   /** Parts this device couldn't keep that haven't reached the host yet (SessionView.unsaved). */
@@ -210,9 +230,26 @@ export class DictationSession {
     return done;
   }
 
+  private now(): number { return (this.deps.now ?? Date.now)(); }
+
+  /** Writes `id`'s HEAD record (its part count and lease) and keeps its lease alive while this page owns it. */
+  private head(id: string, patch: Partial<StoredChunk>) {
+    const base: StoredChunk = this.heads.get(id) ?? { host: this.deps.host, id, seq: HEAD, pcm: new Uint8Array(0), final: false, target: this.target, since: this.since, parts: 0 };
+    const next = { ...base, ...patch, alive: this.now() };
+    this.heads.set(id, next);
+    void this.store(next);
+    if (this.beat) return;
+    const lease = this.deps.leaseMs ?? LEASE_MS;
+    this.beat = setInterval(() => {
+      if (!this.heads.size) { clearInterval(this.beat!); this.beat = null; return; }
+      for (const [key, record] of this.heads) { const renewed = { ...record, alive: this.now() }; this.heads.set(key, renewed); void this.store(renewed); }
+    }, Math.max(10, Math.round(lease / 3)));
+    (this.beat as { unref?: () => void }).unref?.();
+  }
+
   /** Everything this device keeps for `id`: once the host accepted its finish, or it was cancelled. */
   private async forget(id: string): Promise<void> {
-    this.owned.delete(id);
+    this.heads.delete(id);
     await this.writes;
     const parts = (await this.deps.mirror.pending?.(this.deps.host).catch(() => [])) ?? [];
     for (const part of parts) if (part.id === id) await this.deps.mirror.drop(part).catch(() => undefined);
@@ -233,9 +270,11 @@ export class DictationSession {
     if (this.deps.queue ? this.live || (this.view.phase === "transcribing" && this.view.id !== null && !this.queued(this.view.id)) : this.busy) return;
     const generation = ++this.generation;
     const id = (this.deps.newId ?? randomId)();
-    this.owned.add(id);
     this.target = this.deps.endTarget?.() ?? null;
     this.since = (this.deps.now ?? Date.now)();
+    this.tailAt = this.since;
+    // Its lease from the start, so another tab never takes it over, even before its first part.
+    this.head(id, { parts: 0 });
     this.cutter = new ChunkCutter();
     this.seq = 0;
     this.samples = 0;
@@ -320,6 +359,16 @@ export class DictationSession {
     const audio = resampleTo16k(samples, rate);
     this.samples += audio.length;
     for (const chunk of this.cutter.push(audio)) this.send(chunk, false);
+    // The audio not cut yet, on this device every TAIL_MS: a crash with no page hide loses seconds, never a part.
+    const at = this.now();
+    if (at - this.tailAt >= (this.deps.tailMs ?? TAIL_MS)) {
+      this.tailAt = at;
+      const rest = this.cutter.peek();
+      if (rest.length > 1600) {
+        const pcm16 = floatToPcm16(rest);
+        void this.store({ host: this.deps.host, id: this.view.id!, seq: TAIL, pcm: new Uint8Array(pcm16.buffer, pcm16.byteOffset, pcm16.byteLength), final: false, at: this.seq, target: this.target, since: this.since });
+      }
+    }
     const seconds = Math.floor(this.samples / 16_000);
     if (seconds !== this.view.seconds) this.set({ seconds });
   }
@@ -336,7 +385,7 @@ export class DictationSession {
     const backoff = this.deps.uploadBackoffMs ?? ((attempt: number) => Math.min(30_000, 500 * 2 ** attempt));
     // On this device now, never behind an earlier upload: while the host is unreachable every part (and the tail a
     // hiding page flushes) still reaches storage. The recording's own record keeps its part count until finish.
-    void this.store({ host: this.deps.host, id, seq: HEAD, pcm: new Uint8Array(0), final: false, target: this.target, since: this.since, parts: this.seq });
+    this.head(id, { parts: this.seq });
     const stored = this.store(chunk);
     let kept = true;
     void stored.then((ok) => { if (!ok && !this.cancelled.has(id)) { kept = false; this.unstored++; this.set({}); } });
@@ -455,12 +504,17 @@ export class DictationSession {
     this.recovering = true;
     try {
       // Only what this page isn't sending itself (its live recording, one handed to the line).
-      const parts = (await this.deps.mirror.pending(this.deps.host).catch(() => [])).filter((part) => !this.owned.has(part.id) && !this.cancelled.has(part.id));
+      const parts = (await this.deps.mirror.pending(this.deps.host).catch(() => [])).filter((part) => !this.heads.has(part.id) && !this.cancelled.has(part.id));
+      // Another tab's live recording: its lease is fresh, so it's left to that tab.
+      const now = this.now();
+      const lease = this.deps.leaseMs ?? LEASE_MS;
+      const live = new Set(parts.filter((part) => part.seq === HEAD && part.alive !== undefined && now - part.alive < lease).map((part) => part.id));
+      for (let i = parts.length - 1; i >= 0; i--) if (live.has(parts[i]!.id)) parts.splice(i, 1);
       const byId = new Map<string, StoredChunk[]>();
       for (const part of parts) byId.set(part.id, [...(byId.get(part.id) ?? []), part]);
       this.local = [...byId].map(([id, list]) => ({
         id,
-        seconds: Math.round(list.reduce((sum, part) => sum + (part.seq === HEAD ? 0 : part.pcm.byteLength / 2), 0) / 16_000),
+        seconds: Math.round(list.reduce((sum, part) => sum + (part.seq < 0 ? 0 : part.pcm.byteLength / 2), 0) / 16_000),
         since: list.find((part) => part.since)?.since ?? 0,
         target: list.find((part) => part.target)?.target ?? null,
       }));
@@ -469,16 +523,20 @@ export class DictationSession {
       for (const [id, list] of byId) {
         this.earlier.add(id);
         const head = list.find((part) => part.seq === HEAD);
-        const audio = list.filter((part) => part.seq !== HEAD).sort((a, b) => a.seq - b.seq);
+        const audio = list.filter((part) => part.seq >= 0).sort((a, b) => a.seq - b.seq);
         // The total: the head's count (parts the host may already have), or past the last part kept here.
-        const total = Math.max(head?.parts ?? 0, (audio[audio.length - 1]?.seq ?? -1) + 1);
+        let total = Math.max(head?.parts ?? 0, (audio[audio.length - 1]?.seq ?? -1) + 1);
+        // The tail written since the last cut becomes the next part, unless a part already took its number.
+        const tail = list.find((part) => part.seq === TAIL);
+        if (tail && (tail.at ?? -1) >= total) { audio.push({ ...tail, seq: total }); total++; }
         if (total === 0) { await this.forget(id); this.local = this.local.filter((item) => item.id !== id); continue; }
         for (let attempt = 0; ; attempt++) {
           try {
             await this.deps.api.start({ id });
             for (const part of audio) {
               await this.deps.api.chunk({ id, seq: part.seq, pcm: bytesToBase64(part.pcm) });
-              await this.deps.mirror.drop(part);
+              // The tail's own record goes with the rest once the host accepted finish (forget).
+              if (part !== audio[audio.length - 1] || !tail || part.seq !== total - 1 || part.pcm !== tail.pcm) await this.deps.mirror.drop(part);
             }
             // Whatever state the old page left it in: the host transcribes every part it has, and the line delivers.
             const target = this.local.find((item) => item.id === id)?.target ?? null;
