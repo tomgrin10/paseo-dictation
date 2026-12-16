@@ -1,0 +1,1 @@
+- Settings shows what the cloud engine has cost per day, week or month, with the total and the price per hour it used (an estimate unless the provider reports the cost; you can change the price). Agents get the same through dictation_usage. Hidden until a cloud key is saved.

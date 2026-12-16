@@ -27,6 +27,8 @@ import {
   modelDeleteRpc,
   cloudKeyRpc,
   streamRpc,
+  usageGetRpc,
+  usageSetRpc,
 } from "./shared/contracts.ts";
 import { base64ToBytes, bytesToBase64 } from "./shared/audio.ts";
 import { DictationService, summarize } from "./server/service.ts";
@@ -70,6 +72,8 @@ export default function contribute(server: PluginServerContext) {
   handle(modelDownloadRpc, async ({ id }) => { await ready(); return service.downloadModel(id, "settings"); });
   handle(modelDeleteRpc, async ({ id }) => { await ready(); return service.deleteModel(id, "settings"); });
   handle(cloudKeyRpc, async ({ provider, key }) => { await ready(); return service.setCloudKey(provider, key, "settings"); });
+  handle(usageGetRpc, async () => { await ready(); return { usage: await service.dictationUsage() }; });
+  handle(usageSetRpc, async (patch) => { await ready(); return { usage: await service.setUsage(patch, "settings") }; });
   handle(streamRpc, async ({ id, at, pcm }) => { await ready(); await service.core.stream(id, at, base64ToBytes(pcm)); return { ok: true }; });
   handle(getRpc, async ({ id }) => { await ready(); const rec = service.core.get(id); return { recording: rec ? summarize(rec) : null }; });
   handle(deviceRpc, async () => service.device());

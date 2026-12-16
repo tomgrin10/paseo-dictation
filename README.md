@@ -162,6 +162,10 @@ is ready as soon as you stop. Every recording is still saved on your host first,
 - **The key** is saved on your host (readable only by Paseo's user) and is never shown again, sent to the app or
   logged. **Remove key** goes back to local only.
 - **Paseo's own dictation** ("Use for Paseo's dictation", the phone apps too) uses the cloud engine as well.
+- **What it costs:** with a key saved, Settings → Plugins → Dictation shows **Cloud cost**: the total so far, a small
+  chart per day, week or month (it remembers your pick), and the price per hour it was worked out with. Unless the
+  provider reports the cost itself, it's an estimate (billed time × price), and you can change the price there. With a
+  monthly cap on, it shows what's spent of it. The plugin keeps only times and amounts for this, never words or audio.
 - No provider ships yet; one is coming. Each provider's data and retention terms will be listed here.
 
 ## For agents
@@ -178,6 +182,8 @@ is ready as soon as you stop. Every recording is still saved on your host first,
 - `dictation_settings`: change the model, the language, the main button (Send or the pencil) and what Enter does.
   It can also save the cloud engine's key from a key file (`cloudProvider` + `cloudKeyFile`; never shown back) or
   remove it (`cloudKeyClear`).
+- `dictation_usage`: what the cloud engine has cost per day, week or month, the total and the price it used; it can
+  also set the period and the price per hour. Only when a cloud provider is set up.
 - `dictation_model_delete`: delete a model the plugin downloaded, after a confirm step. The model in use stays until
   another is picked.
 - `dictation_transcribe_on`: show or change where dictation is transcribed (auto, this-device or host).

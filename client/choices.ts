@@ -1,5 +1,5 @@
 // Plain words and short lists for the model and language choices (Settings and the live bar). No React, so it's tested.
-import type { DictationSettings, ModelInfo } from "../shared/contracts.ts";
+import type { DictationSettings, ModelInfo, UsageInfo } from "../shared/contracts.ts";
 
 /** Hebrew + English (the benchmark's pick) and Detect first, then Hebrew and English, then the one in effect. */
 const PINNED = ["he+en", "auto", "he", "en"];
@@ -121,4 +121,34 @@ export function cloudKeyProvider(settings: DictationSettings | undefined): { id:
   const cloud = settings?.cloud;
   if (!cloud?.providers.length) return null;
   return cloud.providers.find((item) => item.id === cloud.provider) ?? cloud.providers[0]!;
+}
+
+/** Dollars for people: "$1.65", "under $0.01", "$0.00". */
+export const dollarWords = (usd: number) => (usd > 0 && usd < 0.005 ? "under $0.01" : `$${usd.toFixed(2)}`);
+/** Audio time: "45 min", "13.8 h". */
+export const hoursWords = (seconds: number) => (seconds >= 3600 ? `${(seconds / 3600).toFixed(1)} h` : `${Math.round(seconds / 60)} min`);
+
+/** The cost page's words (client/usage.tsx): the total, each bar's line, the ends of the axis. Dates are UTC, like the buckets. */
+export function usageWords(usage: UsageInfo) {
+  const day = (iso: string) => new Date(iso).toLocaleDateString("en", { month: "short", day: "numeric", timeZone: "UTC" });
+  const month = (iso: string) => new Date(iso).toLocaleDateString("en", { month: "long", year: "numeric", timeZone: "UTC" });
+  const name = (iso: string, at: number) => {
+    const current = at === usage.buckets.length - 1;
+    if (usage.period === "day") return current ? "Today" : day(iso);
+    if (usage.period === "week") return current ? "This week" : `Week of ${day(iso)}`;
+    return current ? "This month" : month(iso);
+  };
+  const bucket = (at: number) => {
+    const item = usage.buckets[at];
+    return item ? `${name(item.start, at)}: ${dollarWords(item.usd)} · ${hoursWords(item.seconds)}` : "";
+  };
+  const unit = { day: "day", week: "week", month: "month" }[usage.period];
+  return {
+    total: dollarWords(usage.total.usd),
+    totalDetail: `${hoursWords(usage.total.seconds)} of audio${usage.estimate ? " · estimate" : ""}`,
+    bucket,
+    first: usage.buckets[0] ? name(usage.buckets[0].start, 0) : "",
+    last: usage.buckets.length ? name(usage.buckets.at(-1)!.start, usage.buckets.length - 1) : "",
+    chartLabel: `Cost per ${unit}, the last ${usage.buckets.length}. ${bucket(usage.buckets.length - 1)}.`,
+  };
 }
