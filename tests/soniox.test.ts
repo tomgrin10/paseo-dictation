@@ -70,6 +70,17 @@ describe("the Soniox adapter", () => {
     assert.deepEqual(stream.meta, { provider: "soniox", model: "stt-rt-v6" });
   });
 
+  test("the connect handshake isn't metered: the clock starts at the start message", async () => {
+    // Soniox bills the stream's duration from the start message (wall time, finalize wait included), not the
+    // connection setup before it. A 600 ms handshake must not reach the usage line.
+    mock = await startMock({ key: KEY, handshakeMs: 600 });
+    const { stream } = await open();
+    stream.write(frame(0));
+    await stream.end();
+    const seconds = stream.usage!()!.seconds;
+    assert.ok(seconds < 0.3, `metered ${seconds} s for a stream that opened after a 600 ms handshake`);
+  });
+
   test("per-token language tags: mostly Hebrew reads right to left", async () => {
     mock = await startMock({ key: KEY, hebrewFrom: 100 });
     const { stream, texts } = await open();

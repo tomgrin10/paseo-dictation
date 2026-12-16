@@ -3,7 +3,7 @@
 // the subprotocol, a JSON start message, binary PCM, {"type":"finalize"} -> final tokens + "<fin>", "" ends with
 // {"finished":true}, {"type":"ping"} -> pong, enable_reconnect -> reconnect token, seq, and replay. Invented words only.
 import { createHash, randomBytes } from "node:crypto";
-import { createServer, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { Duplex } from "node:stream";
 
 export const MOCK_WORDS = ["amber", "kettle", "orbit", "velvet", "lantern", "pebble", "meadow", "copper", "harbor", "sparrow"];
@@ -22,6 +22,8 @@ export interface MockOptions {
   hang?: boolean;
   /** Answer the start message with this error, as Soniox does past auth (billing 402, 403, rate 429). */
   startReply?: { code: number; type: string; message: string };
+  /** Wait this long before answering the WebSocket handshake. */
+  handshakeMs?: number;
   /** Answer the end of the stream with this error instead of the final words. */
   endReply?: { code: number; type: string; message: string };
 }
@@ -91,7 +93,7 @@ export async function startMock(options: MockOptions): Promise<Mock> {
   const sessions = new Map<string, Session>();
   const mock: Mock = { url: "", server: createServer(), starts: [], controls: [], audioFrames: 0, connections: 0, close: async () => undefined };
   const sockets = new Set<Duplex>();
-  mock.server.on("upgrade", (req, socket) => {
+  const onUpgrade = (req: IncomingMessage, socket: Duplex) => {
     sockets.add(socket);
     socket.on("close", () => sockets.delete(socket));
     socket.on("error", () => undefined);
@@ -173,7 +175,9 @@ export async function startMock(options: MockOptions): Promise<Mock> {
       send({ tokens: finals.map((t) => ({ ...t, is_final: true, confidence: 0.9 })), final_audio_proc_ms: session.ms, total_audio_proc_ms: session.ms, finished: true }, session);
       socket.end(frame(8, Buffer.alloc(0)));
     });
-  });
+  };
+  // A slow handshake (handshakeMs): the 101 answer waits, as a far or busy server would.
+  mock.server.on("upgrade", (req, socket) => { if (options.handshakeMs) setTimeout(() => onUpgrade(req, socket), options.handshakeMs); else onUpgrade(req, socket); });
   await new Promise<void>((resolve) => mock.server.listen(0, "127.0.0.1", resolve));
   const address = mock.server.address();
   mock.url = `ws://127.0.0.1:${typeof address === "object" && address ? address.port : 0}/transcribe-websocket`;

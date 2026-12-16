@@ -1,0 +1,1 @@
+- Cloud cost: Soniox time is metered from the start message, so the connection setup before it is no longer counted.

@@ -107,7 +107,7 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   in the plugin page"). The core calls `onUsage` once per closed cloud stream (ok or fallback); the service appends
   that line to `<PASEO_HOME>/dictation/usage.jsonl` (0600, folder 0700). A line holds numbers and ids only (`clean()`
   keeps the known fields): never text, audio or a key. `seconds` is the provider's own number (`source: "provider"`)
-  or the stream's open-to-close time (`"metered"`: providers bill the session). Dollars are worked out when read:
+  or the stream's time from its start message to close (`"metered"`: providers bill the session, finalize and reconnect waits included, never the connect before the start message; "the connect handshake isn't metered" in `tests/soniox.test.ts`). Dollars are worked out when read:
   `costUsd` where the provider reported it, else seconds x the rate (Settings' price per hour,
   `cloudRateUsdPerHour`, else the adapter's published `rate`); anything worked out is labelled an estimate, and the
   rate it used is always shown with it. Buckets are UTC (midnight, Monday, the 1st): 14 days, 8 weeks or 6 months,
