@@ -155,7 +155,7 @@ describe("no bar control is ever cut off", () => {
   // scrolled and X and the pencil sat past its right edge. The bar takes only the room the other pills leave; the
   // controls (X and the actions) never shrink; everything else gives way in a set order.
   test("the bar gets the room the other pills leave, never the whole rail", async () => {
-    const { roomForBar, MIN_BAR } = await import("../client/placement.ts");
+    const { roomForBar, MIN_BAR } = await import("../client/rail.ts");
     assert.equal(roomForBar({ rail: 820, others: [], gap: 8 }), 820);
     assert.equal(roomForBar({ rail: 820, others: [96], gap: 8 }), 716, "a pill and its gap come off");
     assert.equal(roomForBar({ rail: 400, others: [120, 90], gap: 8 }), 174 < MIN_BAR ? MIN_BAR : 174);
@@ -164,7 +164,7 @@ describe("no bar control is ever cut off", () => {
 
   test("the rail watch measures the other pills too", async () => {
     const web = await read("client/web.ts");
-    assert.match(body(web, "watchRailWidth"), /roomForBar\(/);
+    assert.match(body(web, "watchRailWidth"), /railRoom\(/);
   });
 
   test("narrow bars drop parts in a set order; X and the actions never drop", async () => {

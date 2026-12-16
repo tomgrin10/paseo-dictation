@@ -46,18 +46,6 @@ export function micButton(view: Pick<SessionView, "phase" | "message">): MicButt
  */
 export const NARROW_BAR = 600;
 
-/** The least room the bar takes, even beside wide pills: on two lines it still fits X, the pencil and Send. */
-export const MIN_BAR = 220;
-
-/**
- * The bar's width in the composer's pill rail: the rail less the other pills and their gaps (12-16: beside a
- * "N waiting" pill, a bar as wide as the whole rail made the rail scroll, and X and the pencil sat past its edge).
- */
-export function roomForBar({ rail, others, gap }: { rail: number; others: readonly number[]; gap: number }): number {
-  const taken = others.reduce((sum, width) => sum + width + gap, 0);
-  return Math.max(MIN_BAR, Math.floor(rail - taken));
-}
-
 /**
  * What a bar of this width shows besides its controls. X and the actions never drop and never shrink; the rest gives
  * way in this order: the Enter hint, where it runs, then (on two lines) the chip ellipsizes, the words, the meter's

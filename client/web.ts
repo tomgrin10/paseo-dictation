@@ -3,7 +3,7 @@
 import { Platform } from "react-native";
 import { joinPrompt } from "./text";
 import { ownLine, type LineElement } from "./setup-line";
-import { roomForBar } from "./placement";
+import { railPills, railRoom, type RailElement } from "./rail";
 import { MIC_TAKEN, type StoredChunk } from "./session";
 
 // The plugin's tsconfig has no DOM lib: the few browser APIs used here are typed at the call.
@@ -220,26 +220,21 @@ export function captureEnter(node: unknown, onEnter: () => void): () => void {
  */
 export function watchRailWidth(node: unknown, onWidth: (width: number) => void): () => void {
   if (!isWeb || !node || !g.ResizeObserver || !g.getComputedStyle) return () => undefined;
-  let rail: Any = (node as Any).parentElement;
-  while (rail && rail !== g.document.body && g.getComputedStyle(rail).maxWidth === "none") rail = rail.parentElement;
-  if (!rail || rail === g.document.body) return () => undefined;
-  // The scrolling track holding the pills, and the pill that holds this bar.
-  let mine: Any = node;
-  let track: Any = mine.parentElement;
-  while (track && track !== rail && !/auto|scroll/.test(g.getComputedStyle(track).overflowX)) { mine = track; track = track.parentElement; }
-  const pills = (): Any[] => (track && track !== rail ? [...track.children].filter((child: Any) => child !== mine) : []);
-  const width = (el: Any): number => {
-    const box = el.getBoundingClientRect().width;
-    return box || [...el.children].reduce((sum: number, child: Any) => sum + width(child), 0);
-  };
-  const report = () => {
-    const gap = track && track !== rail ? parseFloat(g.getComputedStyle(track).columnGap) || 0 : 0;
-    onWidth(roomForBar({ rail: rail.clientWidth, others: pills().map(width).filter((w) => w > 0), gap }));
-  };
+  const el = node as RailElement;
+  const css = (element: RailElement) => g.getComputedStyle(element);
+  const measure = (element: RailElement) => (element as Any).getBoundingClientRect().width;
+  const report = () => { const room = railRoom(el, css, measure); if (room !== null) onWidth(room); };
   const resize = new g.ResizeObserver(report);
-  const observe = () => { resize.disconnect(); resize.observe(rail); for (const pill of pills()) resize.observe(pill.firstElementChild ?? pill); };
-  observe();
-  const mutation = g.MutationObserver && track && track !== rail ? new g.MutationObserver(() => { observe(); report(); }) : null;
+  // The track and each pill beside the bar (pills come and go); with no track, the window.
+  const observe = () => {
+    resize.disconnect();
+    const [track, ...pills] = railPills(el, css) as Any[];
+    resize.observe(track ?? g.document.body);
+    for (const pill of pills) resize.observe(pill.firstElementChild ?? pill);
+    return track;
+  };
+  const track = observe();
+  const mutation = track && g.MutationObserver ? new g.MutationObserver(() => { observe(); report(); }) : null;
   mutation?.observe(track, { childList: true });
   report();
   return () => { resize.disconnect(); mutation?.disconnect(); };
