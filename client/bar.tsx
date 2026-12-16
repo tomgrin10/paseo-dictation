@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Animated, Easing, Platform, Text, View, type ViewStyle } from "react-native";
 import { useReducedMotion } from "./motion";
+import { edge as hairline } from "./edge.ts";
 import { isLight, tabular, withAlpha, type Theme } from "./theme";
 import { tail } from "./text";
 import { barHeights, doneFraction, queuedWords } from "./wave.ts";
@@ -65,12 +66,14 @@ export function Shell({ theme, tone, level = 0, compact, stacked = false, childr
   const edge = tone === "warning" ? withAlpha(c.statusWarning, 0.45) : tone === "danger" ? withAlpha(c.statusDanger, 0.45)
     : tone === "live" ? withAlpha(c.statusDanger, 0.22 + (reduced ? 0 : Math.min(1, level * 1.6) * 0.3)) : light ? "rgba(0, 0, 0, 0.09)" : "rgba(255, 255, 255, 0.09)";
   const glow = tone === "live" && !reduced ? `, 0px 0px ${Math.round(6 + Math.min(1, level * 1.6) * 14)}px 0px ${withAlpha(c.statusDanger, light ? 0.1 : 0.16)}` : "";
-  const lift = light ? ", 0px 1px 2px -1px rgba(0, 0, 0, 0.08), 0px 4px 12px -2px rgba(0, 0, 0, 0.06)" : ", 0px 4px 14px -4px rgba(0, 0, 0, 0.5)";
-  return <View style={{
+  const lift = light ? "0px 1px 2px -1px rgba(0, 0, 0, 0.08), 0px 4px 12px -2px rgba(0, 0, 0, 0.06)" : "0px 4px 14px -4px rgba(0, 0, 0, 0.5)";
+  return <View testID="dictation-live-bar" style={{
     flexDirection: stacked ? "column" : "row", alignItems: stacked ? "stretch" : "center", gap: stacked ? 2 : compact ? 8 : 10,
-    minHeight: compact ? 44 : 40, paddingLeft: 12, paddingRight: 4, paddingVertical: stacked ? 4 : 0,
+    // The hairline is a border, inside the box: the pill track clips at the box's edge (client/edge.ts). Padding is 1px
+    // less on each side, so the content sits where it did.
+    minHeight: compact ? 44 : 40, paddingLeft: 11, paddingRight: 3, paddingVertical: stacked ? 3 : 0,
     borderRadius: compact ? 14 : 12, backgroundColor: c.surface1, flexShrink: 1, minWidth: 0, width: "100%",
-    boxShadow: `0px 0px 0px 1px ${edge}${lift}${glow}`,
+    ...hairline(edge, `${lift}${glow}`),
   } as ViewStyle}>
     {children}
   </View>;
@@ -169,7 +172,7 @@ function Row({ theme, compact, tone, landing, children }: { theme: Theme; compac
   }, [landing, reduced]);
   const edge = tone === "warning" ? withAlpha(c.statusWarning, 0.4) : isLight(c) ? "rgba(0, 0, 0, 0.07)" : "rgba(255, 255, 255, 0.07)";
   return <Animated.View style={{ opacity: value, transform: [{ translateY: value.interpolate({ inputRange: [0, 1], outputRange: [landing ? 4 : -4, 0] }) }] }}>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 48 : 32, paddingLeft: 12, paddingRight: 2, borderRadius: 10, backgroundColor: c.surface1, boxShadow: `0px 0px 0px 1px ${edge}` } as ViewStyle}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 48 : 32, paddingLeft: 11, paddingRight: 1, borderRadius: 10, backgroundColor: c.surface1, ...hairline(edge) } as ViewStyle}>
       {children}
     </View>
   </Animated.View>;

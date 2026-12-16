@@ -349,6 +349,11 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   hint, then two lines below `NARROW_BAR`, where the menu button ellipsizes, then the words, the meter's bars,
   and the time last. Cancel and Send/Edit never drop. Tests: "no bar control is ever cut off" in
   `tests/placement.test.ts` and `tests/rail.test.ts`; renders check it beside a pill at every width.
+- **Every edge is drawn inside its box** (`edge()` in `client/edge.ts`: a 1px border, React Native Web boxes are
+  border-box). Never a `0 0 0 1px` box-shadow ring: it paints outside the box, and the bar is as wide as Paseo's pill
+  track, which scrolls and so clips; the ring lost its left and right pixel at every width (12-16). Soft outer shadows
+  (lift, glow) may stay. `tests/edge.test.ts` fails on a ring anywhere in `client/`; the bar renders' `edgecheck`
+  fails when the bar's painted edge (border box plus any ring) leaves an ancestor that clips.
 - **New workspace: the bar has a line of its own**, last among the setup fields, right above the box, at every width
   (ruling 12-16). Paseo has no slot there, so the item wraps the fields' row and takes a whole line (stacked fields:
   it only moves last), through `ownSetupLine` (`client/web.ts`, logic in `client/setup-line.ts`), only while it shows
