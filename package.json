@@ -1,6 +1,6 @@
 {
   "name": "paseo-dictation",
-  "version": "0.1.0-beta.7",
+  "version": "0.1.0-beta.8",
   "description": "Dictation for Paseo that never loses a recording: local models, or a cloud engine you add.",
   "type": "module",
   "license": "MIT",
