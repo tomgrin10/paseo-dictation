@@ -22,6 +22,15 @@ jobs:
             node-version: 22
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
+    # dictation-caps-its-runners: the account's 20 concurrent jobs are shared by every repository of its owner, so
+    # dictation's verify takes one of two slots (a FIFO queue each), whatever the number of open PRs or pushes: the
+    # macOS leg slot a, both Ubuntu legs slot b. A second PR's verify waits for the first one's (~1 min); it never
+    # cancels it (the workflow-level group above still replaces a PR's own superseded run).
+    # 2026-12-18: on 12-15 at ~17:00Z dictation had 15 of the account's verify jobs in flight at once (macOS legs
+    # queued for a runner included) while the owner's other repositories ran theirs.
+    concurrency:
+      group: paseo-dictation-runner-${{ matrix.os == 'macos-latest' && 'a' || 'b' }}
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
