@@ -10,3 +10,14 @@ export function micErrorText(error: unknown): string {
   if (name === "NotSupportedError" || name === "TypeError") return "This browser can't use the microphone here. Open Paseo over https, then try again.";
   return "The microphone didn't start. Try again, or check that no other app is using it.";
 }
+
+/**
+ * A plugin RPC's error in the plugin's own words, one line. Paseo wraps a handler's error for the client as
+ * `Request failed: <words> requestType=… code=…` (0.21, seen in the 12-18 renders); the wrapper means nothing to a person.
+ */
+export function plainError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const line = message.split("\n")[0]!.trim();
+  const words = line.replace(/^Request failed:\s*/, "").replace(/\s+requestType=\S+(?:\s+code=\S+)?\s*$/, "").trim();
+  return words || line;
+}

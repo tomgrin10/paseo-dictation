@@ -160,14 +160,19 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
 - **A part's language is always one of the person's languages** (Tom 12-18: a Hebrew note's Whisper fallback came back
   in Japanese). `languages` in settings.json is the person's list (codes, their order, any language: none is built in
   or special, and the default is empty = any language, as before). Non-empty, every transcript part's language is in
-  it: `resolveModel` gives Whisper `allowed` (one listed language is forced; a forced language outside the list detects
-  within it and says so; a model that handles none of them, or can't be limited, says so in plain words), and the
+  it. **A forced language is one of them** (orchestrator 12-18): `setDictationSettings` refuses forcing a language outside
+  a non-empty list and a list that leaves out the forced one, with words Settings shows inline (`saveLanguage`,
+  `saveLanguages` in `client/choices.ts`) and the tool returns; Settings and the bar's menu offer only Detect and the
+  list (`withinYours`). **A name it doesn't know is named, never dropped**: nothing is saved. `resolveModel` gives
+  Whisper `allowed` (one listed language is forced; a forced language that reaches it from outside the list anyway,
+  Paseo's own language setting or a hand-edited file, detects within it and says so; a model that handles none of
+  them, or can't be limited, says so in plain words), and the
   worker's `pickAllowed` keeps Whisper's detection only when it's in the list, else decodes the part in each listed
   language (`setConfig`, no reload) and keeps the best (stopped before the token cap, own script, distinct words;
   ties keep the person's order). The cloud engine gets the list as strict language hints (`CloudStreamOptions.languages`,
   Soniox `language_hints_strict`); with no list it sends no hints. `dictation_settings` takes `languages`, Settings has
   the Your languages row. Tests: "allowed languages" in `tests/engine.test.ts` (the invariant over every mix, and the
-  real Whisper) and `tests/models.test.ts`, the hints test in `tests/soniox.test.ts`.
+  real Whisper) and `tests/models.test.ts` ("a forced language is one of your languages; a name it doesn't know is never dropped"), the hints test in `tests/soniox.test.ts`.
 - **Hebrew + English routing** (not offered: it failed the mixed check above; the worker keeps it for a mix that
   passes) (worker, `routeToHelper` in `server/dictation-core/worker-source.ts`). Whisper decodes
   every part first. A part whose text has letters but no Latin word (two or more letters) is decoded again by the
@@ -300,7 +305,7 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   input against its contract and refuses `undefined`. A cast once hid a no-input read of Transcribe on, so every
   setting read as Auto (`savedSetting`, `tests/plugin.test.ts`, `tests/devices.test.ts`).
 - **44 px touch targets on phones**: every `Button` and `IconButton` takes the layout's `compact` (44 px tall there);
-  `tests/plugin.test.ts` checks it. Errors on screen are one line (`firstLine` in the engine), never a stack.
+  `tests/plugin.test.ts` checks it. Errors on screen are one line (`firstLine` in the engine), never a stack, and never Paseo's RPC wrapper (`Request failed: … requestType=… code=…`): every settings error goes through `plainError` (`client/errors.ts`, via `errorText`), tested in `tests/errors.test.ts`.
 - Shortcut: `Mod+Alt+D` (stops into the box, like the pencil), Enter sends and Escape cancels while recording. Paseo's
   box handles Enter itself (it would send the typed text alone), so Enter is taken in the capture phase, scoped to the
   dictating pane (`captureEnter` in `client/web.ts`), not with a keybinding. Not on touch screens, where Enter

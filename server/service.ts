@@ -3,7 +3,7 @@ import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { barAction, transcribeOn as transcribeOnSchema, type BarAction, type DeviceInfo, type DictationSettings, type EngineStatusInfo, type ModelInfo, type RecordingSummary, type TranscribeOn } from "../shared/contracts.ts";
-import { CATALOG, catalogEntry, choiceLabel, handlesChoice, MAX_LANGUAGES, offeredChoices, parseLanguages, type CatalogEntry } from "./dictation-core/catalog.ts";
+import { CATALOG, catalogEntry, choiceLabel, handlesChoice, languagesLabel, MAX_LANGUAGES, offeredChoices, parseLanguages, type CatalogEntry } from "./dictation-core/catalog.ts";
 import { createDownloader, type Downloader } from "./dictation-core/download.ts";
 import { createDictationCore, RETENTION_MS, type DictationCore, type Engine, type Recording } from "./dictation-core/index.ts";
 import { createWorkerEngine, type EngineTarget, type WorkerEngine } from "./dictation-core/engine.ts";
@@ -511,8 +511,17 @@ export class DictationService {
     if (typeof patch.cloudCapUsd === "number" && (!Number.isFinite(patch.cloudCapUsd) || patch.cloudCapUsd < 0 || patch.cloudCapUsd > 100_000)) throw new Error("The monthly cap is an amount of 0 or more, in US dollars.");
     if (patch.model && !catalogEntry(patch.model, this.catalog)) throw new Error(`"${patch.model}" isn't a model this plugin lists. dictation_models lists them.`);
     const languages = patch.languages ? parseLanguages(patch.languages, this.catalog) : undefined;
-    if (languages?.unknown.length) throw new Error(`"${languages.unknown[0]}" isn't a language: give a code like "pt" or a name like "Portuguese".`);
+    // A name it doesn't know is named, never dropped: nothing is saved.
+    if (languages?.unknown.length) throw new Error(unknownLanguages(languages.unknown));
     if (languages && languages.codes.length > MAX_LANGUAGES) throw new Error(`The list holds at most ${MAX_LANGUAGES} languages.`);
+    // A forced language is one of the person's languages (orchestrator 12-18): either side of the change is refused.
+    const nextList = patch.languages !== undefined ? languages?.codes ?? [] : this.choices.languages ?? [];
+    const nextLanguage = patch.language !== undefined ? patch.language : this.choices.language;
+    if (nextList.length && nextLanguage && nextLanguage !== "auto" && !nextLanguage.includes("+") && !nextList.includes(nextLanguage)) {
+      throw new Error(patch.languages !== undefined && patch.language === undefined
+        ? `This list leaves out ${choiceLabel(nextLanguage)}, the language you picked. Add it, or set Language to Detect first.`
+        : `${choiceLabel(nextLanguage)} isn't one of your languages (${languagesLabel(nextList)}). Add it there, or pick Detect.`);
+    }
     if (patch.language && !this.catalog.some((entry) => offeredChoices(entry).some((item) => item.id === patch.language))) throw new Error(`"${patch.language}" isn't a language choice any model offers.`);
     const saved = await this.settings.update({
       ...(patch.model !== undefined ? { model: patch.model ?? undefined } : {}),
@@ -622,6 +631,13 @@ export class DictationService {
 }
 
 /** settings.json as this plugin's choices; anything unreadable falls back to the defaults. */
+/** Names it doesn't know, each in quotes, in one line: `"Portugese" isn't a language it knows`. */
+function unknownLanguages(names: string[]): string {
+  const quoted = names.map((name) => `"${name}"`);
+  const list = quoted.length === 1 ? quoted[0] : `${quoted.slice(0, -1).join(", ")} and ${quoted.at(-1)}`;
+  return `${list} ${quoted.length === 1 ? "isn't a language" : "aren't languages"} it knows. Use a name like Portuguese or a code like pt.`;
+}
+
 export function parseChoices(values: Record<string, unknown>): Choices {
   const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
   const action = (value: unknown): BarAction => (value === "edit" ? "edit" : "send");

@@ -1,5 +1,6 @@
 // Plain words and short lists for the model and language choices (Settings and the live bar). No React, so it's tested.
 import type { CloudFallbackInfo, DictationSettings, ModelInfo, UsageInfo } from "../shared/contracts.ts";
+import { plainError } from "./errors.ts";
 
 /**
  * A recommended choice (benchmark-backed) and Detect first, then Hebrew and English, then the one in effect. The list
@@ -172,7 +173,7 @@ export function menuLanguages(settings: DictationSettings): ModelInfo["choices"]
   const provider = now.via === "cloud" ? settings.cloud?.providers.find((item) => item.id === settings.cloud?.provider) : undefined;
   const choices = provider ? providerChoices(provider.languages, effectiveModel(settings)?.choices ?? []) : autoEngine(settings)?.choices;
   const model = choices ? { ...effectiveModel(settings)!, choices } : effectiveModel(settings);
-  return languageOptions(model, now.language).filter((choice) => runnable(settings, choice));
+  return withinYours(settings, languageOptions(model, now.language).filter((choice) => runnable(settings, choice)));
 }
 
 /** The menu button's words: Auto until something is picked, then the transcribing engine's short name and/or the language. */
@@ -269,4 +270,28 @@ export function usageWords(usage: UsageInfo) {
     last: usage.buckets.length ? name(usage.buckets.at(-1)!.start, usage.buckets.length - 1) : "",
     chartLabel: `Cost per ${unit}, the last ${usage.buckets.length}. ${bucket(usage.buckets.length - 1)}.`,
   };
+}
+
+/** While the person has a list, only Detect and their own languages can be forced (the service refuses any other). */
+export function withinYours<T extends { id: string }>(settings: DictationSettings, choices: T[]): T[] {
+  const list = settings.languages ?? [];
+  return list.length ? choices.filter((choice) => choice.id === "auto" || list.includes(choice.id)) : choices;
+}
+
+type LanguagePatch = { languages?: string[] | null; language?: string | null };
+const errorLine = plainError;
+
+/**
+ * Settings' Save for Your languages: what was typed (names or codes, separated by commas), or null to allow any. The
+ * service's words come back for the inline error (a name it doesn't know, a list that leaves out the forced language);
+ * null when saved. Nothing typed is dropped on the way.
+ */
+export async function saveLanguages(value: string, change: (patch: LanguagePatch) => Promise<unknown>): Promise<string | null> {
+  const languages = value.split(/[,\n]/).map((item) => item.trim()).filter(Boolean);
+  try { await change({ languages: languages.length ? languages : null }); return null; } catch (error) { return errorLine(error); }
+}
+
+/** Settings' Language pick: the service's words for the inline error (outside Your languages), or null when saved. */
+export async function saveLanguage(value: string, change: (patch: LanguagePatch) => Promise<unknown>): Promise<string | null> {
+  try { await change({ language: value }); return null; } catch (error) { return errorLine(error); }
 }

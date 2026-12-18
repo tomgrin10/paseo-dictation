@@ -191,3 +191,12 @@ describe("the bar's menu: engine and language", () => {
     }
   });
 });
+
+describe("Your languages narrow what can be forced", () => {
+  test("with a list, Settings and the bar's menu offer Detect and the list only; without one, every choice", async () => {
+    const { withinYours } = await import("../client/choices.ts");
+    const choices = [{ id: "auto" }, { id: "en" }, { id: "pt" }, { id: "nl" }];
+    assert.deepEqual(withinYours({ ...settings(null), languages: ["pt", "nl"] }, choices).map((c) => c.id), ["auto", "pt", "nl"]);
+    assert.deepEqual(withinYours(settings(null), choices).map((c) => c.id), ["auto", "en", "pt", "nl"]);
+  });
+});
