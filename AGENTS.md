@@ -424,6 +424,11 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
 - Client code: React Native primitives only; DOM access only in `client/web.ts`.
 - `docs/socket.md` is the socket's contract for other plugins (Follow-up). Change it with the code, and bump
   `SOCKET_VERSION` on a breaking change.
+- **Dictation caps its CI runners** (`dictation-caps-its-runners`, 2026-12-18). The GitHub account's 20 concurrent
+  jobs are shared by every repository of its owner, so verify takes one of two slots (`paseo-dictation-runner-a` for
+  the macOS leg, `-b` for both Ubuntu legs; job-level concurrency, `queue: max`) on PRs and pushes alike, and publish
+  runs one at a time. A second PR's verify waits for the first one's (about a minute). A new workflow takes a slot or
+  is counted in `tests/runner-cap.test.ts`.
 - Verify with `npm ci`, `npm run verify`, `npm pack --dry-run`, then renders through `~/paseo-harness/tools/harness-slot`.
   The real-engine test runs only where Paseo and Whisper Turbo are installed; CI skips it.
 
