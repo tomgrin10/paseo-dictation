@@ -16,6 +16,11 @@ export interface EngineTarget {
   /** A second model for some parts (Hebrew + English); the routing reads `route`. Loaded and unloaded with `spec`. */
   helper?: (ModelSpec & { route: string }) | null;
   language: string;
+  /**
+   * The person's languages (codes, in their order). Non-empty: every part comes back in one of them (Whisper detects,
+   * and a part heard as another language is decoded again in each of these; the best one is kept). Empty: detection as is.
+   */
+  allowed?: string[];
   sherpa: string | null;
   problem?: string;
 }
@@ -71,7 +76,7 @@ interface Worker {
 
 /** What the worker holds: a different key means a switch. */
 export function targetKey(target: EngineTarget): string {
-  return JSON.stringify([target.spec?.id ?? null, target.spec?.dir ?? null, target.language, target.sherpa, target.helper?.id ?? null, target.helper?.dir ?? null]);
+  return JSON.stringify([target.spec?.id ?? null, target.spec?.dir ?? null, target.language, target.sherpa, target.helper?.id ?? null, target.helper?.dir ?? null, ...(target.allowed?.length ? [target.allowed] : [])]);
 }
 
 export function createWorkerEngine(options: WorkerEngineOptions): WorkerEngine {
@@ -161,7 +166,7 @@ export function createWorkerEngine(options: WorkerEngineOptions): WorkerEngine {
       throw new Error(problem);
     }
     const script = await writeScript();
-    const config = { ...target.spec, language: target.language, sherpa: target.sherpa, threads: options.threads ?? THREADS, dataDir: options.dir, helper: target.helper ?? null };
+    const config = { ...target.spec, language: target.language, sherpa: target.sherpa, threads: options.threads ?? THREADS, dataDir: options.dir, helper: target.helper ?? null, allowed: target.allowed ?? [] };
     const [command, ...args] = [...(options.launch ?? []), process.execPath, script];
     const child = spawn(command, args, {
       stdio: ["pipe", "pipe", "pipe"],

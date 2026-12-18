@@ -16,11 +16,11 @@ async function until(check: () => boolean, label: string) {
 let mock: Mock | null = null;
 afterEach(async () => { await mock?.close(); mock = null; });
 
-async function open(options: { terms?: string[]; language?: string; pingMs?: number; log?: string[] } = {}) {
+async function open(options: { terms?: string[]; language?: string; languages?: string[]; pingMs?: number; log?: string[] } = {}) {
   const texts: CloudText[] = [];
   const errors: Error[] = [];
   const provider = sonioxProvider({ url: mock!.url, pingMs: options.pingMs, log: (line) => options.log?.push(line) });
-  const stream: CloudStream = await provider.open({ key: KEY, language: options.language ?? "auto", sampleRate: 16_000, ...(options.terms ? { terms: options.terms } : {}), onText: (text) => texts.push(text), onError: (error) => errors.push(error) });
+  const stream: CloudStream = await provider.open({ key: KEY, language: options.language ?? "auto", sampleRate: 16_000, ...(options.terms ? { terms: options.terms } : {}), ...(options.languages ? { languages: options.languages } : {}), onText: (text) => texts.push(text), onError: (error) => errors.push(error) });
   return { stream, texts, errors };
 }
 
@@ -31,13 +31,13 @@ describe("the Soniox adapter", () => {
     assert.equal(SONIOX.url, "wss://stt-rt.soniox.com/transcribe-websocket");
   });
 
-  test("the start message: 16 kHz PCM, he + en hints, language tags, reconnect; the key only in the connection, never in a message", async () => {
+  test("the start message: 16 kHz PCM, no language hints of its own, language tags, reconnect; the key only in the connection, never in a message", async () => {
     mock = await startMock({ key: KEY });
     const { stream } = await open({ terms: ["Paseo", "Follow-up"] });
     await until(() => mock!.starts.length === 1, "start");
     const start = mock.starts[0]!;
     assert.deepEqual(start, {
-      model: "stt-rt-v6", audio_format: "pcm_s16le", sample_rate: 16000, num_channels: 1, language_hints: ["he", "en"],
+      model: "stt-rt-v6", audio_format: "pcm_s16le", sample_rate: 16000, num_channels: 1,
       enable_language_identification: true, enable_reconnect: true, context: { terms: ["Paseo", "Follow-up"] },
     });
     assert.ok(!JSON.stringify(mock.starts).includes(KEY));
@@ -51,6 +51,25 @@ describe("the Soniox adapter", () => {
     assert.equal("context" in mock.starts[0]!, false);
     assert.deepEqual(mock.starts[0]!.language_hints, ["en"]);
     stream.close();
+  });
+
+  test("the person's languages are its language hints, strict, in their order; none listed, none sent", async () => {
+    mock = await startMock({ key: KEY });
+    const listed = await open({ languages: ["nl", "pt"] });
+    await until(() => mock!.starts.length === 1, "start");
+    assert.deepEqual(mock.starts[0]!.language_hints, ["nl", "pt"]);
+    assert.equal(mock.starts[0]!.language_hints_strict, true);
+    listed.stream.close();
+    const forced = await open({ language: "en", languages: ["nl", "en"] });
+    await until(() => mock!.starts.length === 2, "second start");
+    assert.deepEqual(mock.starts[1]!.language_hints, ["en"], "a forced language from the list: that one");
+    assert.equal(mock.starts[1]!.language_hints_strict, true);
+    forced.stream.close();
+    const none = await open();
+    await until(() => mock!.starts.length === 3, "third start");
+    assert.equal("language_hints" in mock.starts[2]!, false, "no list: Soniox detects any language");
+    assert.equal("language_hints_strict" in mock.starts[2]!, false);
+    none.stream.close();
   });
 
   test("live partials, then Done: finalize and end right away, the whole text, the socket closed", async () => {

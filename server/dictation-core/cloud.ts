@@ -27,6 +27,8 @@ export interface CloudStreamOptions {
   sampleRate: 16_000;
   /** Words the person listed in Settings to help recognition (names, jargon). Absent: nothing is sent as context. */
   terms?: string[];
+  /** The languages the person speaks (codes, their order): the text stays within them. Absent: any language. */
+  languages?: string[];
   onText(text: CloudText): void;
   /** The stream can't go on (dropped, refused, rate limited). The core falls back to the local model. */
   onError(error: Error): void;

@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { barAction, transcribeOn, type DictationSettings, type RecordingSummary } from "../shared/contracts.ts";
 import { readKeyFile } from "./cloud-keys.ts";
+import { languagesLabel } from "./dictation-core/catalog.ts";
 import { megabytes, type DictationService, type UsageView } from "./service.ts";
 
 const STATE_WORDS: Record<RecordingSummary["state"], string> = {
@@ -38,6 +39,7 @@ export function describeSettings(settings: DictationSettings): string {
       ? `Engine: ${e.label ?? "none"} (this plugin's choice)`
       : `Engine: Auto, now ${e.label ?? "none"}${e.from === "paseo" ? " (Paseo's dictation setting)" : e.label ? " (the first downloaded)" : ""}`,
     `Language: ${e.languageLabel ?? "none"}${settings.language ? "" : " (not chosen; follows Paseo's setting)"}`,
+    `Your languages: ${settings.languages.length ? `${languagesLabel(settings.languages)} (${settings.languages.join(", ")}); every part is transcribed in one of them` : "not set (any language)"}`,
     ...(e.mismatch ? [`Note: ${e.mismatch}`] : []),
     ...(e.helper ? [`With: ${e.helper} (re-decodes the parts that aren't Latin script)`] : []),
     ...(e.needs ? [`Needs: ${e.needs.label} (${megabytes(e.needs.bytes)}) for ${e.languageLabel ?? "this language"}; until it's downloaded the model detects on its own. Plan it with dictation_models download "${e.needs.id}".`] : []),
@@ -77,6 +79,7 @@ export function dictationTools(service: DictationService, now: () => number = Da
   const withCloud = z.object({
     model: z.string().max(100).nullable().optional(),
     language: z.string().max(40).nullable().optional(),
+    languages: z.array(z.string().max(40)).max(20).nullable().optional().describe("The languages the user speaks (codes like \"pt\" or names like \"Portuguese\"), in their order. Every part is transcribed in one of them: Whisper never picks another, and the cloud engine gets them as its language hints. null or [] clears: any language"),
     mainAction: barAction.optional(),
     enterKey: barAction.optional(),
     moreModels: z.boolean().optional(),
@@ -203,7 +206,7 @@ export function dictationTools(service: DictationService, now: () => number = Da
     defineAgentTool({
       name: "dictation_settings",
       title: "Change dictation's model, language or buttons",
-      description: `Changes what Settings → Dictation and the live bar's menu change: the model ("auto" lets the plugin choose, as the menu's Auto), the language choice ("auto" detects; a code like "he" or "en" forces one; each model offers its own, see dictation_models), which button is the main one (send or edit), what Enter does while recording, and whether Settings shows the models under "More models" (moreModels). null puts a model or language back to Paseo's dictation setting (for the model, the same as "auto"). Change only what the user asks for. A model switch finishes parts already in progress on the old model, unloads it, then loads the new one.${cloud ? " The cloud engine (only when the user asks): cloudProvider plus cloudKeyFile (a path; the key is read on this host, saved 0600 and never shown) makes it the default engine, with the local model as its fallback; cloudKeyClear deletes the key; cloudTerms lists words it should know; cloudCapUsd sets a monthly spend cap (off by default); engine picks cloud or local. A saved key makes the cloud engine the default; a model picked by name means the local engine until model \"auto\"." : ""}`,
+      description: `Changes what Settings → Dictation and the live bar's menu change: the model ("auto" lets the plugin choose, as the menu's Auto), the language choice ("auto" detects; a code like "he" or "en" forces one; each model offers its own, see dictation_models), the user's languages (languages: the list detection stays within; empty means any language), which button is the main one (send or edit), what Enter does while recording, and whether Settings shows the models under "More models" (moreModels). null puts a model or language back to Paseo's dictation setting (for the model, the same as "auto"). Change only what the user asks for. A model switch finishes parts already in progress on the old model, unloads it, then loads the new one.${cloud ? " The cloud engine (only when the user asks): cloudProvider plus cloudKeyFile (a path; the key is read on this host, saved 0600 and never shown) makes it the default engine, with the local model as its fallback; cloudKeyClear deletes the key; cloudTerms lists words it should know; cloudCapUsd sets a monthly spend cap (off by default); engine picks cloud or local. A saved key makes the cloud engine the default; a model picked by name means the local engine until model \"auto\"." : ""}`,
       input: settingsInput,
       async execute({ cloudProvider, cloudKeyFile, cloudKeyClear, ...patch }, context) {
         const by = `agent ${context?.agent?.id ?? "unknown"}`;

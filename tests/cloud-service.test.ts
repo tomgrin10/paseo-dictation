@@ -266,6 +266,23 @@ describe("Soniox in the service", () => {
     await assert.rejects(tooMany, /at most 200/);
   });
 
+  test("the person's languages go to the cloud stream; a forced language outside them detects within them", async () => {
+    await service.setCloudKey("fake", KEY, "settings");
+    const go = async (id: string) => {
+      const rec = await service.core.start({ id });
+      await service.core.addChunk(rec.id, 0, new Uint8Array(3200).fill(1));
+      await service.core.finish(rec.id, 1);
+      await until(() => service.core.get(rec.id)!.state === "done", "done");
+    };
+    await go("langs-1");
+    assert.equal(cloud.opened.at(-1)!.languages, undefined, "no list: nothing sent");
+    await service.setDictationSettings({ languages: ["nl", "Portuguese"], language: "en" });
+    await go("langs-2");
+    assert.deepEqual(cloud.opened.at(-1)!.languages, ["nl", "pt"]);
+    assert.equal(cloud.opened.at(-1)!.language, "auto", "English isn't one of them");
+    await service.setDictationSettings({ languages: null, language: null });
+  });
+
   test("the engine the bar names is the one that transcribes: settings' engine now and every recording's via agree", async () => {
     // Tom on beta.9 (12-16): a model picked before #43 (no stored engine) left the bar saying "Whisper Turbo · Detect"
     // while Soniox transcribed. Every state: the bar's words come from the same decision the recording takes.

@@ -202,6 +202,8 @@ export const dictationSettings = z.object({
   /** This plugin's own choices; null follows Paseo's dictation setting. */
   model: z.string().nullable(),
   language: z.string().nullable(),
+  /** The languages the person speaks (codes, their order); every part comes back in one of them. Empty: any language. */
+  languages: z.array(z.string()),
   mainAction: barAction,
   enterKey: barAction,
   /** Settings shows the models under "More models" (a view choice, saved like the others). */
@@ -255,6 +257,7 @@ export const settingsGetRpc = defineRpc({ name: "dictation.settings.get", input:
 export const settingsSetRpc = defineRpc({
   name: "dictation.settings.set",
   input: z.object({ model: z.string().max(100).nullable().optional(), language: z.string().max(40).nullable().optional(), mainAction: barAction.optional(), enterKey: barAction.optional(), moreModels: z.boolean().optional(),
+    languages: z.array(z.string().max(40)).max(20).nullable().optional(),
     cloudTerms: z.array(z.string().max(100)).max(200).nullable().optional(),
     cloudCapUsd: z.number().min(0).max(100_000).nullable().optional(),
     engine: z.enum(["cloud", "local"]).nullable().optional() }),

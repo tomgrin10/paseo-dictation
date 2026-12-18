@@ -11,7 +11,7 @@ const whisper: ModelInfo = {
 };
 const parakeet: ModelInfo = { id: "parakeet-tdt-0.6b-v2-int8", label: "Parakeet v2", description: "", bytes: 482_440_461, handles: ["en"], handlesChoice: false, files: "none", choices: [{ id: "en", label: "English" }] };
 const settings = (language: string | null, mismatch?: string): DictationSettings => ({
-  model: null, language, mainAction: "send", enterKey: "send", moreModels: false, models: [whisper, parakeet],
+  model: null, language, languages: [], mainAction: "send", enterKey: "send", moreModels: false, models: [whisper, parakeet],
   effective: { model: "whisper-turbo", label: "Whisper Turbo", language: language ?? "auto", languageLabel: language === "he" ? "Hebrew" : "Detect", from: "paseo", ...(mismatch ? { mismatch } : {}) },
 });
 

@@ -157,6 +157,17 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   in `HEBREW_ENGLISH`. A saved retired mix detects (forcing one of its languages garbles the other) and says so in
   plain words. Tests: "every option that names more than one language carries a passing mixed-language check" and
   the ones next to it in `tests/models.test.ts`. A new mix, or a new engine's, comes with its own numbers.
+- **A part's language is always one of the person's languages** (Tom 12-18: a Hebrew note's Whisper fallback came back
+  in Japanese). `languages` in settings.json is the person's list (codes, their order, any language: none is built in
+  or special, and the default is empty = any language, as before). Non-empty, every transcript part's language is in
+  it: `resolveModel` gives Whisper `allowed` (one listed language is forced; a forced language outside the list detects
+  within it and says so; a model that handles none of them, or can't be limited, says so in plain words), and the
+  worker's `pickAllowed` keeps Whisper's detection only when it's in the list, else decodes the part in each listed
+  language (`setConfig`, no reload) and keeps the best (stopped before the token cap, own script, distinct words;
+  ties keep the person's order). The cloud engine gets the list as strict language hints (`CloudStreamOptions.languages`,
+  Soniox `language_hints_strict`); with no list it sends no hints. `dictation_settings` takes `languages`, Settings has
+  the Your languages row. Tests: "allowed languages" in `tests/engine.test.ts` (the invariant over every mix, and the
+  real Whisper) and `tests/models.test.ts`, the hints test in `tests/soniox.test.ts`.
 - **Hebrew + English routing** (not offered: it failed the mixed check above; the worker keeps it for a mix that
   passes) (worker, `routeToHelper` in `server/dictation-core/worker-source.ts`). Whisper decodes
   every part first. A part whose text has letters but no Latin word (two or more letters) is decoded again by the

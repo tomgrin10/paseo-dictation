@@ -45,9 +45,15 @@ export interface SonioxOptions {
 interface Token { text: string; is_final?: boolean; end_ms?: number; language?: string }
 interface Response { tokens?: Token[]; finished?: boolean; error_code?: number; error_type?: string; error_message?: string; type?: string; reconnect_token?: string; reconnect_url?: string; last_request?: number; seq?: number }
 
-function hints(language: string): string[] {
-  if (language === "he" || language === "en") return [language];
-  return ["he", "en"];
+/**
+ * Language hints: a forced language, else the person's languages (their order), else none (Soniox detects any). With
+ * the person's list they're strict, so the text stays in their languages (soniox.com/docs/stt/concepts/language-restrictions).
+ * No language is built in: the list is the person's (Tom 12-18).
+ */
+function languageHints(language: string, listed: readonly string[] = []): { language_hints?: string[]; language_hints_strict?: true } {
+  const hints = language !== "auto" ? [language] : [...listed];
+  if (!hints.length) return {};
+  return { language_hints: hints, ...(listed.length ? { language_hints_strict: true as const } : {}) };
 }
 
 /** The provider's words, with the key scrubbed out in case a message ever quotes it. */
@@ -95,10 +101,10 @@ export function sonioxProvider(options: SonioxOptions = {}): CloudProvider & { c
   }
 
   /** Context terms: only the person's list from Settings (`CloudStreamOptions.terms`); nothing else is ever sent. */
-  function startMessage(language: string, listed: string[] = []): string {
+  function startMessage(language: string, listed: string[] = [], languages: readonly string[] = []): string {
     const terms = listed.map((term) => term.trim()).filter(Boolean);
     return JSON.stringify({
-      model: SONIOX.model, audio_format: "pcm_s16le", sample_rate: 16000, num_channels: 1, language_hints: hints(language),
+      model: SONIOX.model, audio_format: "pcm_s16le", sample_rate: 16000, num_channels: 1, ...languageHints(language, languages),
       enable_language_identification: true, enable_reconnect: true, ...(terms.length ? { context: { terms } } : {}),
     });
   }
@@ -242,7 +248,7 @@ export function sonioxProvider(options: SonioxOptions = {}): CloudProvider & { c
     }, Math.max(10, Math.floor(pingMs / 4)));
     pinger.unref?.();
 
-    await wire(socket, startMessage(stream.language, stream.terms)).catch((error) => { shut(); throw error; });
+    await wire(socket, startMessage(stream.language, stream.terms, stream.languages)).catch((error) => { shut(); throw error; });
 
     return {
       meta: { provider: SONIOX.id, model: SONIOX.model },
