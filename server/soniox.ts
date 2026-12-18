@@ -133,6 +133,9 @@ export function sonioxProvider(options: SonioxOptions = {}): CloudProvider & { c
     let sentAudioMs = 0;
     const paceStart = Date.now();
     let paceTimer: ReturnType<typeof setTimeout> | null = null;
+    /** Waiting for the queue to empty (`sent()`): the core's end deadline starts only then. */
+    const drainWaiters: (() => void)[] = [];
+    const drained = () => { for (const resolve of drainWaiters.splice(0)) resolve(); };
 
     const finalText = () => finals.map((token) => token.text).join("").trim();
     const fail = (message: string) => {
@@ -147,6 +150,7 @@ export function sonioxProvider(options: SonioxOptions = {}): CloudProvider & { c
       if (closedAt === null) closedAt = Date.now();
       clearInterval(pinger);
       if (paceTimer) clearTimeout(paceTimer);
+      drained();
       try { socket.close(); } catch { /* already closed */ }
     };
 
@@ -172,6 +176,7 @@ export function sonioxProvider(options: SonioxOptions = {}): CloudProvider & { c
         sentAudioMs += pcm.length / 32;
         send(pcm);
       }
+      drained();
       // Done: finalize what's heard, then end the stream right away (it closes after the final tokens).
       if (ending && !finished && !endSent) { endSent = true; send(JSON.stringify({ type: "finalize" })); send(""); }
     };
@@ -251,6 +256,10 @@ export function sonioxProvider(options: SonioxOptions = {}): CloudProvider & { c
         if (closed || failed || ending) return;
         queue.push(pcm);
         if (!paceTimer) pump();
+      },
+      sent() {
+        if (!queue.length || closed || failed) return Promise.resolve();
+        return new Promise<void>((resolve) => drainWaiters.push(resolve));
       },
       end() {
         if (failed) return Promise.reject(new Error("Soniox stopped."));

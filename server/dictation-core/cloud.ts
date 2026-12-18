@@ -45,6 +45,12 @@ export interface CloudStream {
   /** What the stream used so far; null when it can't say (the core meters it then). Read once, after it closes. */
   usage?(): CloudUsage | null;
   write(pcm: Uint8Array): void;
+  /**
+   * Resolves once every byte written so far has left for the provider (or the stream closed). An adapter that paces
+   * audio (Soniox: real time) holds some back; the core starts the end deadline only after this. Absent: write() sends
+   * at once.
+   */
+  sent?(): Promise<void>;
   /** No more audio: resolves with the whole text once the provider has finished. */
   end(): Promise<string>;
   /** Drops the connection; safe to call more than once. */
@@ -74,7 +80,8 @@ export interface CloudProvider {
 
 /**
  * What the core asks when a recording starts: a stream for it, or null to transcribe locally (no key, no provider).
- * `endTimeoutMs`: how long the core waits for the final text after the last audio before the local model takes over.
+ * `endTimeoutMs`: how long the provider may stay silent once it has the last audio (`CloudStream.sent`) before the local
+ * model takes over. Every answer (`onText`) restarts it: slow is never failed.
  */
 export interface LiveEngine {
   open(callbacks: Pick<CloudStreamOptions, "onText" | "onError">): Promise<CloudStream> | null;

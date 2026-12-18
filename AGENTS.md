@@ -80,7 +80,12 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   the audio in order with no gaps (live frames from `dictation.stream`, then the saved parts fill any gap), shows its
   text live, and on `end()` marks the parts done without the local model. **Never lose audio** still holds: parts are
   saved first, and on any trouble (refused, dropped, no final text within `END_TIMEOUT_MS` after the last audio, a
-  restart) the saved parts go to the local model, and the bar says so only then. **A drop keeps the cloud's words for
+  restart) the saved parts go to the local model, and the bar says so only then. **The end deadline is the provider's
+  silence** (`maybeEnd`): it starts only once the adapter has sent every byte (`CloudStream.sent`; Soniox paces audio to
+  real time, so a note handed over at once, from the socket or Retry, leaves over its whole length) and every answer
+  (`onText`) restarts it. Counted from the hand-over it dropped every note longer than about 15 s a few seconds in
+  (12-18). Tests: "a recording handed over faster than real time..." and "a provider still answering..." in
+  `tests/cloud.test.ts`. **A drop keeps the cloud's words for
   whole parts** (`fallBack`): the final tokens' `endMs` mark how many whole parts it finished; those parts keep its
   words, the rest go to the local model, stitched in order, and the note names the provider and where it dropped
   (`FALLBACK_NOTE` when it finished none). The bar and Settings build their words only from the data (`cloudFallback`: provider, reason, `localFromMs`) through `fallbackWords` in `client/choices.ts`, the same helper as the bar's Engine menu (one source of strings; `note` stays for agents and old clients). Slow is never failed. Retry goes through the cloud engine when it's on

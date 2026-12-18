@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, test } from "node:test";
 import { FALLBACK_NOTE, NOTE_MAX, type LiveEngine, type UsageLine } from "../server/dictation-core/cloud.ts";
 import { fakeCloud, type FakeCloud } from "../server/dictation-core/fake-cloud.ts";
 import { createDictationCore, type DictationCore, type DictationEvent, type Engine } from "../server/dictation-core/index.ts";
+import { sonioxProvider } from "../server/soniox.ts";
+import { startMock } from "./soniox-mock.ts";
 
 // Audio whose first byte names an invented word (fake-cloud.ts: 0 amber, 1 kettle, 2 orbit, 3 velvet, ...).
 const pcm = (fill: number, bytes = 3200) => new Uint8Array(bytes).fill(fill);
@@ -130,6 +132,40 @@ describe("the cloud engine", () => {
     await until(() => core.get(rec.id)!.state === "done", "done");
     assert.equal(core.get(rec.id)!.text, "local7");
     assert.equal(core.get(rec.id)!.note, FALLBACK_NOTE);
+  });
+
+  // The end deadline measures the provider's silence, never audio still waiting to go out (AGENTS.md "The cloud
+  // engine": "the end deadline counts from the last audio the provider got and its last answer"). Invented audio only.
+  test("a recording handed over faster than real time (the socket, Retry) waits for Soniox's pacing: no drop", async () => {
+    const mock = await startMock({ key: "snx-invented-key-7c1d" });
+    try {
+      const soniox = sonioxProvider({ url: mock.url });
+      core = make({ open: (callbacks) => soniox.open({ key: "snx-invented-key-7c1d", language: "auto", sampleRate: 16_000, ...callbacks }), endTimeoutMs: 300, label: () => "Soniox" });
+      const rec = await core.start({ id: "cloud-burst-1" });
+      // Five parts of 1 s, all at once, like a voice note from another plugin: the adapter sends them at real time
+      // (plus its burst allowance), so the last one leaves about 2 s later, far past the 300 ms deadline.
+      for (let seq = 0; seq < 5; seq++) await core.addChunk(rec.id, seq, pcm(seq, 32_000));
+      await core.finish(rec.id, 5);
+      await until(() => core.get(rec.id)!.state === "done", "done");
+      assert.equal(core.get(rec.id)!.cloudFallback, undefined, "Soniox wasn't dropped");
+      assert.equal(core.get(rec.id)!.text, "amber kettle orbit velvet lantern");
+      assert.deepEqual(local.calls, [], "the local model never ran");
+    } finally {
+      await mock.close();
+    }
+  });
+
+  test("a provider still answering after the last audio is slow, not dropped: each answer restarts the deadline", async () => {
+    cloud.slowEndMs = 700;
+    core = make(liveFor(cloud));
+    const rec = await core.start({ id: "cloud-slow-1" });
+    await core.addChunk(rec.id, 0, pcm(1));
+    await core.addChunk(rec.id, 1, pcm(2));
+    await core.finish(rec.id, 2);
+    await until(() => core.get(rec.id)!.state === "done", "done");
+    assert.equal(core.get(rec.id)!.cloudFallback, undefined);
+    assert.equal(core.get(rec.id)!.text, "kettle orbit");
+    assert.deepEqual(local.calls, []);
   });
 
   test("no cloud engine (no key): local as before, no note", async () => {

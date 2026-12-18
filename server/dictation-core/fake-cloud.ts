@@ -16,6 +16,8 @@ export interface FakeCloud extends CloudProvider {
   failAfterWrites: number | null;
   /** end() never answers. */
   hangEnd: boolean;
+  /** end() keeps answering (its text again, every 50 ms) for this long before the final text: a slow provider. */
+  slowEndMs: number;
   /** Hears no words at all: no text while streaming, and end() answers "" (a provider that hears nothing). */
   silent: boolean;
 }
@@ -29,6 +31,7 @@ export function fakeCloud(id = "fake", label = "Invented Cloud"): FakeCloud {
     failOpen: false,
     failAfterWrites: null,
     hangEnd: false,
+    slowEndMs: 0,
     silent: false,
     checkResult: { ok: true, message: "Key works." },
     async check() { return fake.checkResult; },
@@ -61,6 +64,10 @@ export function fakeCloud(id = "fake", label = "Invented Cloud"): FakeCloud {
           record.ended = true;
           if (fake.hangEnd) return new Promise<string>(() => undefined);
           if (fake.silent) return "";
+          for (let waited = 0; waited < fake.slowEndMs && !record.closed; waited += 50) {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            options.onText({ final: final.join(" "), partial: partial.map((word) => word.text).join(" "), finalTokens: [...finalTokens] });
+          }
           return [...final, ...partial.map((word) => word.text)].join(" ");
         },
         close() { record.closed = true; },
