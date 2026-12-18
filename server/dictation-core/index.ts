@@ -117,6 +117,8 @@ interface Live {
   /** Writes and the end, in order. */
   chain: Promise<void>;
   ending: boolean;
+  /** While waiting for the final text: restarts the end deadline (any answer from the provider is progress). */
+  answered?: () => void;
   /** When the stream was opened (the metered seconds count from here), and what it's for. */
   openedAt: number;
   kind: UsageLine["kind"];
@@ -378,6 +380,7 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
     live.partial = text.partial;
     if (text.finalTokens) live.finalTokens = text.finalTokens;
     if (text.dir) rec.dir = text.dir;
+    live.answered?.();
     settle(rec);
     emit(rec);
   }
@@ -424,15 +427,24 @@ export function createDictationCore(options: DictationCoreOptions): DictationCor
     if (parts.length < rec.total || live.fed < parts.reduce((sum, chunk) => sum + chunk.bytes, 0)) return;
     live.ending = true;
     then(live, async (stream) => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("no answer")), endTimeout); timer.unref?.(); });
-      try {
-        const text = await Promise.race([stream.end(), late]);
-        if (lives.get(rec.id) !== live || !recordings.has(rec.id)) return;
-        heardAll(rec, live, text);
-      } finally {
-        clearTimeout(timer);
-      }
+      const ended = stream.end();
+      // The deadline is the provider's silence (AGENTS.md "The cloud engine"): it starts only once the adapter has sent
+      // every byte (Soniox paces audio to real time, so a note handed over at once leaves over its whole length), and
+      // each answer restarts it. Before, it ran from the hand-over and dropped every note longer than ~15 s (12-18).
+      await Promise.race([stream.sent?.(), ended.then(() => undefined, () => undefined)]);
+      const text = await new Promise<string>((resolve, reject) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const stop = () => { clearTimeout(timer); live.answered = undefined; };
+        live.answered = () => {
+          clearTimeout(timer);
+          timer = setTimeout(() => { stop(); reject(new Error("no answer")); }, endTimeout);
+          timer.unref?.();
+        };
+        live.answered();
+        ended.then((value) => { stop(); resolve(value); }, (error: Error) => { stop(); reject(error); });
+      });
+      if (lives.get(rec.id) !== live || !recordings.has(rec.id)) return;
+      heardAll(rec, live, text);
     });
   }
 

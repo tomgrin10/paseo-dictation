@@ -1,0 +1,1 @@
+- Soniox no longer drops a few seconds into a longer voice note sent from another plugin (or a Retry): the wait for its final text now starts once all the audio has actually gone out, and any answer from Soniox restarts it, so the local model takes over only when Soniox truly stops answering.
