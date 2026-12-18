@@ -202,8 +202,13 @@ export const dictationSettings = z.object({
   /** This plugin's own choices; null follows Paseo's dictation setting. */
   model: z.string().nullable(),
   language: z.string().nullable(),
-  /** The languages the person speaks (codes, their order); every part comes back in one of them. Empty: any language. */
-  languages: z.array(z.string()),
+  /**
+   * The one languages list (codes, the person's order): empty = Detect any language, one = that language, more =
+   * detect within them; null = Paseo's language setting. `language` above is derived from it for older clients.
+   */
+  languages: z.array(z.string()).nullable(),
+  /** The last list of two or more, which the bar's menu keeps as its first row after a single pick; null: none yet. */
+  recentLanguages: z.array(z.string()).nullable().optional(),
   mainAction: barAction,
   enterKey: barAction,
   /** Settings shows the models under "More models" (a view choice, saved like the others). */

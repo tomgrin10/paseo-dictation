@@ -266,7 +266,7 @@ describe("Soniox in the service", () => {
     await assert.rejects(tooMany, /at most 200/);
   });
 
-  test("the person's languages go to the cloud stream; a forced language outside them is refused", async () => {
+  test("the person's languages go to the cloud stream; a language and a list that disagree are refused", async () => {
     await service.setCloudKey("fake", KEY, "settings");
     const go = async (id: string) => {
       const rec = await service.core.start({ id });
@@ -276,12 +276,12 @@ describe("Soniox in the service", () => {
     };
     await go("langs-1");
     assert.equal(cloud.opened.at(-1)!.languages, undefined, "no list: nothing sent");
-    await assert.rejects(service.setDictationSettings({ languages: ["nl", "Portuguese"], language: "en" }), /English isn't one of your languages/);
+    await assert.rejects(service.setDictationSettings({ languages: ["nl", "Portuguese"], language: "en" }), /disagree/);
     await service.setDictationSettings({ languages: ["nl", "Portuguese"] });
     await go("langs-2");
     assert.deepEqual(cloud.opened.at(-1)!.languages, ["nl", "pt"]);
     assert.equal(cloud.opened.at(-1)!.language, "auto");
-    await service.setDictationSettings({ languages: null, language: null });
+    await service.setDictationSettings({ languages: null });
   });
 
   test("the engine the bar names is the one that transcribes: settings' engine now and every recording's via agree", async () => {

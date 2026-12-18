@@ -212,7 +212,7 @@ describe("settings, tools and switching", () => {
     assert.equal(cleared.model, null);
     assert.equal(cleared.language, null);
     await assert.rejects(again.setDictationSettings({ model: "no-such-model" }), /isn't a model/);
-    await assert.rejects(again.setDictationSettings({ language: "xx-nope" }), /isn't a language choice/);
+    await assert.rejects(again.setDictationSettings({ language: "xx-nope" }), /isn't a language it knows/);
     await again.stop();
   });
 
@@ -316,7 +316,10 @@ describe("no choice, plans and the audit", () => {
     assert.deepEqual(service.downloads.progress(), [], "a plan starts nothing");
     const audit = (await readFile(join(home, "dictation", "audit.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
     assert.deepEqual(audit.map((entry) => [entry.what, entry.by]), [["settings", "settings"], ["settings", "settings"], ["model-delete", "agent agent-1"]]);
-    await assert.rejects(Promise.resolve(tool("dictation_settings").execute({ language: "he+en" }, context)), /isn't a language choice any model offers/, "an option that failed its check can't be set");
+    // A mix that failed its check never runs as a mix: as the one list it's those two languages, detected within.
+    const retired = (await tool("dictation_settings").execute({ language: "he+en" }, context)) as { structuredContent: { languages: string[]; effective: { language: string; helper?: string } } };
+    assert.deepEqual([retired.structuredContent.languages, retired.structuredContent.effective.language, retired.structuredContent.effective.helper], [["he", "en"], "auto", undefined], "no helper, no mix");
+    await service.setDictationSettings({ languages: null });
     assert.equal(service.dictationSettings().models.some((model) => model.choices.some((choice) => choice.id.includes("+"))), false, "Settings and the bar get no mix");
     await service.stop();
     // A verified mix (made-up numbers) plans its second model's download (72 MB) and starts nothing.
@@ -518,13 +521,13 @@ describe("allowed languages", () => {
     try {
       const tool = dictationTools(service).find((candidate) => candidate.name === "dictation_settings")!;
       const set = await tool.execute({ languages: ["Portuguese", "nl"] }, {} as never);
-      assert.match(set.text ?? "", /^Your languages: Portuguese, Dutch/m);
+      assert.match(set.text ?? "", /^Languages: Portuguese, Dutch/m);
       assert.deepEqual(service.dictationSettings().languages, ["pt", "nl"]);
       assert.deepEqual((service as unknown as { target(): { allowed: string[] } }).target().allowed, [], "no Whisper here: nothing for the worker");
       assert.match(JSON.stringify(JSON.parse(await readFile(join(dir, "dictation", "settings.json"), "utf8"))), /"languages":\["pt","nl"\]/);
       await assert.rejects(Promise.resolve(tool.execute({ languages: ["Elvish"] }, {} as never)), /isn't a language/);
       await tool.execute({ languages: null }, {} as never);
-      assert.deepEqual(service.dictationSettings().languages, [], "null clears: back to detecting every language");
+      assert.equal(service.dictationSettings().languages, null, "null: back to Paseo's language setting");
       assert.match(tool.description, /languages/);
     } finally {
       await service.stop();
@@ -533,67 +536,130 @@ describe("allowed languages", () => {
   });
 });
 
-describe("the Your languages row lines up with the settings rows", () => {
-  // AGENTS.md "Settings content lines up with the rows": the field under the row goes through RowInset. The renders
-  // (CHECK_INSET=1) measure it in the page; this holds the code side.
-  test("its field and its error line sit inside RowInset", async () => {
-    const page = await readFile(new URL("../client/models.tsx", import.meta.url), "utf8");
-    const row = page.slice(page.indexOf("function YourLanguages"), page.indexOf("const firstLine"));
-    const inset = row.slice(row.indexOf("<RowInset>"), row.indexOf("</RowInset>"));
-    assert.ok(inset.includes('testID="dictation-languages"'), "the field");
-    assert.ok(inset.includes("{problem ?"), "the error line");
-  });
-});
-
-describe("a forced language is one of your languages; a name it doesn't know is never dropped", () => {
+describe("one languages list", () => {
+  // Language and the languages list are one list (coordinator 12-18): empty = Detect any language, one = that language,
+  // two or more = detect within them; no list stored = Paseo's own language setting. Every value here is invented.
   let dir: string;
   let service: DictationService;
   const tool = () => dictationTools(service).find((candidate) => candidate.name === "dictation_settings")!;
-  before(async () => {
-    dir = await mkdtemp(join(tmpdir(), "dictation-forced-"));
+  const open = async (settings?: Record<string, unknown>, paseoLanguage?: string) => {
+    dir = await mkdtemp(join(tmpdir(), "dictation-one-list-"));
+    await mkdir(join(dir, "dictation"), { recursive: true });
+    if (settings) await writeFile(join(dir, "dictation", "settings.json"), JSON.stringify(settings));
+    const whisper = CATALOG.find((entry) => entry.id === "whisper-base")!;
+    await mkdir(join(dir, "dictation", "models", whisper.folder), { recursive: true });
+    for (const file of Object.values(whisper.files)) await writeFile(join(dir, "dictation", "models", whisper.folder, file), "x");
+    await writeFile(join(dir, "config.json"), JSON.stringify({ features: { dictation: { stt: { provider: "local", model: "whisper-base", ...(paseoLanguage ? { language: paseoLanguage } : {}) } } } }));
     service = new DictationService({ home: dir, serveSocket: false, engine: { transcribe: async () => "" } });
     await service.start();
-  });
-  after(async () => { await service.stop(); await rm(dir, { recursive: true, force: true }); });
+  };
+  const close = async () => { await service.stop(); await rm(dir, { recursive: true, force: true }); };
+  const stored = async () => JSON.parse(await readFile(join(dir, "dictation", "settings.json"), "utf8")) as Record<string, unknown>;
+  const target = () => (service as unknown as { target(): { language: string; allowed: string[] } }).target();
 
-  test("forcing a language outside the list is refused, in Settings and the tool; nothing changes", async () => {
-    await service.setDictationSettings({ language: null, languages: ["pt", "nl"] });
-    await assert.rejects(service.setDictationSettings({ language: "en" }), /English isn't one of your languages \(Portuguese, Dutch\)/);
-    await assert.rejects(Promise.resolve(tool().execute({ language: "en" }, {} as never)), /English isn't one of your languages/);
-    assert.equal(service.dictationSettings().language, null);
-    assert.equal((await service.setDictationSettings({ language: "pt" })).language, "pt", "one from the list is fine");
-    assert.equal((await service.setDictationSettings({ language: "auto" })).language, "auto", "Detect is fine");
+  describe("existing settings carry over on load", () => {
+    const cases: [string, Record<string, unknown>, string[] | undefined][] = [
+      ["a forced language with no list: a list of that one", { language: "pt" }, ["pt"]],
+      ["a forced language outside the list joins it, first", { language: "el", languages: ["pt", "nl"] }, ["el", "pt", "nl"]],
+      ["a forced language inside the list moves first", { language: "nl", languages: ["pt", "nl"] }, ["nl", "pt"]],
+      ["Detect plus a list keeps the list", { language: "auto", languages: ["pt", "nl"] }, ["pt", "nl"]],
+      ["Detect with no list: Detect any language (an empty list)", { language: "auto" }, []],
+      ["a list alone stays", { languages: ["pt", "nl"] }, ["pt", "nl"]],
+      ["a retired mix becomes its languages", { language: "pt+nl" }, ["pt", "nl"]],
+      ["nothing chosen: no list, Paseo's language setting", { mainAction: "edit" }, undefined],
+    ];
+    for (const [name, before, after] of cases) {
+      test(name, async () => {
+        await open(before);
+        try {
+          assert.deepEqual(service.dictationSettings().languages, after ?? null);
+          const file = await stored();
+          assert.equal("language" in file, false, "the old key is gone from the file");
+          assert.deepEqual(file.languages, after);
+          if (before.mainAction) assert.equal(file.mainAction, "edit", "keys it doesn't touch stay");
+        } finally { await close(); }
+      });
+    }
   });
 
-  test("a list that leaves out the forced language is refused, in Settings and the tool; nothing changes", async () => {
-    await service.setDictationSettings({ languages: null, language: "en" });
-    await assert.rejects(service.setDictationSettings({ languages: ["Portuguese", "Dutch"] }), /leaves out English/);
-    await assert.rejects(Promise.resolve(tool().execute({ languages: ["pt", "nl"] }, {} as never)), /leaves out English/);
-    assert.deepEqual(service.dictationSettings().languages, []);
-    assert.deepEqual((await service.setDictationSettings({ languages: ["pt", "en"] })).languages, ["pt", "en"], "a list with it is fine");
-    assert.deepEqual((await service.setDictationSettings({ languages: ["pt", "nl"], language: "auto" })).languages, ["pt", "nl"], "with Detect in the same change, fine");
-    await service.setDictationSettings({ languages: null, language: null });
+  test("what the list means: empty detects any language, one is that language, more detect within them", async () => {
+    await open();
+    try {
+      await service.setDictationSettings({ languages: [] });
+      assert.deepEqual([target().language, target().allowed, service.dictationSettings().effective.language], ["", [], "auto"]);
+      await service.setDictationSettings({ languages: ["Portuguese"] });
+      assert.deepEqual([target().language, service.dictationSettings().effective.language], ["pt", "pt"]);
+      await service.setDictationSettings({ languages: ["pt", "nl"] });
+      assert.deepEqual([target().language, target().allowed], ["", ["pt", "nl"]]);
+    } finally { await close(); }
   });
 
-  test("a name it doesn't know is named in the error, never dropped, in Settings and the tool", async () => {
-    await service.setDictationSettings({ languages: ["nl"] });
-    await assert.rejects(service.setDictationSettings({ languages: ["Portugese", "Dutch", "Flemmish"] }), /"Portugese" and "Flemmish" aren't languages it knows/);
-    await assert.rejects(Promise.resolve(tool().execute({ languages: ["Portugese", "Dutch"] }, {} as never)), /"Portugese" isn't a language it knows/);
-    assert.deepEqual(service.dictationSettings().languages, ["nl"], "the saved list is untouched");
-    await service.setDictationSettings({ languages: null });
+  test("Paseo's own language setting keeps working: no list follows it, and null goes back to it", async () => {
+    await open(undefined, "dutch");
+    try {
+      assert.equal(service.dictationSettings().languages, null);
+      assert.equal(service.dictationSettings().effective.language, "nl", "Paseo's setting");
+      await service.setDictationSettings({ languages: ["pt"] });
+      assert.equal(service.dictationSettings().effective.language, "pt");
+      await service.setDictationSettings({ languages: null });
+      assert.equal(service.dictationSettings().languages, null);
+      assert.equal(service.dictationSettings().effective.language, "nl", "back to Paseo's setting");
+      assert.equal("languages" in await stored(), false);
+    } finally { await close(); }
   });
 
-  test("the UI save paths show the service's words inline and keep what was typed", async () => {
-    const { saveLanguages, saveLanguage } = await import("../client/choices.ts");
-    const change = (patch: Parameters<DictationService["setDictationSettings"]>[0]) => service.setDictationSettings(patch).then(() => undefined);
-    await service.setDictationSettings({ languages: null, language: "en" });
-    assert.match((await saveLanguages("Portuguese, Dutch", change))!, /leaves out English/);
-    assert.match((await saveLanguages("Portugese, Dutch", change))!, /"Portugese"/);
-    assert.equal(await saveLanguages("Portuguese, English", change), null);
-    assert.match((await saveLanguage("nl", change))!, /Dutch isn't one of your languages/);
-    assert.equal(await saveLanguage("pt", change), null);
-    assert.equal(await saveLanguages("", change), null, "clearing the list is always fine: any language");
-    await service.setDictationSettings({ languages: null, language: null });
+  test("agent parity: dictation_settings takes the one list and describes it", async () => {
+    await open();
+    try {
+      const set = await tool().execute({ languages: ["Portuguese", "nl"] }, {} as never);
+      assert.match(set.text ?? "", /^Languages: Portuguese, Dutch \(pt, nl\); detects which of them you speak/m);
+      assert.match((await tool().execute({ languages: ["pt"] }, {} as never)).text ?? "", /^Languages: Portuguese \(pt\); always Portuguese/m);
+      assert.match((await tool().execute({ languages: [] }, {} as never)).text ?? "", /^Languages: none listed; detects any language/m);
+      assert.match((await tool().execute({ languages: null }, {} as never)).text ?? "", /^Languages: Paseo's language setting/m);
+      assert.match(tool().description, /languages: one list/);
+      assert.doesNotMatch(tool().description, /Your languages|forced/);
+    } finally { await close(); }
+  });
+
+  test("the old language field maps onto the list, with a clear error on conflict", async () => {
+    await open();
+    try {
+      assert.deepEqual((await service.setDictationSettings({ language: "pt" })).languages, ["pt"], "one code: that one");
+      assert.deepEqual((await service.setDictationSettings({ language: "auto" })).languages, [], "auto with one: Detect any");
+      await service.setDictationSettings({ languages: ["pt", "nl"] });
+      assert.deepEqual((await service.setDictationSettings({ language: "auto" })).languages, ["pt", "nl"], "auto keeps a list of two or more");
+      assert.equal((await service.setDictationSettings({ language: null })).languages, null, "null: Paseo's language setting");
+      assert.deepEqual((await tool().execute({ language: "nl" }, {} as never)).structuredContent!.languages, ["nl"], "the tool too");
+      assert.deepEqual((await service.setDictationSettings({ language: "pt", languages: ["pt"] })).languages, ["pt"], "both, agreeing");
+      await assert.rejects(service.setDictationSettings({ language: "en", languages: ["pt", "nl"] }), /language "en" and languages \(pt, nl\) disagree/);
+      await assert.rejects(Promise.resolve(tool().execute({ language: "auto", languages: ["pt"] }, {} as never)), /disagree/);
+      await assert.rejects(service.setDictationSettings({ language: "Elvish" }), /"Elvish" isn't a language it knows/);
+      assert.deepEqual(service.dictationSettings().languages, ["pt"], "nothing changed since the last change that agreed");
+    } finally { await close(); }
+  });
+
+  test("a name it doesn't know is named, never dropped, in Settings' save path and the tool", async () => {
+    await open({ languages: ["nl"] });
+    try {
+      const { saveLanguages } = await import("../client/choices.ts");
+      const change = (patch: Parameters<DictationService["setDictationSettings"]>[0]) => service.setDictationSettings(patch).then(() => undefined);
+      assert.match((await saveLanguages("Portugese, Dutch, Flemmish", change))!, /"Portugese" and "Flemmish" aren't languages it knows/);
+      await assert.rejects(Promise.resolve(tool().execute({ languages: ["Portugese"] }, {} as never)), /"Portugese" isn't a language it knows/);
+      assert.deepEqual(service.dictationSettings().languages, ["nl"], "the saved list is untouched");
+      assert.equal(await saveLanguages("", change), null);
+      assert.deepEqual(service.dictationSettings().languages, [], "an empty field saves Detect any language, not Paseo's setting");
+    } finally { await close(); }
+  });
+});
+
+describe("the languages control lines up with the settings rows", () => {
+  test("its field and its error line sit inside RowInset", async () => {
+    const page = await readFile(new URL("../client/models.tsx", import.meta.url), "utf8");
+    const row = page.slice(page.indexOf("function LanguagesControl"), page.indexOf("/** The language the person chose"));
+    const inset = row.slice(row.indexOf("<RowInset>"), row.lastIndexOf("</RowInset>"));
+    assert.ok(inset.includes('testID="dictation-languages"'), "the field");
+    assert.ok(inset.includes("{problem ?"), "the error line");
+    assert.equal(page.includes('label="Language"'), false, "no second language control");
   });
 });
 
@@ -606,6 +672,56 @@ describe("an error shows once, next to its field", () => {
       const calls = source.split("\n").filter((line) => /api\.change\(/.test(line) && /setProblem|saveLanguages?\(/.test(line));
       assert.ok(calls.length > 0, file);
       for (const line of calls) assert.match(line, /\{ inline: true \}/, `${file}: ${line.trim().slice(0, 90)}`);
+    }
+  });
+});
+
+describe("Detect any language is one Save away from Paseo's setting", () => {
+  // 12-18 renders: following Paseo's setting the field is empty and Save stayed disabled, so the empty list (Detect any
+  // language) couldn't be saved at all.
+  test("Save is enabled while no list is stored, even with nothing typed", async () => {
+    const page = await readFile(new URL("../client/models.tsx", import.meta.url), "utf8");
+    const control = page.slice(page.indexOf("function LanguagesControl"), page.indexOf("/** The language the person chose"));
+    assert.match(control, /disabled=\{draft === null && data\.languages !== null\}/);
+  });
+});
+
+describe("a single pick in the bar keeps the list one tap away (the service)", () => {
+  test("the last list of two or more is remembered across picks and restarts; Settings still shows only the current list", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "dictation-recent-"));
+    const start = async () => { const s = new DictationService({ home: dir, serveSocket: false, engine: { transcribe: async () => "" } }); await s.start(); return s; };
+    let service = await start();
+    try {
+      assert.equal(service.dictationSettings().recentLanguages, null, "nothing to remember yet");
+      await service.setDictationSettings({ languages: ["pt", "nl"] });
+      const picked = await service.setDictationSettings({ languages: ["nl"] });
+      assert.deepEqual([picked.languages, picked.recentLanguages], [["nl"], ["pt", "nl"]]);
+      await service.setDictationSettings({ languages: [] });
+      await service.stop();
+      service = await start();
+      assert.deepEqual(service.dictationSettings().recentLanguages, ["pt", "nl"], "survives a restart");
+      const back = await service.setDictationSettings({ languages: service.dictationSettings().recentLanguages! });
+      assert.deepEqual(back.languages, ["pt", "nl"], "one tap restores it");
+      await service.setDictationSettings({ languages: ["el", "pt", "nl"] });
+      await service.setDictationSettings({ languages: ["el"] });
+      assert.deepEqual(service.dictationSettings().recentLanguages, ["el", "pt", "nl"], "the latest list of two or more");
+    } finally {
+      await service.stop();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("an old file's list of two or more is remembered when the first single pick replaces it", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "dictation-recent-old-"));
+    await mkdir(join(dir, "dictation"), { recursive: true });
+    await writeFile(join(dir, "dictation", "settings.json"), JSON.stringify({ language: "auto", languages: ["pt", "nl"] }));
+    const service = new DictationService({ home: dir, serveSocket: false, engine: { transcribe: async () => "" } });
+    await service.start();
+    try {
+      assert.deepEqual((await service.setDictationSettings({ languages: ["pt"] })).recentLanguages, ["pt", "nl"]);
+    } finally {
+      await service.stop();
+      await rm(dir, { recursive: true, force: true });
     }
   });
 });
