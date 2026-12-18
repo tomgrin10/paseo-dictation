@@ -3,7 +3,7 @@
 // It's a string because the plugin's server code ships as one bundle; engine.ts writes it to disk.
 //
 // Protocol, one JSON object per line. In: {"id":1,"pcm":"<base64 16 kHz PCM16>"}.
-// Out: {"ready":true,"loadMs":n} once, then {"id":1,"text":"..."} or {"id":1,"error":"..."}.
+// Out: {"ready":true,"loadMs":n} once, then {"id":1,"text":"...","lang":"xx"} (lang: Whisper's, when it says) or {"id":1,"error":"..."}.
 // {"fatal":"..."} when the model can't load. DICTATION_WORKER_CONFIG carries the model (JSON), and its helper when the
 // language choice has one (config.helper: a second model the worker holds too; see routeToHelper).
 export const WORKER_SOURCE = String.raw`"use strict";
@@ -99,6 +99,42 @@ function dropTrailingDots(text) {
 function routeToHelper(text) {
   return /\p{L}/u.test(text) && !/[A-Za-z]{2,}/.test(text);
 }
+// Allowed languages (the person's list, config.allowed): every Whisper part comes back in one of them. Whisper detects
+// first; a part heard as one of them keeps that decode (one pass, as without a list). A part heard as anything else
+// (12-18: a Hebrew note's local fallback came back in Japanese) is decoded again with each listed language forced
+// (setConfig, no reload), and the best decode wins (pickAllowed). Sherpa gives no language scores, so "best" is read
+// from the decodes: Whisper forced into a language that isn't the speech's runs to its token cap repeating itself
+// (measured on Whisper Base's sample clip forced to five other languages: all five did, the right one didn't), so a
+// decode that stopped on its own scores over one that hit the cap, then the share of its letters in the language's
+// own script (Intl.Locale, any language), then the share of distinct words. A tie keeps the person's order.
+const SCRIPT_SETS = { Jpan: ["Hira", "Kana", "Hani"], Kore: ["Hang", "Hani"], Hans: ["Hani"], Hant: ["Hani"] };
+function scriptShare(text, lang) {
+  try {
+    const script = new Intl.Locale(lang).maximize().script;
+    if (!script) return 0;
+    const own = new RegExp("[" + (SCRIPT_SETS[script] || [script]).map((name) => "\\p{Script=" + name + "}").join("") + "]", "u");
+    const letters = text.match(/\p{L}/gu) || [];
+    return letters.length ? letters.filter((letter) => own.test(letter)).length / letters.length : 0;
+  } catch { return 0; }
+}
+function decodeScore(decode, lang, samples) {
+  const cap = Math.floor((samples / 16000) * 6);
+  const capped = decode.tokens > 0 && decode.tokens >= cap - 1;
+  const words = decode.raw.trim().split(/\s+/).filter(Boolean);
+  const distinct = words.length ? new Set(words).size / words.length : 0;
+  return (capped ? 0 : 2) + scriptShare(decode.raw, lang) + distinct;
+}
+function pickAllowed(allowed, decodeIn, samples) {
+  const detected = decodeIn("");
+  if (allowed.includes(detected.lang)) return detected;
+  let best = null;
+  for (const lang of allowed) {
+    const decode = decodeIn(lang);
+    const score = decodeScore(decode, lang, samples);
+    if (!best || score > best.score) best = { ...decode, lang, score };
+  }
+  return best;
+}
 // Streaming zipformers get this much silence after the part so the last word is flushed (1.5 s measured better than
 // 0.66 s on FLEURS he: 16.1% vs 16.6% WER).
 const ONLINE_TAIL_SAMPLES = Math.round(16000 * 1.5);
@@ -119,7 +155,7 @@ function load(sherpa, spec) {
       stream.acceptWaveform({ sampleRate: 16000, samples: new Float32Array(ONLINE_TAIL_SAMPLES) });
       stream.inputFinished();
       while (recognizer.isReady(stream)) recognizer.decode(stream);
-      return resultText(recognizer.getResult(stream));
+      return { text: resultText(recognizer.getResult(stream)) };
     };
   }
   if (whisper) modelConfig.whisper = { encoder: file(f.encoder), decoder: file(f.decoder), language: spec.language || "", task: "transcribe", tailPaddings: WHISPER_TAIL_FRAMES };
@@ -129,13 +165,43 @@ function load(sherpa, spec) {
   else if (spec.family === "dolphin") modelConfig.dolphin = { model: file(f.model) };
   else if (spec.family === "nemo_ctc") modelConfig.nemoCtc = { model: file(f.model) };
   else throw new Error("unknown model family " + spec.family);
-  const recognizer = new sherpa.OfflineRecognizer({ featConfig, modelConfig, decodingMethod: "greedy_search" });
-  return (samples) => {
+  const allowed = whisper && Array.isArray(spec.allowed) ? spec.allowed : [];
+  // A forced language from the list stays forced; one list language is forced; else detect within the list.
+  const restrict = allowed.length > 0 && !(spec.language && allowed.includes(spec.language));
+  if (whisper && restrict) modelConfig.whisper.language = allowed.length === 1 ? allowed[0] : "";
+  const recognizerConfig = { featConfig, modelConfig, decodingMethod: "greedy_search" };
+  const recognizer = new sherpa.OfflineRecognizer(recognizerConfig);
+  if (!whisper) {
+    return (samples) => {
+      const stream = recognizer.createStream();
+      stream.acceptWaveform({ sampleRate: 16000, samples });
+      recognizer.decode(stream);
+      return { text: resultText(recognizer.getResult(stream)) };
+    };
+  }
+  let current = modelConfig.whisper.language;
+  const decodeIn = (padded) => (language) => {
+    if (language !== current) {
+      recognizer.setConfig({ ...recognizerConfig, modelConfig: { ...modelConfig, whisper: { ...modelConfig.whisper, language } } });
+      current = language;
+    }
     const stream = recognizer.createStream();
-    stream.acceptWaveform({ sampleRate: 16000, samples: whisper ? padForWhisper(samples) : samples });
+    stream.acceptWaveform({ sampleRate: 16000, samples: padded });
     recognizer.decode(stream);
-    const text = resultText(recognizer.getResult(stream));
-    return whisper ? dropTrailingDots(dropRepeatLoops(textFromByteTokens(text))) : text;
+    const result = recognizer.getResult(stream);
+    return { raw: textFromByteTokens(resultText(result)), lang: (result && result.lang) || language, tokens: (result && result.tokens || []).length };
+  };
+  // Without setConfig (an older sherpa) the list's first language stays forced: still inside the list.
+  const canSwitch = typeof recognizer.setConfig === "function";
+  if (restrict && allowed.length > 1 && !canSwitch) {
+    recognizer.free && recognizer.free();
+    modelConfig.whisper.language = allowed[0];
+    return load(sherpa, { ...spec, language: allowed[0], allowed: [allowed[0]] });
+  }
+  return (samples) => {
+    const padded = padForWhisper(samples);
+    const decode = restrict && allowed.length > 1 ? pickAllowed(allowed, decodeIn(padded), padded.length) : decodeIn(padded)(current);
+    return { text: dropTrailingDots(dropRepeatLoops(decode.raw)), lang: decode.lang };
   };
 }
 function resultText(result) {
@@ -147,7 +213,7 @@ try {
   const started = Date.now();
   const sherpa = require(config.sherpa);
   decodeMain = load(sherpa, config);
-  if (config.helper) decodeHelper = load(sherpa, { ...config.helper, language: "" });
+  if (config.helper) decodeHelper = load(sherpa, { ...config.helper, language: "", allowed: [] });
   send({ ready: true, loadMs: Date.now() - started });
 } catch (error) {
   send({ fatal: String(error && error.message || error) });
@@ -162,9 +228,9 @@ lines.on("line", (line) => {
     const pcm = new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.length / 2));
     const samples = new Float32Array(pcm.length);
     for (let i = 0; i < pcm.length; i++) samples[i] = pcm[i] / 32768;
-    const text = decodeMain(samples);
-    if (decodeHelper && routeToHelper(text)) send({ id: job.id, text: decodeHelper(samples), by: config.helper.id });
-    else send({ id: job.id, text });
+    const main = decodeMain(samples);
+    if (decodeHelper && routeToHelper(main.text)) send({ id: job.id, text: decodeHelper(samples).text, by: config.helper.id });
+    else send({ id: job.id, text: main.text, ...(main.lang ? { lang: main.lang } : {}) });
   } catch (error) {
     send({ id: job.id, error: String(error && error.message || error) });
   }

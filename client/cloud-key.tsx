@@ -3,7 +3,7 @@
 import { SettingsRow, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, TextInput, View } from "react-native";
-import { Button, text } from "./kit";
+import { Button, errorText, text } from "./kit";
 import { useDictationSettings } from "./models";
 import { capReached, cloudKeyProvider, ENGINE_WORDS } from "./choices";
 import type { Theme } from "./theme";
@@ -90,7 +90,7 @@ function CloudTerms({ theme, compact, label }: { theme: Theme; compact: boolean;
     setBusy(true);
     setProblem(null);
     const terms = value.split(/[,\n]/).map((term) => term.trim()).filter(Boolean);
-    api.change({ cloudTerms: terms.length ? terms : null }).then(() => setDraft(null), (error: Error) => setProblem(error.message)).finally(() => setBusy(false));
+    api.change({ cloudTerms: terms.length ? terms : null }, { inline: true }).then(() => setDraft(null), (error: Error) => setProblem(errorText(error))).finally(() => setBusy(false));
   };
   return <View style={{ gap: 8 }}>
     <SettingsRow label="Words it should know" hint={`Names and terms ${label} gets as context, separated by commas. Only these words are sent with your audio.`} />
@@ -126,7 +126,7 @@ function CloudCap({ theme, compact, label }: { theme: Theme; compact: boolean; l
   const set = (usd: number | null) => {
     setBusy(true);
     setProblem(null);
-    api.change({ cloudCapUsd: usd }).then(() => setDraft(""), (error: Error) => setProblem(error.message)).finally(() => setBusy(false));
+    api.change({ cloudCapUsd: usd }, { inline: true }).then(() => setDraft(""), (error: Error) => setProblem(errorText(error))).finally(() => setBusy(false));
   };
   const amount = Number(draft.replace(/^\$/, ""));
   const valid = draft.trim() !== "" && Number.isFinite(amount) && amount >= 0;

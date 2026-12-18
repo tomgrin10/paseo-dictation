@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { CATALOG, catalogEntry, choiceLabel, offeredChoices, type CatalogEntry, type EngineFamily, type LanguageChoice } from "./catalog.ts";
+import { CATALOG, catalogEntry, choiceLabel, languagesLabel, offeredChoices, type CatalogEntry, type EngineFamily, type LanguageChoice } from "./catalog.ts";
 
 export type { EngineFamily as ModelFamily } from "./catalog.ts";
 
@@ -48,6 +48,8 @@ export function paseoHome(env: NodeJS.ProcessEnv = process.env): string {
 export interface PluginChoice {
   model?: string;
   language?: string;
+  /** The languages the person speaks (codes, their order). Non-empty: every part comes back in one of them. */
+  languages?: string[];
 }
 
 export interface ResolvedModel {
@@ -56,6 +58,8 @@ export interface ResolvedModel {
   language: string;
   /** The language choice in effect ("auto", "he", ...), or null with no model. */
   choice: string | null;
+  /** The person's languages this model handles, for the engine to stay within (empty: no limit). */
+  allowed: string[];
   /** Where the model choice came from. */
   from: "plugin" | "paseo" | "fallback";
   /** Plain words when the chosen language isn't one the model handles (it runs with its own choice instead). */
@@ -133,10 +137,24 @@ export function resolveModel(input: {
   const stt = config.features?.dictation?.stt;
   const dirs = modelDirs(input.home, env, config);
   const paseoLanguage = env.PASEO_DICTATION_LANGUAGE ?? stt?.language;
-  const none = (problem: string): ResolvedModel => ({ spec: null, language: "", choice: null, from: "fallback", problem });
+  const none = (problem: string): ResolvedModel => ({ spec: null, language: "", choice: null, allowed: [], from: "fallback", problem });
   const use = (entry: CatalogEntry, dir: string, from: ResolvedModel["from"]): ResolvedModel => {
-    const { choice, mismatch } = pickChoice(entry, input.choice?.language, paseoLanguage);
-    const resolved: ResolvedModel = { spec: { id: entry.id, label: entry.label, family: entry.family, dir, files: entry.files }, language: choice.code, choice: choice.id, from, ...(mismatch ? { mismatch } : {}) };
+    const list = input.choice?.languages ?? [];
+    const chosen = input.choice?.language;
+    // A forced language outside the person's list isn't used: the model detects within the list instead.
+    const outside = list.length > 0 && Boolean(chosen) && chosen !== "auto" && !chosen!.includes("+") && !list.includes(chosen!);
+    const picked = pickChoice(entry, outside ? "auto" : chosen, paseoLanguage);
+    let choice = picked.choice;
+    let mismatch = outside ? `${choiceLabel(chosen!)} isn't one of your languages; ${entry.label} picks among ${languagesLabel(list)}.` : picked.mismatch;
+    const allowed = list.filter((code) => entry.handles.includes(code));
+    if (list.length && !allowed.length) mismatch = `${entry.label} doesn't handle ${languagesLabel(list)}; pick a model that does.`;
+    else if (list.length && !choice.code) {
+      // Detecting: Whisper stays within the list (the engine), one language is forced, other models say they can't.
+      const only = allowed.length === 1 ? offeredChoices(entry).find((item) => item.id === allowed[0]) : undefined;
+      if (only) choice = only;
+      else if (entry.family !== "whisper" && !entry.handles.every((code) => list.includes(code))) mismatch = `${entry.label} can't be limited to ${languagesLabel(list)}; it detects among its own languages.`;
+    }
+    const resolved: ResolvedModel = { spec: { id: entry.id, label: entry.label, family: entry.family, dir, files: entry.files }, language: choice.code, choice: choice.id, allowed: entry.family === "whisper" ? allowed : [], from, ...(mismatch ? { mismatch } : {}) };
     const helperEntry = choice.helper ? catalogEntry(choice.helper.model, catalog) : undefined;
     if (choice.helper && helperEntry) {
       const found = locate(helperEntry, dirs, exists);

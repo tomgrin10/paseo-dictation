@@ -37,7 +37,7 @@ export function fakeCloud(id = "fake", label = "Invented Cloud"): FakeCloud {
     async check() { return fake.checkResult; },
     async open(options: CloudStreamOptions): Promise<CloudStream> {
       if (fake.failOpen) throw new Error("invented provider refused the connection");
-      const record = { key: options.key, language: options.language, ...(options.terms ? { terms: options.terms } : {}), writes: [] as Uint8Array[], ended: false, closed: false };
+      const record = { key: options.key, language: options.language, ...(options.terms ? { terms: options.terms } : {}), ...(options.languages ? { languages: options.languages } : {}), writes: [] as Uint8Array[], ended: false, closed: false };
       fake.opened.push(record);
       const final: string[] = [];
       const finalTokens: { text: string; endMs: number }[] = [];

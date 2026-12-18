@@ -230,6 +230,33 @@ export function languageName(code: string): string {
   try { return names?.of(code) ?? code; } catch { return code; }
 }
 
+/** At most this many languages in the person's list. */
+export const MAX_LANGUAGES = 20;
+
+/**
+ * The person's allowed languages from codes or English names ("pt", "Dutch"), in their order, without repeats. Any
+ * language with a code works, not only the ones a local model lists (a cloud engine may know more). `unknown` holds
+ * what wasn't a language.
+ */
+export function parseLanguages(input: readonly string[], catalog: CatalogEntry[] = CATALOG): { codes: string[]; unknown: string[] } {
+  const known = [...new Set(catalog.flatMap((entry) => entry.handles))];
+  const codes: string[] = [];
+  const unknown: string[] = [];
+  for (const raw of input) {
+    const item = raw.trim().toLowerCase();
+    if (!item) continue;
+    const code = /^[a-z]{2,3}$/.test(item) && languageName(item).toLowerCase() !== item ? item : known.find((candidate) => languageName(candidate).toLowerCase() === item);
+    if (!code) unknown.push(raw.trim());
+    else if (!codes.includes(code)) codes.push(code);
+  }
+  return { codes, unknown };
+}
+
+/** The list for people: "Portuguese, Dutch". */
+export function languagesLabel(codes: readonly string[]): string {
+  return codes.map(languageName).join(", ");
+}
+
 /** Whether a model understands every language in a choice ("auto" always fits). */
 export function handlesChoice(entry: CatalogEntry, choice: string): boolean {
   if (choice === "auto") return true;

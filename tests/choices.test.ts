@@ -11,7 +11,7 @@ const whisper: ModelInfo = {
 };
 const parakeet: ModelInfo = { id: "parakeet-tdt-0.6b-v2-int8", label: "Parakeet v2", description: "", bytes: 482_440_461, handles: ["en"], handlesChoice: false, files: "none", choices: [{ id: "en", label: "English" }] };
 const settings = (language: string | null, mismatch?: string): DictationSettings => ({
-  model: null, language, mainAction: "send", enterKey: "send", moreModels: false, models: [whisper, parakeet],
+  model: null, language, languages: [], mainAction: "send", enterKey: "send", moreModels: false, models: [whisper, parakeet],
   effective: { model: "whisper-turbo", label: "Whisper Turbo", language: language ?? "auto", languageLabel: language === "he" ? "Hebrew" : "Detect", from: "paseo", ...(mismatch ? { mismatch } : {}) },
 });
 
@@ -189,5 +189,14 @@ describe("the bar's menu: engine and language", () => {
       const short = fallbackWords({ provider: "Soniox", reason, localFromMs: 42_000 }, { ...where, short: true });
       assert.ok(short.length <= NOTE_MAX && !short.includes("\n"), `fits one phone line (NOTE_MAX; at 40 the 12-16 phone render cut "now" off): ${short}`);
     }
+  });
+});
+
+describe("Your languages narrow what can be forced", () => {
+  test("with a list, Settings and the bar's menu offer Detect and the list only; without one, every choice", async () => {
+    const { withinYours } = await import("../client/choices.ts");
+    const choices = [{ id: "auto" }, { id: "en" }, { id: "pt" }, { id: "nl" }];
+    assert.deepEqual(withinYours({ ...settings(null), languages: ["pt", "nl"] }, choices).map((c) => c.id), ["auto", "pt", "nl"]);
+    assert.deepEqual(withinYours(settings(null), choices).map((c) => c.id), ["auto", "en", "pt", "nl"]);
   });
 });

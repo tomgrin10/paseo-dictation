@@ -424,6 +424,94 @@ describe("Hebrew + English routing", () => {
   });
 });
 
+// A stand-in for sherpa-onnx-node's Whisper with a language: like the real one (v1.12.28), `getResult` names the
+// language it decoded in (`lang`), detection (language "") picks one on its own, `setConfig` changes the forced
+// language between parts, and a language that isn't the speech's runs to the token cap, repeating itself (measured on
+// Whisper Base's sample clip forced to five other languages: every one hit the cap, looping). Each part's first sample
+// names the speech's language and the one detection hears (SPEECH). All languages here are invented test data.
+const LANGUAGE_SHERPA = String.raw`
+const SPEECH = { 1000: ["pt", "ja"], 2000: ["nl", "nl"], 3000: ["ru", "ko"], 4000: ["el", "el"], 5000: ["pt", "pt"], 6000: ["ru", "ru"] };
+const words = { pt: ["palavra", "boa"], nl: ["goed", "woord"], ru: ["слово", "доброе"], el: ["λέξη", "καλή"], ja: ["言葉", "良い"], ko: ["말", "좋은"] };
+const bytes = (text) => String.fromCodePoint(...Array.from(Buffer.from(text), (b) => 0xe000 + b));
+let decodes = 0;
+class OfflineRecognizer {
+  constructor(config) { this.config = config; }
+  setConfig(config) { this.config = config; }
+  createStream() { return { acceptWaveform(w) { this.samples = w.samples; } }; }
+  decode(stream) { this.last = stream.samples; decodes++; }
+  getResult() {
+    const key = Math.round(this.last[0] * 32768);
+    const [speech, heard] = SPEECH[key] || ["pt", "pt"];
+    const lang = this.config.modelConfig.whisper.language || heard;
+    const cap = Math.floor((this.last.length / 16000) * 6);
+    const [a, b] = words[lang];
+    const said = lang === speech ? [lang + ":", a, b, String(decodes)] : Array.from({ length: cap }, (_, i) => (i === 0 ? lang + ":" : a));
+    return { lang, text: bytes(" " + said.join(" ")), tokens: said.map(String) };
+  }
+}
+module.exports = { OfflineRecognizer };
+`;
+
+describe("allowed languages", () => {
+  const part = (key: number) => new Uint8Array(new Int16Array(16000).fill(key).buffer);
+  const lang = (text: string) => text.trim().split(":")[0];
+  async function engineFor(allowed: string[], language = "") {
+    const modelDir = join(dir, "allowed-model");
+    await mkdir(modelDir, { recursive: true });
+    await writeFile(join(modelDir, "tokens.txt"), `${Buffer.from("a").toString("base64")} 0\n`);
+    const fake = join(dir, "language-sherpa.cjs");
+    await writeFile(fake, LANGUAGE_SHERPA);
+    const whisperSpec = { id: "whisper-turbo", label: "Whisper Turbo", family: "whisper" as const, dir: modelDir, files: { encoder: "e", decoder: "d", tokens: "tokens.txt" } };
+    return createWorkerEngine({ dir: join(dir, "allowed-data"), target: () => ({ spec: whisperSpec, language, allowed, sherpa: fake }) });
+  }
+
+  test("a part detected as a language outside the list comes back in the list's best one", async () => {
+    const engine = await engineFor(["pt", "nl"]);
+    try {
+      assert.equal(lang(await engine.transcribe(part(1000))), "pt", "heard as Japanese, spoken in Portuguese");
+      assert.equal(lang(await engine.transcribe(part(3000))), "pt", "Russian speech with Russian not allowed: still one of the list");
+    } finally { engine.unload(); }
+  });
+
+  test("the best of the list wins, wherever it sits in the list", async () => {
+    const engine = await engineFor(["nl", "el", "pt"]);
+    try { assert.equal(lang(await engine.transcribe(part(1000))), "pt"); } finally { engine.unload(); }
+  });
+
+  test("a part detected inside the list keeps the detection, decoded once", async () => {
+    const engine = await engineFor(["pt", "nl"]);
+    try {
+      const text = await engine.transcribe(part(2000));
+      assert.equal(lang(text), "nl");
+      assert.equal(text.trim().split(" ").at(-1), "1", "no second decode");
+    } finally { engine.unload(); }
+  });
+
+  test("an empty list is today's detection", async () => {
+    const engine = await engineFor([]);
+    try { assert.equal(lang(await engine.transcribe(part(1000))), "ja"); } finally { engine.unload(); }
+  });
+
+  test("invariant: with a list, every part's language is in it", async () => {
+    const pool = ["pt", "nl", "ru", "el", "ja", "ko"];
+    for (const allowed of [["pt"], ["ko", "el"], ["ru", "nl", "ja"], ["el", "pt", "nl", "ko"]]) {
+      const engine = await engineFor(allowed);
+      try {
+        for (const key of [1000, 2000, 3000, 4000, 5000, 6000]) {
+          const got = lang(await engine.transcribe(part(key)));
+          assert.ok(allowed.includes(got) && pool.includes(got), `${allowed.join("+")}: part ${key} came back in ${got}`);
+        }
+      } finally { engine.unload(); }
+    }
+  });
+
+  test("the list is part of what the worker holds: changing it switches", async () => {
+    const { targetKey } = await import("../server/dictation-core/engine.ts");
+    assert.notEqual(targetKey(target({ allowed: ["pt", "nl"] })), targetKey(target({ allowed: ["pt"] })));
+    assert.equal(targetKey(target({ allowed: [] })), targetKey(target()));
+  });
+});
+
 // Runs only where Paseo and its Whisper Turbo model are installed (the developer's machine, not CI).
 const home = join(homedir(), ".paseo");
 const real = resolveModel({ home, env: {}, config: { features: { dictation: { stt: { provider: "local", model: "whisper-turbo" } } } } });
@@ -440,5 +528,18 @@ describe("real engine", { timeout: 600_000, skip: !real.spec || !sherpa || !exis
     const status = await engine.status();
     assert.ok(status.rssBytes && status.rssBytes > 100 * 1024 * 1024, "the model lives in the worker");
     engine.unload();
+  });
+
+  test("allowed languages on the real Whisper: inside the list it keeps the detection; outside it, never another language", async () => {
+    const wav = await readFile(sample);
+    const pcm = new Uint8Array(wav.subarray(44));
+    const kept = createWorkerEngine({ dir, target: () => ({ spec: real.spec, language: "", allowed: ["ja", "en"], sherpa }) });
+    try { assert.match((await kept.transcribe(pcm)).toLowerCase(), /yellow lamps/); } finally { kept.unload(); }
+    const outside = createWorkerEngine({ dir, target: () => ({ spec: real.spec, language: "", allowed: ["ru", "el"], sherpa }) });
+    try {
+      const letters = (await outside.transcribe(pcm)).match(/\p{L}/gu) ?? [];
+      assert.ok(letters.length > 0);
+      assert.ok(letters.every((letter) => /[\p{Script=Cyrl}\p{Script=Grek}]/u.test(letter)), "Russian or Greek letters only");
+    } finally { outside.unload(); }
   });
 });

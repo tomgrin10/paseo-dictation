@@ -2,15 +2,15 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { ExternalLink, Icon, SettingsRow, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Text, View, type ViewStyle } from "react-native";
+import { Text, TextInput, View, type ViewStyle } from "react-native";
 import { cloudKeyRpc, modelDeleteRpc, modelDownloadRpc, settingsGetRpc, settingsSetRpc, type BarAction, type DictationSettings, type ModelInfo } from "../shared/contracts.ts";
-import { ENGINE_WORDS, autoEngine, barEngine, checkedEngine, type EngineFallback, languageHint, menuEngines, menuLabel, menuLanguages, menuWords, pickEngine, splitModels, downloadFraction, downloading, downloadWords, effectiveModel, languageOptions, languagesWords, megabytes } from "./choices";
-import { Button, errorText, text } from "./kit";
+import { ENGINE_WORDS, autoEngine, barEngine, checkedEngine, type EngineFallback, languageHint, menuEngines, menuLabel, menuLanguages, menuWords, pickEngine, splitModels, downloadFraction, downloading, downloadWords, effectiveModel, languageOptions, languagesWords, megabytes, saveLanguage, saveLanguages, withinYours } from "./choices";
+import { Button, errorText, RowInset, text } from "./kit";
 import { PressScale } from "./motion";
 import { edge } from "./edge.ts";
 import { raised, tabular, withAlpha, type Theme } from "./theme";
 
-type Patch = { model?: string | null; language?: string | null; mainAction?: BarAction; enterKey?: BarAction; moreModels?: boolean; cloudTerms?: string[] | null; cloudCapUsd?: number | null; engine?: "cloud" | "local" | null };
+type Patch = { model?: string | null; language?: string | null; languages?: string[] | null; mainAction?: BarAction; enterKey?: BarAction; moreModels?: boolean; cloudTerms?: string[] | null; cloudCapUsd?: number | null; engine?: "cloud" | "local" | null };
 
 /** One copy of the settings per window, shared by Settings and every live bar, refreshed while anything shows it. */
 const store = { data: undefined as DictationSettings | undefined, error: null as string | null, version: 0, listeners: new Set<() => void>() };
@@ -24,7 +24,11 @@ function publish(data: DictationSettings | undefined, error: string | null = nul
 export interface SettingsApi {
   data: DictationSettings | undefined;
   error: string | null;
-  change(patch: Patch): Promise<void>;
+  /**
+   * `inline`: the caller shows the error next to its own field, so the section's error line doesn't repeat it
+   * (12-18 renders: Your languages' error showed twice, once without the rows' inset).
+   */
+  change(patch: Patch, options?: { inline?: boolean }): Promise<void>;
   download(id: string): Promise<void>;
   remove(id: string): Promise<void>;
   /** Saves (or with null, deletes) the cloud engine's key. The key only goes to the host; nothing sends it back. */
@@ -47,11 +51,11 @@ export function useDictationSettings(): SettingsApi {
     const timer = setInterval(load, busy ? 1_000 : 15_000);
     return () => { live = false; clearInterval(timer); };
   }, [busy]);
-  const run = (call: () => Promise<DictationSettings>) => call().then((data) => publish(data)).catch((error) => { publish(undefined, errorText(error)); throw error; });
+  const run = (call: () => Promise<DictationSettings>, inline = false) => call().then((data) => publish(data)).catch((error) => { if (!inline) publish(undefined, errorText(error)); throw error; });
   return {
     data: store.data,
     error: store.error,
-    change: (patch) => run(() => set(patch)),
+    change: (patch, options) => run(() => set(patch), options?.inline),
     download: (id) => run(() => download({ id })),
     remove: (id) => run(() => remove({ id })),
     setCloudKey: (provider, key) => run(() => cloudKey({ provider, key })),
@@ -63,29 +67,76 @@ const ACTIONS = [{ label: "Send", value: "send" as const }, { label: "Edit first
 /** Settings → Dictation, Engine: the model list, the language, and what the buttons do. */
 export function ModelSettings({ theme, compact = false }: { theme: Theme; compact?: boolean }) {
   const api = useDictationSettings();
+  const [languageProblem, setLanguageProblem] = useState<string | null>(null);
   const t = text(theme.colors);
   const data = api.data;
   if (!data) return <SettingsRow label="Model" hint={api.error ?? "Loading…"} />;
   const model = effectiveModel(data);
   const current = data.effective.language;
-  const options = languageOptions(model, current, true);
+  const options = withinYours(data, languageOptions(model, current, true));
   const needs = model?.choices.find((choice) => choice.recommended)?.needs;
   const hint = languageHint(data, model, data.models.find((item) => item.id === needs && item.files === "none")?.bytes);
   return <>
     <ModelList theme={theme} api={api} data={data} compact={compact} />
     {options.length > 1
       ? <SettingsSelect label="Language" hint={hint} value={current ?? ""} options={options.map((choice) => ({ label: choice.label, value: choice.id }))}
-        onValueChange={(value) => void api.change({ language: value }).catch(() => undefined)} />
+        onValueChange={(value) => void saveLanguage(value, (patch) => api.change(patch, { inline: true })).then(setLanguageProblem)} />
       : <SettingsRow label="Language" hint={hint} />}
+    {languageProblem ? <RowInset><Text testID="dictation-language-problem" style={{ ...t.meta, color: theme.colors.statusDanger, paddingBottom: 8 }}>{languageProblem}</Text></RowInset> : null}
     <PairRow theme={theme} api={api} data={data} compact={compact} />
     {data.language && !data.effective.mismatch
-      ? <Text style={{ ...t.meta }}>You picked this language. <Text accessibilityRole="button" onPress={() => void api.change({ language: null }).catch(() => undefined)} style={{ color: theme.colors.foreground, textDecorationLine: "underline" }}>Use Paseo's language setting instead</Text></Text>
+      ? <RowInset><Text style={{ ...t.meta }}>You picked this language. <Text accessibilityRole="button" onPress={() => void api.change({ language: null }).catch(() => undefined)} style={{ color: theme.colors.foreground, textDecorationLine: "underline" }}>Use Paseo's language setting instead</Text></Text></RowInset>
       : null}
+    <YourLanguages theme={theme} api={api} data={data} compact={compact} />
     <SettingsSelect label="Main button while you dictate" hint="The big button on the live bar. The other one stays next to it." value={data.mainAction} options={ACTIONS}
       onValueChange={(value) => void api.change({ mainAction: value }).catch(() => undefined)} />
     <SettingsSelect label="Enter while you dictate" value={data.enterKey} options={ACTIONS}
       onValueChange={(value) => void api.change({ enterKey: value }).catch(() => undefined)} />
   </>;
+}
+
+/**
+ * The languages the person speaks, any they like, in their order (codes or names). Every part is transcribed in one of
+ * them: Whisper stays within them and the cloud engine gets them as its language hints. Empty: any language.
+ */
+function YourLanguages({ theme, api, data, compact }: { theme: Theme; api: SettingsApi; data: DictationSettings; compact: boolean }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const c = theme.colors;
+  const t = text(c);
+  const value = draft ?? data.languages.map(languageWord).join(", ");
+  const save = () => {
+    setBusy(true);
+    setProblem(null);
+    // The typed text stays in the field until it's saved: a name it doesn't know is named, never dropped.
+    void saveLanguages(value, (patch) => api.change(patch, { inline: true })).then((words) => { setProblem(words); if (!words) setDraft(null); }).finally(() => setBusy(false));
+  };
+  return <>
+    <SettingsRow label="Your languages" hint={data.languages.length ? "Every recording is transcribed in one of these. Clear them to allow any language." : "Any language. List the ones you speak, separated by commas, and dictation never picks another."} />
+    <RowInset>
+      <View style={{ flexDirection: "row", gap: 8, alignItems: "center", paddingBottom: 8 }}>
+        <TextInput
+          testID="dictation-languages"
+          value={value}
+          onChangeText={setDraft}
+          autoCapitalize="none"
+          autoCorrect={false}
+          placeholder="Any language"
+          placeholderTextColor={c.foregroundMuted}
+          accessibilityLabel="Your languages"
+          style={{ ...t.meta, flex: 1, minWidth: 0, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 8, color: c.foreground, backgroundColor: c.surface1, ...edge(c.surface2) }}
+        />
+        <Button title="Save" theme={theme} compact={compact} small disabled={draft === null} loading={busy} onPress={save} accessibilityLabel="Save your languages" />
+      </View>
+      {problem ? <Text testID="dictation-languages-problem" style={{ ...t.meta, color: c.statusDanger, paddingBottom: 8 }}>{problem}</Text> : null}
+    </RowInset>
+  </>;
+}
+
+/** A language code's name for people ("pt" → "Portuguese"); the code when the device doesn't know it. */
+function languageWord(code: string): string {
+  try { return new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code; } catch { return code; }
 }
 
 /** The language the person chose, by name (not the one a model fell back to). */

@@ -4,6 +4,7 @@ import { Text, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { PressScale, Spinner } from "./motion";
 import { raised, tabular, withAlpha, type Colors, type Theme } from "./theme";
+import { plainError } from "./errors";
 
 export type { Theme } from "./theme";
 
@@ -17,8 +18,9 @@ export function RowInset({ children }: { children: React.ReactNode }) {
   return <View style={{ paddingHorizontal: ROW_INSET }}>{children}</View>;
 }
 
+/** Any error as one line of plain words (the RPC wrapper removed). */
 export function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return plainError(error);
 }
 
 /** The family type scale: tabular numerals wherever a time or count can appear. */
