@@ -532,3 +532,15 @@ describe("allowed languages", () => {
     }
   });
 });
+
+describe("the Your languages row lines up with the settings rows", () => {
+  // AGENTS.md "Settings content lines up with the rows": the field under the row goes through RowInset. The renders
+  // (CHECK_INSET=1) measure it in the page; this holds the code side.
+  test("its field and its error line sit inside RowInset", async () => {
+    const page = await readFile(new URL("../client/models.tsx", import.meta.url), "utf8");
+    const row = page.slice(page.indexOf("function YourLanguages"), page.indexOf("const firstLine"));
+    const inset = row.slice(row.indexOf("<RowInset>"), row.indexOf("</RowInset>"));
+    assert.ok(inset.includes('testID="dictation-languages"'), "the field");
+    assert.ok(inset.includes("{problem ?"), "the error line");
+  });
+});
