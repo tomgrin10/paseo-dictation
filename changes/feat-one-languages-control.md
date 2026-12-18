@@ -1,0 +1,3 @@
+- Language and Your languages are now one Languages setting: list the languages you speak. Leave it empty to detect any language, list one to always use it, or list several and dictation works out which of them you're speaking and never picks another. The bar's menu sets the same list. "Use Paseo's language setting instead" still follows Paseo's own setting.
+- Your earlier choice carries over: a language you had picked joins your list (or becomes it), and Detect keeps your list.
+- Agents set it with `dictation_settings` `languages`; the older `language` field still works and maps onto the list.

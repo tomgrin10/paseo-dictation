@@ -165,7 +165,7 @@ describe("the bar's menu: engine and language", () => {
 
   test("picking an engine keeps the language when it handles it, otherwise its own first choice (no mismatch warning)", () => {
     const hebrew = on({ language: "he" }, { language: "he", languageLabel: "Hebrew" });
-    assert.deepEqual(pickEngine(hebrew, "parakeet-tdt-0.6b-v2-int8"), { model: "parakeet-tdt-0.6b-v2-int8", language: "en" });
+    assert.deepEqual(pickEngine(hebrew, "parakeet-tdt-0.6b-v2-int8"), { model: "parakeet-tdt-0.6b-v2-int8", languages: ["en"] });
     assert.deepEqual(pickEngine(on({ language: "en" }, { language: "en" }), "parakeet-tdt-0.6b-v2-int8"), { model: "parakeet-tdt-0.6b-v2-int8" });
     assert.deepEqual(pickEngine(hebrew, "auto"), { model: "auto" });
   });
@@ -192,11 +192,28 @@ describe("the bar's menu: engine and language", () => {
   });
 });
 
-describe("Your languages narrow what can be forced", () => {
-  test("with a list, Settings and the bar's menu offer Detect and the list only; without one, every choice", async () => {
-    const { withinYours } = await import("../client/choices.ts");
-    const choices = [{ id: "auto" }, { id: "en" }, { id: "pt" }, { id: "nl" }];
-    assert.deepEqual(withinYours({ ...settings(null), languages: ["pt", "nl"] }, choices).map((c) => c.id), ["auto", "pt", "nl"]);
-    assert.deepEqual(withinYours(settings(null), choices).map((c) => c.id), ["auto", "en", "pt", "nl"]);
+describe("the bar's menu follows the one languages list", () => {
+  // Invented values. Each row sets the one list: Auto = [] (Detect any), a language = [that one], the list's own row
+  // (two or more) = the list.
+  test("rows: the list first when it has two or more, then Auto, then single languages; the check follows the list", async () => {
+    const { menuLanguageRows } = await import("../client/choices.ts");
+    const rows = (languages: string[] | null) => menuLanguageRows({ ...settings(null), languages }).map((row) => `${row.checked ? "*" : ""}${row.label}=${row.patch.languages.join("+") || "[]"}`);
+    assert.deepEqual(rows([]).slice(0, 1), ["*Auto=[]"], "empty: Auto is checked");
+    assert.ok(rows(["pt"]).includes("*Portuguese=pt"), "one: that language is checked");
+    const two = rows(["pt", "nl"]);
+    assert.equal(two[0], "*Portuguese, Dutch=pt+nl", "two: the list itself, checked, first");
+    assert.ok(two.includes("Portuguese=pt") && two.includes("Dutch=nl") && two.includes("Auto=[]"));
+    assert.equal(new Set(two).size, two.length, "no row twice");
+  });
+
+  test("with no list (Paseo's language setting) the check follows the language in effect", async () => {
+    const { menuLanguageRows } = await import("../client/choices.ts");
+    const checked = menuLanguageRows({ ...settings(null), languages: null }).filter((row) => row.checked).map((row) => row.patch.languages);
+    assert.equal(checked.length, 1);
+  });
+
+  test("an engine pick that has to change the language sets the list too", () => {
+    const parakeetOnly = { ...settings(null), languages: ["pt"] };
+    assert.deepEqual(pickEngine({ ...parakeetOnly, effective: { ...parakeetOnly.effective, language: "pt" } }, "parakeet-tdt-0.6b-v2-int8"), { model: "parakeet-tdt-0.6b-v2-int8", languages: ["en"] });
   });
 });

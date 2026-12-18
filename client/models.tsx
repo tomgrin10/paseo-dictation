@@ -4,7 +4,7 @@ import { ExternalLink, Icon, SettingsRow, SettingsSelect } from "@getpaseo/plugi
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Text, TextInput, View, type ViewStyle } from "react-native";
 import { cloudKeyRpc, modelDeleteRpc, modelDownloadRpc, settingsGetRpc, settingsSetRpc, type BarAction, type DictationSettings, type ModelInfo } from "../shared/contracts.ts";
-import { ENGINE_WORDS, autoEngine, barEngine, checkedEngine, type EngineFallback, languageHint, menuEngines, menuLabel, menuLanguages, menuWords, pickEngine, splitModels, downloadFraction, downloading, downloadWords, effectiveModel, languageOptions, languagesWords, megabytes, saveLanguage, saveLanguages, withinYours } from "./choices";
+import { ENGINE_WORDS, autoEngine, barEngine, checkedEngine, type EngineFallback, languageHint, menuEngines, menuLabel, menuLanguages, menuWords, pickEngine, splitModels, downloadFraction, downloading, downloadWords, effectiveModel, languageOptions, languagesWords, megabytes, languageWord, languagesHint, menuLanguageRows, saveLanguages } from "./choices";
 import { Button, errorText, RowInset, text } from "./kit";
 import { PressScale } from "./motion";
 import { edge } from "./edge.ts";
@@ -67,27 +67,16 @@ const ACTIONS = [{ label: "Send", value: "send" as const }, { label: "Edit first
 /** Settings → Dictation, Engine: the model list, the language, and what the buttons do. */
 export function ModelSettings({ theme, compact = false }: { theme: Theme; compact?: boolean }) {
   const api = useDictationSettings();
-  const [languageProblem, setLanguageProblem] = useState<string | null>(null);
   const t = text(theme.colors);
   const data = api.data;
   if (!data) return <SettingsRow label="Model" hint={api.error ?? "Loading…"} />;
   const model = effectiveModel(data);
-  const current = data.effective.language;
-  const options = withinYours(data, languageOptions(model, current, true));
   const needs = model?.choices.find((choice) => choice.recommended)?.needs;
-  const hint = languageHint(data, model, data.models.find((item) => item.id === needs && item.files === "none")?.bytes);
+  const hint = languagesHint(data, model, data.models.find((item) => item.id === needs && item.files === "none")?.bytes);
   return <>
     <ModelList theme={theme} api={api} data={data} compact={compact} />
-    {options.length > 1
-      ? <SettingsSelect label="Language" hint={hint} value={current ?? ""} options={options.map((choice) => ({ label: choice.label, value: choice.id }))}
-        onValueChange={(value) => void saveLanguage(value, (patch) => api.change(patch, { inline: true })).then(setLanguageProblem)} />
-      : <SettingsRow label="Language" hint={hint} />}
-    {languageProblem ? <RowInset><Text testID="dictation-language-problem" style={{ ...t.meta, color: theme.colors.statusDanger, paddingBottom: 8 }}>{languageProblem}</Text></RowInset> : null}
+    <LanguagesControl theme={theme} api={api} data={data} hint={hint} compact={compact} />
     <PairRow theme={theme} api={api} data={data} compact={compact} />
-    {data.language && !data.effective.mismatch
-      ? <RowInset><Text style={{ ...t.meta }}>You picked this language. <Text accessibilityRole="button" onPress={() => void api.change({ language: null }).catch(() => undefined)} style={{ color: theme.colors.foreground, textDecorationLine: "underline" }}>Use Paseo's language setting instead</Text></Text></RowInset>
-      : null}
-    <YourLanguages theme={theme} api={api} data={data} compact={compact} />
     <SettingsSelect label="Main button while you dictate" hint="The big button on the live bar. The other one stays next to it." value={data.mainAction} options={ACTIONS}
       onValueChange={(value) => void api.change({ mainAction: value }).catch(() => undefined)} />
     <SettingsSelect label="Enter while you dictate" value={data.enterKey} options={ACTIONS}
@@ -96,24 +85,26 @@ export function ModelSettings({ theme, compact = false }: { theme: Theme; compac
 }
 
 /**
- * The languages the person speaks, any they like, in their order (codes or names). Every part is transcribed in one of
- * them: Whisper stays within them and the cloud engine gets them as its language hints. Empty: any language.
+ * Languages: one list of the languages the person speaks, any they like, in their order (codes or names). Empty
+ * detects any language, one is always that language, two or more detect which of them is spoken and never another
+ * (Whisper stays within them; the cloud engine gets them as strict hints). No list: Paseo's language setting.
  */
-function YourLanguages({ theme, api, data, compact }: { theme: Theme; api: SettingsApi; data: DictationSettings; compact: boolean }) {
+function LanguagesControl({ theme, api, data, hint, compact }: { theme: Theme; api: SettingsApi; data: DictationSettings; hint: string; compact: boolean }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const c = theme.colors;
   const t = text(c);
-  const value = draft ?? data.languages.map(languageWord).join(", ");
+  const value = draft ?? (data.languages ?? []).map(languageWord).join(", ");
   const save = () => {
     setBusy(true);
     setProblem(null);
     // The typed text stays in the field until it's saved: a name it doesn't know is named, never dropped.
     void saveLanguages(value, (patch) => api.change(patch, { inline: true })).then((words) => { setProblem(words); if (!words) setDraft(null); }).finally(() => setBusy(false));
   };
+  const usePaseo = () => { setDraft(null); setProblem(null); void api.change({ languages: null }, { inline: true }).catch((error) => setProblem(errorText(error))); };
   return <>
-    <SettingsRow label="Your languages" hint={data.languages.length ? "Every recording is transcribed in one of these. Clear them to allow any language." : "Any language. List the ones you speak, separated by commas, and dictation never picks another."} />
+    <SettingsRow label="Languages" hint={hint} />
     <RowInset>
       <View style={{ flexDirection: "row", gap: 8, alignItems: "center", paddingBottom: 8 }}>
         <TextInput
@@ -122,21 +113,19 @@ function YourLanguages({ theme, api, data, compact }: { theme: Theme; api: Setti
           onChangeText={setDraft}
           autoCapitalize="none"
           autoCorrect={false}
-          placeholder="Any language"
+          placeholder={data.languages === null ? "Paseo's setting" : "Any language"}
           placeholderTextColor={c.foregroundMuted}
-          accessibilityLabel="Your languages"
+          accessibilityLabel="Languages"
           style={{ ...t.meta, flex: 1, minWidth: 0, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 8, color: c.foreground, backgroundColor: c.surface1, ...edge(c.surface2) }}
         />
-        <Button title="Save" theme={theme} compact={compact} small disabled={draft === null} loading={busy} onPress={save} accessibilityLabel="Save your languages" />
+        <Button title="Save" theme={theme} compact={compact} small disabled={draft === null && data.languages !== null} loading={busy} onPress={save} accessibilityLabel="Save the languages" />
       </View>
       {problem ? <Text testID="dictation-languages-problem" style={{ ...t.meta, color: c.statusDanger, paddingBottom: 8 }}>{problem}</Text> : null}
+      {data.languages !== null
+        ? <Text style={{ ...t.meta, paddingBottom: 8 }}><Text accessibilityRole="button" onPress={usePaseo} style={{ color: c.foreground, textDecorationLine: "underline" }}>Use Paseo's language setting instead</Text></Text>
+        : null}
     </RowInset>
   </>;
-}
-
-/** A language code's name for people ("pt" → "Portuguese"); the code when the device doesn't know it. */
-function languageWord(code: string): string {
-  try { return new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code; } catch { return code; }
 }
 
 /** The language the person chose, by name (not the one a model fell back to). */
@@ -304,8 +293,7 @@ export function BarMenu({ theme, api, compact, onClose }: { theme: Theme; api: S
   if (!data) return null;
   const auto = autoEngine(data);
   const engines = menuEngines(data);
-  const languages = menuLanguages(data);
-  const language = barEngine(data).language;
+  const languages = menuLanguageRows(data);
   const rowH = compact ? 44 : 30;
   const pick = (patch: Parameters<SettingsApi["change"]>[0]) => { void api.change(patch).catch(() => undefined); onClose(); };
   const header = (words: string) => <Text accessibilityRole="header" style={{ fontSize: 11, lineHeight: 15, color: c.foregroundMuted, paddingHorizontal: 10, paddingTop: 6, paddingBottom: 2 }}>{words}</Text>;
@@ -326,9 +314,7 @@ export function BarMenu({ theme, api, compact, onClose }: { theme: Theme; api: S
   </View>;
   const languageColumn = languages.length ? <View style={{ flex: compact ? 1 : undefined, minWidth: 0 }}>
     {header("Language")}
-    {languages.map((choice) => choice.id === "auto"
-      ? row(choice.id, ENGINE_WORDS.auto, language === "auto", () => pick({ language: "auto" }), ENGINE_WORDS.detects)
-      : row(choice.id, choice.label, choice.id === language, () => pick({ language: choice.id })))}
+    {languages.map((item) => row(item.key, item.label, item.checked, () => pick(item.patch), item.detail))}
   </View> : null;
   return <View style={{ alignSelf: compact ? "stretch" : "flex-end", width: compact ? undefined : 280, padding: 3, marginBottom: 6, borderRadius: 10, backgroundColor: c.surface1, ...edge(withAlpha(c.foreground, 0.08), `0px 8px 24px ${withAlpha("#000000", 0.12)}`) } as ViewStyle}>
     <View style={{ flexDirection: compact ? "row" : "column", gap: compact ? 4 : 0 }}>{engine}{languageColumn}</View>

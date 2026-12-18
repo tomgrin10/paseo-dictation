@@ -196,7 +196,7 @@ describe("the bar's menu (item 4)", () => {
   test("the menu takes its words and lists from client/choices.ts (Settings uses the same ones)", async () => {
     const menu = body(await read("client/models.tsx"), "BarMenu");
     assert.match(menu, /menuEngines\(/);
-    assert.match(menu, /menuLanguages\(/);
+    assert.match(menu, /menuLanguageRows\(/);
     assert.match(menu, /pickEngine\(/);
     assert.match(menu, /ENGINE_WORDS\./);
     assert.match(body(await read("client/models.tsx"), "MenuButton"), /accessibilityLabel=\{menuLabel\(/);

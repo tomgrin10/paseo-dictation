@@ -173,7 +173,7 @@ export function menuLanguages(settings: DictationSettings): ModelInfo["choices"]
   const provider = now.via === "cloud" ? settings.cloud?.providers.find((item) => item.id === settings.cloud?.provider) : undefined;
   const choices = provider ? providerChoices(provider.languages, effectiveModel(settings)?.choices ?? []) : autoEngine(settings)?.choices;
   const model = choices ? { ...effectiveModel(settings)!, choices } : effectiveModel(settings);
-  return withinYours(settings, languageOptions(model, now.language).filter((choice) => runnable(settings, choice)));
+  return languageOptions(model, now.language).filter((choice) => runnable(settings, choice));
 }
 
 /** The menu button's words: Auto until something is picked, then the transcribing engine's short name and/or the language. */
@@ -199,13 +199,13 @@ export function menuLabel(settings: DictationSettings | undefined, fallback?: En
  * The change one engine pick makes: the engine, and the language too when the new engine doesn't handle the one in
  * use (its own first choice, so there's never a mismatch to warn about). "auto" lets the plugin choose.
  */
-export function pickEngine(settings: DictationSettings, id: string): { model: string; language?: string } {
+export function pickEngine(settings: DictationSettings, id: string): { model: string; languages?: string[] } {
   if (id === "auto") return { model: "auto" };
   const model = settings.models.find((item) => item.id === id);
   const current = settings.effective.language;
   if (!model || model.choices.some((choice) => choice.id === current)) return { model: id };
   const first = model.choices.find((choice) => choice.id === "auto") ?? model.choices[0];
-  return first ? { model: id, language: first.id } : { model: id };
+  return first ? { model: id, languages: first.id === "auto" ? [] : first.id.split("+") } : { model: id };
 }
 
 /** Why a recording left its preferred engine for the local one (data from the server; the words are built here). */
@@ -272,26 +272,58 @@ export function usageWords(usage: UsageInfo) {
   };
 }
 
-/** While the person has a list, only Detect and their own languages can be forced (the service refuses any other). */
-export function withinYours<T extends { id: string }>(settings: DictationSettings, choices: T[]): T[] {
-  const list = settings.languages ?? [];
-  return list.length ? choices.filter((choice) => choice.id === "auto" || list.includes(choice.id)) : choices;
+/** A language code's name for people ("pt" → "Portuguese"); the code when the device doesn't know it. */
+export function languageWord(code: string): string {
+  try { return new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code; } catch { return code; }
 }
 
-type LanguagePatch = { languages?: string[] | null; language?: string | null };
+/** One row of the bar's Language menu: what it shows, whether it's the one in effect, and the one list it sets. */
+export interface LanguageRow { key: string; label: string; detail?: string; checked: boolean; patch: { languages: string[] } }
+
+/**
+ * The bar's Language rows, on the same model as Settings (one list): the person's list itself while it holds two or
+ * more, Auto (Detect any language, the empty list), then single languages (the engine's verified choices and the
+ * list's own). Each row sets the list. With no list (Paseo's language setting) the check follows the language in effect.
+ */
+export function menuLanguageRows(settings: DictationSettings): LanguageRow[] {
+  const list = settings.languages;
+  const now = barEngine(settings).language;
+  const same = (codes: string[]) => list === null
+    ? (codes.length === 0 ? !now || now === "auto" : codes.join("+") === now)
+    : codes.join("+") === list.join("+");
+  const rows: LanguageRow[] = [];
+  const add = (codes: string[], label: string, detail?: string) => {
+    const key = codes.join("+") || "auto";
+    if (!rows.some((row) => row.key === key)) rows.push({ key, label, ...(detail ? { detail } : {}), checked: same(codes), patch: { languages: codes } });
+  };
+  if (list && list.length >= 2) add(list, list.map(languageWord).join(", "), "detects which");
+  for (const choice of menuLanguages(settings)) {
+    if (choice.id === "auto") add([], ENGINE_WORDS.auto, ENGINE_WORDS.detects);
+    else add(choice.id.split("+"), choice.label);
+  }
+  for (const code of list ?? []) add([code], languageWord(code));
+  return rows;
+}
+
+/** The words under Settings' Languages: what the one list means right now, or why the model can't follow it. */
+export function languagesHint(data: DictationSettings, model: ModelInfo | undefined, helperBytes?: number): string {
+  if (data.effective.mismatch || data.effective.helper) return languageHint(data, model, helperBytes)!;
+  const list = data.languages;
+  if (list === null) return `Paseo's language setting: ${data.effective.languageLabel ?? "Detect"}. List the languages you speak to choose here.`;
+  if (!list.length) return "Detects any language. List the ones you speak, separated by commas, and it never picks another.";
+  if (list.length === 1) return `Always ${languageWord(list[0]!)}. Add more, separated by commas, to detect among them.`;
+  return "Detects which of these you speak and never picks another.";
+}
+
+type LanguagePatch = { languages?: string[] | null };
 const errorLine = plainError;
 
 /**
- * Settings' Save for Your languages: what was typed (names or codes, separated by commas), or null to allow any. The
- * service's words come back for the inline error (a name it doesn't know, a list that leaves out the forced language);
- * null when saved. Nothing typed is dropped on the way.
+ * Settings' Save for Languages: what was typed (names or codes, separated by commas); empty saves Detect any language.
+ * The service's words come back for the inline error (a name it doesn't know); null when saved. Nothing typed is
+ * dropped on the way.
  */
 export async function saveLanguages(value: string, change: (patch: LanguagePatch) => Promise<unknown>): Promise<string | null> {
   const languages = value.split(/[,\n]/).map((item) => item.trim()).filter(Boolean);
-  try { await change({ languages: languages.length ? languages : null }); return null; } catch (error) { return errorLine(error); }
-}
-
-/** Settings' Language pick: the service's words for the inline error (outside Your languages), or null when saved. */
-export async function saveLanguage(value: string, change: (patch: LanguagePatch) => Promise<unknown>): Promise<string | null> {
-  try { await change({ language: value }); return null; } catch (error) { return errorLine(error); }
+  try { await change({ languages }); return null; } catch (error) { return errorLine(error); }
 }

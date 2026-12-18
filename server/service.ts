@@ -205,8 +205,7 @@ export class DictationService {
 
   /** The language sent to a provider: the person's, when it takes it and it's one of their languages; else detection (within their languages). */
   private cloudLanguage(provider: CloudProvider): string {
-    const list = this.choices.languages ?? [];
-    const chosen = list.length && this.choices.language && !list.includes(this.choices.language) ? undefined : this.choices.language;
+    const chosen = this.choices.language;
     return chosen && provider.languages.includes(chosen) ? chosen : provider.languages.includes("auto") ? "auto" : provider.languages[0] ?? "auto";
   }
 
@@ -365,7 +364,12 @@ export class DictationService {
   }
 
   async start(): Promise<void> {
-    this.choices = parseChoices(await this.settings.read());
+    const saved = await this.settings.read();
+    // Language and Your languages became one list (12-18): an old `language` key is folded into `languages` once.
+    if ("language" in saved) {
+      const languages = migrateLanguages(saved);
+      this.choices = parseChoices(await this.settings.update({ language: undefined, languages }));
+    } else this.choices = parseChoices(saved);
     await this.keys.load(this.providers.map((provider) => provider.id)).catch((error) => this.log(`cloud keys: ${error.message}`));
     await this.refreshSpend();
     await this.core.ready();
@@ -457,7 +461,7 @@ export class DictationService {
     return {
       model: this.choices.model ?? null,
       language: this.choices.language ?? null,
-      languages: this.choices.languages ?? [],
+      languages: this.choices.languages ?? null,
       mainAction: this.choices.mainAction,
       enterKey: this.choices.enterKey,
       moreModels: this.choices.moreModels,
@@ -510,23 +514,23 @@ export class DictationService {
     if (patch.engine === "cloud" && !this.chosenProvider()) throw new Error("Save a cloud provider's key first (cloudProvider + cloudKeyFile).");
     if (typeof patch.cloudCapUsd === "number" && (!Number.isFinite(patch.cloudCapUsd) || patch.cloudCapUsd < 0 || patch.cloudCapUsd > 100_000)) throw new Error("The monthly cap is an amount of 0 or more, in US dollars.");
     if (patch.model && !catalogEntry(patch.model, this.catalog)) throw new Error(`"${patch.model}" isn't a model this plugin lists. dictation_models lists them.`);
+    // One list (12-18): empty = Detect any language, one = that language, more = detect within them, null = Paseo's
+    // language setting. The old `language` field maps onto it; both given must agree.
     const languages = patch.languages ? parseLanguages(patch.languages, this.catalog) : undefined;
     // A name it doesn't know is named, never dropped: nothing is saved.
     if (languages?.unknown.length) throw new Error(unknownLanguages(languages.unknown));
     if (languages && languages.codes.length > MAX_LANGUAGES) throw new Error(`The list holds at most ${MAX_LANGUAGES} languages.`);
-    // A forced language is one of the person's languages (orchestrator 12-18): either side of the change is refused.
-    const nextList = patch.languages !== undefined ? languages?.codes ?? [] : this.choices.languages ?? [];
-    const nextLanguage = patch.language !== undefined ? patch.language : this.choices.language;
-    if (nextList.length && nextLanguage && nextLanguage !== "auto" && !nextLanguage.includes("+") && !nextList.includes(nextLanguage)) {
-      throw new Error(patch.languages !== undefined && patch.language === undefined
-        ? `This list leaves out ${choiceLabel(nextLanguage)}, the language you picked. Add it, or set Language to Detect first.`
-        : `${choiceLabel(nextLanguage)} isn't one of your languages (${languagesLabel(nextList)}). Add it there, or pick Detect.`);
+    let list: string[] | null | undefined = patch.languages === undefined ? undefined : patch.languages === null ? null : languages!.codes;
+    if (patch.language !== undefined) {
+      const fromLanguage = this.languageAsList(patch.language);
+      if (list !== undefined && JSON.stringify(list) !== JSON.stringify(fromLanguage)) {
+        throw new Error(`language "${patch.language}" and languages (${list?.join(", ") ?? "null"}) disagree. Give languages alone: one list, empty for Detect.`);
+      }
+      list = fromLanguage;
     }
-    if (patch.language && !this.catalog.some((entry) => offeredChoices(entry).some((item) => item.id === patch.language))) throw new Error(`"${patch.language}" isn't a language choice any model offers.`);
     const saved = await this.settings.update({
       ...(patch.model !== undefined ? { model: patch.model ?? undefined } : {}),
-      ...(patch.language !== undefined ? { language: patch.language ?? undefined } : {}),
-      ...(patch.languages !== undefined ? { languages: languages?.codes.length ? languages.codes : undefined } : {}),
+      ...(list !== undefined ? { languages: list ?? undefined } : {}),
       ...(patch.mainAction ? { mainAction: barAction.parse(patch.mainAction) } : {}),
       ...(patch.enterKey ? { enterKey: barAction.parse(patch.enterKey) } : {}),
       ...(typeof patch.moreModels === "boolean" ? { moreModels: patch.moreModels } : {}),
@@ -538,10 +542,22 @@ export class DictationService {
     this.choices = parseChoices(saved);
     // The terms go in the audit line by count only: they're the person's own words.
     const { cloudTerms: _terms, ...audited } = patch;
-    await this.audit({ what: "settings", ...audited, ...(languages ? { languages: languages.codes } : {}), ...(terms !== undefined ? { cloudTerms: terms?.length ?? 0 } : {}), by });
+    await this.audit({ what: "settings", ...audited, ...(list !== undefined ? { languages: list } : {}), ...(terms !== undefined ? { cloudTerms: terms?.length ?? 0 } : {}), by });
     if (patch.cloudCapUsd !== undefined) await this.refreshSpend();
     if (before !== JSON.stringify([this.choices.model, this.choices.language, this.choices.languages])) void this.switchEngine();
     return this.dictationSettings();
+  }
+
+  /**
+   * The old `language` field as the one list: a code (or a retired mix) is that list, "auto" keeps a list of two or
+   * more and is otherwise Detect any language, null is Paseo's language setting.
+   */
+  private languageAsList(language: string | null): string[] | null {
+    if (language === null) return null;
+    if (language === "auto") return (this.choices.languages?.length ?? 0) >= 2 ? this.choices.languages! : [];
+    const parsed = parseLanguages(language.split("+"), this.catalog);
+    if (parsed.unknown.length) throw new Error(unknownLanguages(parsed.unknown));
+    return parsed.codes;
   }
 
   /** Loads the new choice now if a model is loaded; otherwise it loads on the next dictation. */
@@ -631,6 +647,20 @@ export class DictationService {
 }
 
 /** settings.json as this plugin's choices; anything unreadable falls back to the defaults. */
+/**
+ * The one list from a settings file, old or new (12-18). A forced `language` outside the list joins it first, one inside
+ * it moves first, a retired mix becomes its languages; Detect ("auto") with a list keeps the list and with none is
+ * Detect any language (empty). No list and no language: undefined, Paseo's language setting.
+ */
+export function migrateLanguages(values: Record<string, unknown>): string[] | undefined {
+  const list = Array.isArray(values.languages) ? parseLanguages(values.languages.filter((code): code is string => typeof code === "string")).codes : undefined;
+  const language = typeof values.language === "string" && values.language ? values.language : undefined;
+  if (!language) return list?.slice(0, MAX_LANGUAGES);
+  if (language === "auto") return (list ?? []).slice(0, MAX_LANGUAGES);
+  const forced = parseLanguages(language.split("+")).codes;
+  return [...forced, ...(list ?? []).filter((code) => !forced.includes(code))].slice(0, MAX_LANGUAGES);
+}
+
 /** Names it doesn't know, each in quotes, in one line: `"Portugese" isn't a language it knows`. */
 function unknownLanguages(names: string[]): string {
   const quoted = names.map((name) => `"${name}"`);
@@ -642,15 +672,16 @@ export function parseChoices(values: Record<string, unknown>): Choices {
   const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
   const action = (value: unknown): BarAction => (value === "edit" ? "edit" : "send");
   const model = text(values.model);
-  const language = text(values.language);
+  // `languages` is the one list (absent: Paseo's language setting); `language` is derived from it for the resolver.
+  const languages = migrateLanguages(values);
+  const language = languages === undefined ? undefined : languages.length === 1 ? languages[0] : "auto";
   const cloudProvider = text(values.cloudProvider);
   const rate = typeof values.cloudRateUsdPerHour === "number" && Number.isFinite(values.cloudRateUsdPerHour) && values.cloudRateUsdPerHour >= 0 ? values.cloudRateUsdPerHour : undefined;
   const usagePeriod = PERIODS.includes(values.usagePeriod as UsagePeriod) ? (values.usagePeriod as UsagePeriod) : "day";
-  const languages = Array.isArray(values.languages) ? parseLanguages(values.languages.filter((code): code is string => typeof code === "string")).codes.slice(0, MAX_LANGUAGES) : [];
   const cloudTerms = Array.isArray(values.cloudTerms) ? values.cloudTerms.filter((term): term is string => typeof term === "string" && term.trim() !== "").slice(0, MAX_TERMS) : [];
   const engine = values.engine === "cloud" || values.engine === "local" ? values.engine : undefined;
   const cap = typeof values.cloudCapUsd === "number" && Number.isFinite(values.cloudCapUsd) && values.cloudCapUsd >= 0 ? values.cloudCapUsd : undefined;
-  return { ...(model ? { model } : {}), ...(language ? { language } : {}), ...(languages.length ? { languages } : {}), ...(cloudProvider ? { cloudProvider } : {}), ...(cloudTerms.length ? { cloudTerms } : {}), ...(cap !== undefined ? { cloudCapUsd: cap } : {}), ...(engine ? { engine } : {}), mainAction: action(values.mainAction), enterKey: action(values.enterKey), moreModels: values.moreModels === true, usagePeriod, ...(rate !== undefined ? { cloudRateUsdPerHour: rate } : {}) };
+  return { ...(model ? { model } : {}), ...(language ? { language } : {}), ...(languages ? { languages } : {}), ...(cloudProvider ? { cloudProvider } : {}), ...(cloudTerms.length ? { cloudTerms } : {}), ...(cap !== undefined ? { cloudCapUsd: cap } : {}), ...(engine ? { engine } : {}), mainAction: action(values.mainAction), enterKey: action(values.enterKey), moreModels: values.moreModels === true, usagePeriod, ...(rate !== undefined ? { cloudRateUsdPerHour: rate } : {}) };
 }
 
 export { megabytes };

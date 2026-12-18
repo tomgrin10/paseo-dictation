@@ -162,22 +162,29 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   in `HEBREW_ENGLISH`. A saved retired mix detects (forcing one of its languages garbles the other) and says so in
   plain words. Tests: "every option that names more than one language carries a passing mixed-language check" and
   the ones next to it in `tests/models.test.ts`. A new mix, or a new engine's, comes with its own numbers.
-- **A part's language is always one of the person's languages** (Tom 12-18: a Hebrew note's Whisper fallback came back
-  in Japanese). `languages` in settings.json is the person's list (codes, their order, any language: none is built in
-  or special, and the default is empty = any language, as before). Non-empty, every transcript part's language is in
-  it. **A forced language is one of them** (orchestrator 12-18): `setDictationSettings` refuses forcing a language outside
-  a non-empty list and a list that leaves out the forced one, with words Settings shows inline (`saveLanguage`,
-  `saveLanguages` in `client/choices.ts`) and the tool returns; Settings and the bar's menu offer only Detect and the
-  list (`withinYours`). **A name it doesn't know is named, never dropped**: nothing is saved. `resolveModel` gives
-  Whisper `allowed` (one listed language is forced; a forced language that reaches it from outside the list anyway,
-  Paseo's own language setting or a hand-edited file, detects within it and says so; a model that handles none of
-  them, or can't be limited, says so in plain words), and the
-  worker's `pickAllowed` keeps Whisper's detection only when it's in the list, else decodes the part in each listed
-  language (`setConfig`, no reload) and keeps the best (stopped before the token cap, own script, distinct words;
-  ties keep the person's order). The cloud engine gets the list as strict language hints (`CloudStreamOptions.languages`,
-  Soniox `language_hints_strict`); with no list it sends no hints. `dictation_settings` takes `languages`, Settings has
-  the Your languages row. Tests: "allowed languages" in `tests/engine.test.ts` (the invariant over every mix, and the
-  real Whisper) and `tests/models.test.ts` ("a forced language is one of your languages; a name it doesn't know is never dropped"), the hints test in `tests/soniox.test.ts`.
+- **One languages list** (coordinator 12-18: Language and Your languages merged before 0.1.0). `languages` in
+  settings.json is the one list of the languages the person speaks (codes, their order, any language: none is built in
+  or special). Empty = Detect any language; one = always that language (the old forced choice); two or more = detect
+  which of them is spoken; absent = Paseo's own language setting ("Use Paseo's language setting instead" stores no
+  list). `language` in settings output is derived from it for older clients and the resolver, never stored. An old
+  `language` key is folded in once on load (`migrateLanguages` in `server/service.ts`: a forced language joins the
+  list first, or is the list of one; Detect keeps a list, or with none is the empty list; a retired mix is its
+  languages), then removed from the file. `setDictationSettings` and `dictation_settings` take `languages`; the old
+  `language` field maps onto it (a code = that one, `auto` keeps a list of two or more else empty, null = Paseo's
+  setting), and both given must agree or nothing is saved. A list a verified mix covers exactly runs as that mix. Settings
+  shows one Languages control (`LanguagesControl` in `client/models.tsx`, its words from `languagesHint`), and the bar's
+  menu sets the same list (`menuLanguageRows`: the list itself while it has two or more, Auto, single languages).
+  **A part's language is always one of the list's** (Tom 12-18: a Hebrew note's Whisper fallback came back in
+  Japanese): `resolveModel` gives Whisper `allowed` (a language that reaches it from outside the list anyway, from
+  Paseo's own setting, detects within it and says so; a model that handles none of them, or can't be limited, says so
+  in plain words), and the worker's `pickAllowed` keeps Whisper's detection only when it's in the list, else decodes
+  the part in each listed language (`setConfig`, no reload) and keeps the best (stopped before the token cap, own
+  script, distinct words; ties keep the person's order). The cloud engine gets the list as strict language hints
+  (`CloudStreamOptions.languages`, Soniox `language_hints_strict`); with no list it sends no hints. **A name it doesn't
+  know is named, never dropped**: nothing is saved, and the field keeps what was typed. Tests: "one languages list" in
+  `tests/models.test.ts` (each migration case, what the list means, Paseo's setting, agent parity, the old field), "the
+  bar's menu follows the one languages list" in `tests/choices.test.ts`, "allowed languages" in `tests/engine.test.ts`
+  (the invariant over every mix, and the real Whisper), the hints test in `tests/soniox.test.ts`.
 - **Hebrew + English routing** (not offered: it failed the mixed check above; the worker keeps it for a mix that
   passes) (worker, `routeToHelper` in `server/dictation-core/worker-source.ts`). Whisper decodes
   every part first. A part whose text has letters but no Latin word (two or more letters) is decoded again by the

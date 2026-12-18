@@ -140,7 +140,10 @@ export function resolveModel(input: {
   const none = (problem: string): ResolvedModel => ({ spec: null, language: "", choice: null, allowed: [], from: "fallback", problem });
   const use = (entry: CatalogEntry, dir: string, from: ResolvedModel["from"]): ResolvedModel => {
     const list = input.choice?.languages ?? [];
-    const chosen = input.choice?.language;
+    // A list of two or more that a verified mix covers exactly runs as that mix (its helper too); a mix that failed its
+    // check isn't offered, so its languages are simply detected within.
+    const mix = list.length >= 2 ? offeredChoices(entry).find((item) => item.id.includes("+") && item.covers.length === list.length && list.every((code) => item.covers.includes(code))) : undefined;
+    const chosen = mix?.id ?? input.choice?.language;
     // A forced language outside the person's list isn't used: the model detects within the list instead.
     const outside = list.length > 0 && Boolean(chosen) && chosen !== "auto" && !chosen!.includes("+") && !list.includes(chosen!);
     const picked = pickChoice(entry, outside ? "auto" : chosen, paseoLanguage);
