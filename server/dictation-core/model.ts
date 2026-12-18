@@ -50,6 +50,8 @@ export interface PluginChoice {
   language?: string;
   /** The languages the person speaks (codes, their order). Non-empty: every part comes back in one of them. */
   languages?: string[];
+  /** The last list of two or more, kept one tap away in the bar after a single pick. Never used to transcribe. */
+  recentLanguages?: string[];
 }
 
 export interface ResolvedModel {

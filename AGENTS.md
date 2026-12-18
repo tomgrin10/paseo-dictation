@@ -174,6 +174,10 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   setting), and both given must agree or nothing is saved. A list a verified mix covers exactly runs as that mix. Settings
   shows one Languages control (`LanguagesControl` in `client/models.tsx`, its words from `languagesHint`), and the bar's
   menu sets the same list (`menuLanguageRows`: the list itself while it has two or more, Auto, single languages).
+  **A single pick in the bar never loses a list** (coordinator 12-18): the last list of two or more is kept
+  (`recentLanguages` in settings.json, written whenever a list of two or more is saved or replaced) and stays the
+  menu's first row, one tap from coming back; Settings shows only the list in use. Tests: "a single pick in the bar
+  keeps the list one tap away" in `tests/choices.test.ts` and `tests/models.test.ts`.
   **A part's language is always one of the list's** (Tom 12-18: a Hebrew note's Whisper fallback came back in
   Japanese): `resolveModel` gives Whisper `allowed` (a language that reaches it from outside the list anyway, from
   Paseo's own setting, detects within it and says so; a model that handles none of them, or can't be limited, says so

@@ -685,3 +685,43 @@ describe("Detect any language is one Save away from Paseo's setting", () => {
     assert.match(control, /disabled=\{draft === null && data\.languages !== null\}/);
   });
 });
+
+describe("a single pick in the bar keeps the list one tap away (the service)", () => {
+  test("the last list of two or more is remembered across picks and restarts; Settings still shows only the current list", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "dictation-recent-"));
+    const start = async () => { const s = new DictationService({ home: dir, serveSocket: false, engine: { transcribe: async () => "" } }); await s.start(); return s; };
+    let service = await start();
+    try {
+      assert.equal(service.dictationSettings().recentLanguages, null, "nothing to remember yet");
+      await service.setDictationSettings({ languages: ["pt", "nl"] });
+      const picked = await service.setDictationSettings({ languages: ["nl"] });
+      assert.deepEqual([picked.languages, picked.recentLanguages], [["nl"], ["pt", "nl"]]);
+      await service.setDictationSettings({ languages: [] });
+      await service.stop();
+      service = await start();
+      assert.deepEqual(service.dictationSettings().recentLanguages, ["pt", "nl"], "survives a restart");
+      const back = await service.setDictationSettings({ languages: service.dictationSettings().recentLanguages! });
+      assert.deepEqual(back.languages, ["pt", "nl"], "one tap restores it");
+      await service.setDictationSettings({ languages: ["el", "pt", "nl"] });
+      await service.setDictationSettings({ languages: ["el"] });
+      assert.deepEqual(service.dictationSettings().recentLanguages, ["el", "pt", "nl"], "the latest list of two or more");
+    } finally {
+      await service.stop();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("an old file's list of two or more is remembered when the first single pick replaces it", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "dictation-recent-old-"));
+    await mkdir(join(dir, "dictation"), { recursive: true });
+    await writeFile(join(dir, "dictation", "settings.json"), JSON.stringify({ language: "auto", languages: ["pt", "nl"] }));
+    const service = new DictationService({ home: dir, serveSocket: false, engine: { transcribe: async () => "" } });
+    await service.start();
+    try {
+      assert.deepEqual((await service.setDictationSettings({ languages: ["pt"] })).recentLanguages, ["pt", "nl"]);
+    } finally {
+      await service.stop();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

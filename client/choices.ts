@@ -282,7 +282,7 @@ export interface LanguageRow { key: string; label: string; detail?: string; chec
 
 /**
  * The bar's Language rows, on the same model as Settings (one list): the person's list itself while it holds two or
- * more, Auto (Detect any language, the empty list), then single languages (the engine's verified choices and the
+ * more (or the last such list, after a single pick, so one tap restores it), Auto (Detect any language, the empty list), then single languages (the engine's verified choices and the
  * list's own). Each row sets the list. With no list (Paseo's language setting) the check follows the language in effect.
  */
 export function menuLanguageRows(settings: DictationSettings): LanguageRow[] {
@@ -296,7 +296,9 @@ export function menuLanguageRows(settings: DictationSettings): LanguageRow[] {
     const key = codes.join("+") || "auto";
     if (!rows.some((row) => row.key === key)) rows.push({ key, label, ...(detail ? { detail } : {}), checked: same(codes), patch: { languages: codes } });
   };
-  if (list && list.length >= 2) add(list, list.map(languageWord).join(", "), "detects which");
+  // The list itself while it has two or more; after a single pick (or Auto) the last such list stays first, one tap away.
+  const kept = list && list.length >= 2 ? list : settings.recentLanguages;
+  if (kept && kept.length >= 2) add(kept, kept.map(languageWord).join(", "), "detects which");
   for (const choice of menuLanguages(settings)) {
     if (choice.id === "auto") add([], ENGINE_WORDS.auto, ENGINE_WORDS.detects);
     else add(choice.id.split("+"), choice.label);

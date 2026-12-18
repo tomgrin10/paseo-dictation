@@ -462,6 +462,7 @@ export class DictationService {
       model: this.choices.model ?? null,
       language: this.choices.language ?? null,
       languages: this.choices.languages ?? null,
+      recentLanguages: this.choices.recentLanguages ?? null,
       mainAction: this.choices.mainAction,
       enterKey: this.choices.enterKey,
       moreModels: this.choices.moreModels,
@@ -531,6 +532,9 @@ export class DictationService {
     const saved = await this.settings.update({
       ...(patch.model !== undefined ? { model: patch.model ?? undefined } : {}),
       ...(list !== undefined ? { languages: list ?? undefined } : {}),
+      // The last list of two or more stays one tap away in the bar after a single pick (coordinator 12-18).
+      ...(list !== undefined && (list?.length ?? 0) >= 2 ? { recentLanguages: list } : {}),
+      ...(list !== undefined && (list?.length ?? 0) < 2 && (this.choices.languages?.length ?? 0) >= 2 ? { recentLanguages: this.choices.languages } : {}),
       ...(patch.mainAction ? { mainAction: barAction.parse(patch.mainAction) } : {}),
       ...(patch.enterKey ? { enterKey: barAction.parse(patch.enterKey) } : {}),
       ...(typeof patch.moreModels === "boolean" ? { moreModels: patch.moreModels } : {}),
@@ -675,13 +679,15 @@ export function parseChoices(values: Record<string, unknown>): Choices {
   // `languages` is the one list (absent: Paseo's language setting); `language` is derived from it for the resolver.
   const languages = migrateLanguages(values);
   const language = languages === undefined ? undefined : languages.length === 1 ? languages[0] : "auto";
+  const recent = Array.isArray(values.recentLanguages) ? parseLanguages(values.recentLanguages.filter((code): code is string => typeof code === "string")).codes.slice(0, MAX_LANGUAGES) : [];
+  const recentLanguages = recent.length >= 2 ? recent : undefined;
   const cloudProvider = text(values.cloudProvider);
   const rate = typeof values.cloudRateUsdPerHour === "number" && Number.isFinite(values.cloudRateUsdPerHour) && values.cloudRateUsdPerHour >= 0 ? values.cloudRateUsdPerHour : undefined;
   const usagePeriod = PERIODS.includes(values.usagePeriod as UsagePeriod) ? (values.usagePeriod as UsagePeriod) : "day";
   const cloudTerms = Array.isArray(values.cloudTerms) ? values.cloudTerms.filter((term): term is string => typeof term === "string" && term.trim() !== "").slice(0, MAX_TERMS) : [];
   const engine = values.engine === "cloud" || values.engine === "local" ? values.engine : undefined;
   const cap = typeof values.cloudCapUsd === "number" && Number.isFinite(values.cloudCapUsd) && values.cloudCapUsd >= 0 ? values.cloudCapUsd : undefined;
-  return { ...(model ? { model } : {}), ...(language ? { language } : {}), ...(languages ? { languages } : {}), ...(cloudProvider ? { cloudProvider } : {}), ...(cloudTerms.length ? { cloudTerms } : {}), ...(cap !== undefined ? { cloudCapUsd: cap } : {}), ...(engine ? { engine } : {}), mainAction: action(values.mainAction), enterKey: action(values.enterKey), moreModels: values.moreModels === true, usagePeriod, ...(rate !== undefined ? { cloudRateUsdPerHour: rate } : {}) };
+  return { ...(model ? { model } : {}), ...(language ? { language } : {}), ...(languages ? { languages } : {}), ...(recentLanguages ? { recentLanguages } : {}), ...(cloudProvider ? { cloudProvider } : {}), ...(cloudTerms.length ? { cloudTerms } : {}), ...(cap !== undefined ? { cloudCapUsd: cap } : {}), ...(engine ? { engine } : {}), mainAction: action(values.mainAction), enterKey: action(values.enterKey), moreModels: values.moreModels === true, usagePeriod, ...(rate !== undefined ? { cloudRateUsdPerHour: rate } : {}) };
 }
 
 export { megabytes };

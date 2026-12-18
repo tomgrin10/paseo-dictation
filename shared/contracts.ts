@@ -207,6 +207,8 @@ export const dictationSettings = z.object({
    * detect within them; null = Paseo's language setting. `language` above is derived from it for older clients.
    */
   languages: z.array(z.string()).nullable(),
+  /** The last list of two or more, which the bar's menu keeps as its first row after a single pick; null: none yet. */
+  recentLanguages: z.array(z.string()).nullable().optional(),
   mainAction: barAction,
   enterKey: barAction,
   /** Settings shows the models under "More models" (a view choice, saved like the others). */

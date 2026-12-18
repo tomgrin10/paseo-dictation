@@ -217,3 +217,16 @@ describe("the bar's menu follows the one languages list", () => {
     assert.deepEqual(pickEngine({ ...parakeetOnly, effective: { ...parakeetOnly.effective, language: "pt" } }, "parakeet-tdt-0.6b-v2-int8"), { model: "parakeet-tdt-0.6b-v2-int8", languages: ["en"] });
   });
 });
+
+describe("a single pick in the bar keeps the list one tap away", () => {
+  // Coordinator 12-18: picking one language in the bar must not lose a list of two or more. Invented values.
+  test("the remembered list stays the first row, unchecked, and one tap sets it back", async () => {
+    const { menuLanguageRows } = await import("../client/choices.ts");
+    const rows = menuLanguageRows({ ...settings(null), languages: ["pt"], recentLanguages: ["pt", "nl"] });
+    assert.deepEqual([rows[0]!.label, rows[0]!.checked, rows[0]!.patch.languages], ["Portuguese, Dutch", false, ["pt", "nl"]]);
+    assert.ok(rows.some((row) => row.checked && row.patch.languages.join() === "pt"), "the single pick is the one checked");
+    const empty = menuLanguageRows({ ...settings(null), languages: [], recentLanguages: ["pt", "nl"] });
+    assert.equal(empty[0]!.label, "Portuguese, Dutch", "after Auto too");
+    assert.equal(menuLanguageRows({ ...settings(null), languages: [], recentLanguages: null })[0]!.label, "Auto", "never a list: no row for one");
+  });
+});
