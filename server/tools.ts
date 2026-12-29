@@ -2,6 +2,7 @@
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { PersonSends } from "../shared/by-person.ts";
 import { barAction, transcribeOn, type DictationSettings, type RecordingSummary } from "../shared/contracts.ts";
 import { readKeyFile } from "./cloud-keys.ts";
 import { languagesLabel } from "./dictation-core/catalog.ts";
@@ -82,6 +83,7 @@ function cloudWords(cloud: NonNullable<DictationSettings["cloud"]>): string {
 const PLAN_MS = 10 * 60_000;
 
 export function dictationTools(service: DictationService, now: () => number = Date.now) {
+  const personSends = new PersonSends();
   // Built from the registered cloud providers: with none, the cloud fields and words aren't offered at all.
   const cloud = service.providers.length > 0;
   const withCloud = z.object({
@@ -145,7 +147,8 @@ export function dictationTools(service: DictationService, now: () => number = Da
       async execute({ id: recording, agentId }, { paseo }) {
         const rec = service.require(recording);
         if (rec.state !== "done" || !rec.text.trim()) throw new Error(`${rec.id} has no text to send yet (${STATE_WORDS[rec.state]}).`);
-        await paseo.agents.ref(agentId).send(rec.text.trim());
+        // The words are the person's, whoever asked for the send.
+        await personSends.send(agentId, rec.id, rec.text.trim(), (text, options) => paseo.agents.ref(agentId).send(text, options));
         await service.core.markInserted(rec.id);
         return { text: `Sent ${rec.id}'s text to ${agentId}.`, structuredContent: { id: rec.id, agentId, sent: true } };
       },

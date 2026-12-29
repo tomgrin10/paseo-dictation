@@ -360,6 +360,11 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   only. Send never drops what's in the box: typed text goes with it, and with attachments (Paseo's
   `composer-attachment-tray` in the same pane, `paneHasAttachments` in `client/web.ts`; the plugin API lists only a
   plugin's own) the text goes in the box with a one-line notice instead. A send that fails puts the text back in the box (`tests/session.test.ts`), and a Retry never sends on its own.
+- **A message says whose words it carries** (`says-who-wrote-it`): dictated text goes out with a message id that starts
+  with `by-person:` (`shared/by-person.ts`), from the live bar and from `dictation_send`. Paseo names nobody behind what a
+  plugin sends; Edit Messages reads the id, to offer its icons on your own words. `dictation_send` asked for again after a
+  failed or lost answer keeps its id, because Paseo takes an id only once; after a success it's a new message. Test:
+  `tests/plugin.test.ts`.
 - **The live bar is the meter, time, words, one menu, X and the actions; nothing else while you talk** (item 4,
   12-16). The menu button says "Auto" until something is picked, then the engine's short name and/or the language; its
   accessible name always names the real engine and language (`menuLabel`). The menu (`BarMenu` in `client/models.tsx`)

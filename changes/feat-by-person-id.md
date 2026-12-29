@@ -1,0 +1,1 @@
+- Messages you dictate and send are marked as your own words, so Edit Messages can show its edit and take-back icons on them.
