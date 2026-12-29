@@ -38,3 +38,36 @@ test("the server entry registers every RPC, answers through the wrapper, and cle
   await cleanup();
   await rm(home, { recursive: true, force: true });
 });
+
+test("the queue watch sends the line and the settings first, then the settings whenever they change", { timeout: 30_000 }, async () => {
+  const home = await mkdtemp(join(tmpdir(), "dictation-entry-"));
+  process.env.PASEO_HOME = home;
+  const handlers = new Map<string, (input: unknown, context: unknown) => unknown>();
+  let ownGets = 0;
+  const stt = { config: { features: { dictation: { stt: { provider: "local" } } } } };
+  const server = {
+    handle: (contract: { name: string }, handler: (input: unknown, context: unknown) => unknown) => { handlers.set(contract.name, handler); },
+    addHook: () => () => undefined,
+    // Paseo 0.23: the plugin's own API, beside the ones calls bring.
+    paseo: { config: { get: async () => { ownGets++; return stt; }, patch: async () => undefined } },
+  };
+  const { default: contribute } = await import("../index.server.ts");
+  const cleanup = contribute(server as never);
+  const context = { paseo: { config: { get: async () => { throw new Error("Daemon client closed"); }, patch: async () => undefined } } };
+  type Sent = { items: unknown[]; settings?: { mainAction: string } };
+  const windows: Sent[][] = [[], []];
+  const stops = await Promise.all(windows.map((sent) => handlers.get("dictation.queue-watch")!({}, { ...context, push: async (event: Sent) => { sent.push(event); } }) as Promise<() => void>));
+  for (const sent of windows) assert.equal(sent[0]?.settings?.mainAction, "send");
+  await handlers.get("dictation.settings.set")!({ mainAction: "edit" }, context);
+  for (const sent of windows) assert.deepEqual(sent.slice(1).map((event) => event.settings?.mainAction), ["edit"], "every window, whoever changed it");
+  await handlers.get("dictation.settings.set")!({ mainAction: "edit" }, context);
+  for (const sent of windows) assert.equal(sent.length, 2, "nothing changed, nothing sent");
+  stops[0]!();
+  await handlers.get("dictation.settings.set")!({ mainAction: "send" }, context);
+  assert.deepEqual(windows.map((sent) => sent.length), [2, 3], "a closed watch gets nothing more");
+  stops[1]!();
+  // Re-checked at start with the plugin's own API (the test's timeout ends this wait).
+  while (ownGets === 0) await new Promise((r) => setTimeout(r, 5));
+  await cleanup();
+  await rm(home, { recursive: true, force: true });
+});

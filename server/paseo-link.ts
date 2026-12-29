@@ -116,7 +116,10 @@ export class PaseoLink {
   private key = "";
   private endpoint: Endpoint | null = null;
   private problem: string | null = null;
+  /** The last API a call brought. On Paseo 0.23 it's closed once that call returns. */
   private api: ConfigApi | null = null;
+  /** The plugin's own API (Paseo 0.23), which outlives any call. */
+  own: ConfigApi | null = null;
   private lastCheck = 0;
   private chain: Promise<unknown> = Promise.resolve();
   private readonly options: PaseoLinkOptions;
@@ -182,6 +185,9 @@ export class PaseoLink {
     const previous = this.state.previous ?? { provider: "local" };
     return { ...previous, ...(current?.language ? { language: current.language } : {}) };
   }
+
+  /** It's on, or Paseo still points here: worth re-checking on a timer. */
+  get engaged(): boolean { return this.state.wanted || this.state.applied; }
 
   status(): LinkStatus {
     return {
@@ -277,7 +283,7 @@ export class PaseoLink {
   }
 
   /**
-   * Called with the Paseo API on every handler, hook and tool call (the plugin gets no API at startup). At most once
+   * Called at start and on a timer with the plugin's own Paseo API, and on every handler and hook call. At most once
    * per recheckMs it makes Paseo match: on and pointing here when wanted and the engine can run, else restored.
    */
   offer(api: ConfigApi): void {
@@ -285,7 +291,7 @@ export class PaseoLink {
     const now = this.now();
     if (now - this.lastCheck < (this.options.recheckMs ?? 30_000)) return;
     this.lastCheck = now;
-    void this.reconcile(api).catch((error) => this.log(`re-check: ${(error as Error).message}`));
+    void this.reconcile(this.own ?? api).catch((error) => this.log(`re-check: ${(error as Error).message}`));
   }
 
   reconcile(api: ConfigApi): Promise<void> {
@@ -327,14 +333,14 @@ export class PaseoLink {
   engineDown(reason: string): Promise<void> {
     return this.serial(async () => {
       this.problem = reason;
-      if (this.state.applied) await this.release(this.api);
+      if (this.state.applied) await this.release(this.own ?? this.api);
     }).catch((error) => this.log(`engine down: ${(error as Error).message}`));
   }
 
   /** Plugin stopping or disabled: restore Paseo's provider (the switch stays on and re-applies on the next start). */
   stop(): Promise<void> {
     return this.serial(async () => {
-      try { await this.release(this.api); } catch (error) {
+      try { await this.release(this.own ?? this.api); } catch (error) {
         this.log(`stop: ${(error as Error).message}; the next start puts it back`);
         await this.unlisten();
       }

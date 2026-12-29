@@ -116,8 +116,6 @@ export function targetKey(ref: QueueTargetRef): string {
 }
 
 export const queueRpc = defineRpc({ name: "dictation.queue", input: z.object({}), output: z.object({ items: z.array(queueItem) }) });
-/** The whole line on every change, host-wide: a reloaded or second window sees items it didn't start. */
-export const queueSubscription = defineSubscription({ name: "dictation.queue-watch", input: z.object({}), event: z.object({ items: z.array(queueItem) }) });
 /** The one gate for delivering in order; the claim lasts 30 s (claim again to renew), then the item is free again. */
 export const claimRpc = defineRpc({
   name: "dictation.claim",
@@ -257,6 +255,11 @@ export const dictationSettings = z.object({
   }).optional(),
 });
 export type DictationSettings = z.infer<typeof dictationSettings>;
+/**
+ * A window's one watch on a host (client/feed.ts): the whole line on every change, host-wide, so a reloaded or second
+ * window sees items it didn't start. `settings` comes with the first event and whenever they changed.
+ */
+export const queueSubscription = defineSubscription({ name: "dictation.queue-watch", input: z.object({}), event: z.object({ items: z.array(queueItem), settings: dictationSettings.optional() }) });
 export const settingsGetRpc = defineRpc({ name: "dictation.settings.get", input: z.object({}), output: dictationSettings });
 /** Each key given changes; null clears a choice (back to Paseo's setting). */
 export const settingsSetRpc = defineRpc({

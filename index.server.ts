@@ -37,13 +37,24 @@ import { paseoDictationTools } from "./server/paseo-dictation-tools.ts";
 import type { ConfigApi } from "./server/paseo-link.ts";
 import { linkSetRpc, linkStatusRpc } from "./shared/paseo-dictation.ts";
 
+/** How often "Use for Paseo's dictation" is re-checked while it's on. */
+const RECHECK_MS = 30_000;
+
 export default function contribute(server: PluginServerContext) {
   const service = new DictationService({ log: (message) => console.error(`[dictation] ${message}`) });
   const started = service.start().catch((error) => console.error(`[dictation] start: ${error.message}`));
   const ready = async () => { await started; };
-  // Paseo hands a plugin its API only inside calls, so every call offers it for the "Use for Paseo's dictation" re-check.
+  // "Use for Paseo's dictation" is re-checked with the plugin's own Paseo API (0.23). There, the one a call brings is
+  // closed once the call returns. Before 0.23 there is only the calls' own, and it stays open.
   const configOf = (context: { paseo: { config: unknown } }) => context.paseo.config as ConfigApi;
-  const offer = (context: { paseo: { config: unknown } }) => { void started.then(() => service.link.offer(configOf(context))); };
+  const own = ((server as { paseo?: { config: unknown } }).paseo?.config ?? null) as ConfigApi | null;
+  let latest = own;
+  if (own) service.link.own = own;
+  const recheck = () => { if (latest) service.link.offer(latest); };
+  const offer = (context: { paseo: { config: unknown } }) => { if (!own) latest = configOf(context); void started.then(recheck); };
+  void started.then(recheck);
+  const timer = setInterval(() => { if (service.link.engaged) recheck(); }, RECHECK_MS);
+  timer.unref?.();
   const handle = ((contract: never, handler: (input: unknown, context: { paseo: { config: unknown } }) => unknown) =>
     server.handle(contract, (input: unknown, context: { paseo: { config: unknown } }) => { offer(context); return handler(input, context); })) as unknown as typeof server.handle;
 
@@ -88,8 +99,12 @@ export default function contribute(server: PluginServerContext) {
 
   handle(queueSubscription, async (_input, { push }) => {
     await ready();
-    void push({ items: service.core.queue() });
-    return service.core.subscribeQueue((items) => void push({ items }));
+    void push({ items: service.core.queue(), settings: service.dictationSettings() });
+    const stops = [
+      service.core.subscribeQueue((items) => void push({ items })),
+      service.watchSettings((settings) => void push({ items: service.core.queue(), settings })),
+    ];
+    return () => { for (const stop of stops) stop(); };
   });
 
   handle(linkStatusRpc, async () => { await ready(); return service.link.status(); });
@@ -103,6 +118,7 @@ export default function contribute(server: PluginServerContext) {
   });
 
   return async () => {
+    clearInterval(timer);
     await started;
     await service.stop();
   };
