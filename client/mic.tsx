@@ -2,6 +2,7 @@ import { useActionHandler, useActionScope, useComposer, useComposers, usePaseo, 
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Animated, Text, useWindowDimensions, View } from "react-native";
+import { personMessageId } from "../shared/by-person.ts";
 import { base64ToBytes } from "../shared/audio.ts";
 import { cancelRpc, chunkRpc, claimRpc, fallbackRpc, finishRpc, insertedRpc, parkRpc, retryRpc, startRpc, statusRpc, streamRpc, targetKey, transcribeOnGetRpc, warmRpc, watchSubscription, wavRpc, type DictationEventInfo, type QueueItem, type TranscribeOn } from "../shared/contracts.ts";
 import { chooseWhere, deviceName, findThisDevice, isRegistered, onCopiesChange, savedSetting } from "./devices";
@@ -419,7 +420,7 @@ export function MicFooter({ theme, host, layout, agentId }: Pick<PluginChatFoote
     box.current?.setPrompt("");
     try {
       const agent: AgentRef = { kind: "agent", key: `${host.id}:${agentId}`, hostId: host.id, id: agentId };
-      await paseo.agents.ref(agent).send(joinPrompt(before, value));
+      await paseo.agents.ref(agent).send(joinPrompt(before, value), { messageId: personMessageId() });
       return { sent: true };
     } catch (error) {
       box.current?.setPrompt(before);

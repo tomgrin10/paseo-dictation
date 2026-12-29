@@ -6,6 +6,7 @@ import { describe, test } from "node:test";
 import { DictationService, parseLaunch, summarize } from "../server/service.ts";
 import { describeRecording, dictationTools } from "../server/tools.ts";
 import { joinPrompt, tail } from "../client/text.ts";
+import { personMessageId } from "../shared/by-person.ts";
 
 const root = new URL("..", import.meta.url).pathname;
 const read = (path: string) => readFile(join(root, path), "utf8");
@@ -209,8 +210,9 @@ describe("plugin", () => {
   test("dictation_send sends a recording's text to an agent, as Send on the live bar does", async () => {
     const home = await mkdtemp(join(tmpdir(), "dictation-send-"));
     const service = new DictationService({ home, engine: { transcribe: async () => "deploy the fix" } });
-    const sent: Array<[string, string]> = [];
-    const paseo = { agents: { ref: (agent: string) => ({ send: async (text: string) => { sent.push([agent, text]); } }) } };
+    const sent: Array<[string, string]> = [], ids: string[] = [];
+    let lost = false;
+    const paseo = { agents: { ref: (agent: string) => ({ send: async (text: string, options?: { messageId?: string }) => { sent.push([agent, text]); ids.push(options?.messageId ?? ""); if (lost) throw new Error("no answer"); } }) } };
     try {
       await service.start();
       const rec = await service.core.start({ id: "abcdef9999" });
@@ -221,12 +223,27 @@ describe("plugin", () => {
       const result = await tool.execute({ id: rec.id, agentId: "agent-42" }, { paseo } as never);
       assert.deepEqual(sent, [["agent-42", "deploy the fix"]]);
       assert.match(result.text ?? "", /Sent/);
+      assert.match(ids[0]!, /^by-person:[0-9a-f-]{36}$/, "the id says a person wrote it (`says-who-wrote-it`)");
+      lost = true;
+      await assert.rejects(Promise.resolve(tool.execute({ id: rec.id, agentId: "agent-42" }, { paseo } as never)), /no answer/);
+      lost = false;
+      await tool.execute({ id: rec.id, agentId: "agent-42" }, { paseo } as never);
+      await tool.execute({ id: rec.id, agentId: "agent-42" }, { paseo } as never);
+      assert.equal(ids[2], ids[1], "a repeat after a lost answer keeps its id, so Paseo can't take it twice");
+      assert.equal(new Set(ids).size, 3, "a send asked for again after it arrived is a new message");
       assert.ok(service.require(rec.id).insertedAt, "the 24 h clock starts, as when the text goes in a box");
       await assert.rejects(Promise.resolve(tool.execute({ id: "abcdef0000", agentId: "agent-42" }, { paseo } as never)));
     } finally {
       await service.stop();
     }
     await rm(home, { recursive: true, force: true });
+  });
+
+  test("Send on the live bar says in the message id that a person wrote it", async () => {
+    const mic = await read("client/mic.tsx");
+    assert.match(mic, /\.send\(joinPrompt\(before, value\), \{ messageId: personMessageId\(\) \}\)/);
+    assert.match(personMessageId(), /^by-person:[0-9a-f-]{36}$/);
+    assert.notEqual(personMessageId(), personMessageId());
   });
 
   test("the launch prefix takes JSON or words", () => {
