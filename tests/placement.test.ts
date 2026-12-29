@@ -108,7 +108,7 @@ describe("the bar's line spans this Mac and the host", () => {
     const mic = await read("client/mic.tsx");
     assert.match(mic, /new MergedLine\(/);
     assert.match(mic, /watchDeviceLine\(/);
-    assert.match(mic, /merged\.setHost\(/);
+    assert.match(mic, /feed\.attach\(entry\.merged\)/);
     assert.match(mic, /merged\.setDevice\(/);
   });
 

@@ -55,6 +55,27 @@ describe("Use for Paseo's dictation", () => {
   });
   afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
+  // Paseo 0.23 closes the API a call brings once that call returns. The switch kept using it: every re-check failed, and
+  // stopping the plugin left Paseo's dictation pointing at a closed port.
+  test("on Paseo 0.23 the re-check and the stop use the plugin's own API, not the call's", async () => {
+    const daemon = fakeDaemon({ provider: "local", model: "m" });
+    let closed = false;
+    const call: ConfigApi = {
+      get: async () => { if (closed) throw new Error("Daemon client closed"); return daemon.api.get(); },
+      patch: async (patch) => { if (closed) throw new Error("Daemon client closed"); return daemon.api.patch(patch); },
+    };
+    const link = make();
+    link.own = daemon.api;
+    await link.load();
+    assert.equal(link.engaged, false);
+    await link.set(true, call);
+    closed = true;
+    assert.equal(link.engaged, true);
+    link.offer(call);
+    await link.stop();
+    assert.deepEqual(daemon.raw(), { provider: "local", model: "m" });
+  });
+
   test("on points Paseo's dictation here with the same model and language; off puts the previous one back", async () => {
     const daemon = fakeDaemon({ provider: "local", model: "parakeet-tdt-0.6b-v3-int8", language: "hebrew" });
     const link = make();

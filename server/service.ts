@@ -63,6 +63,8 @@ export interface DictationServiceOptions {
   /** The local endpoint's port (default PASEO_DICTATION_PORT or 6790). */
   port?: number;
   log?: (message: string) => void;
+  /** How often changes made outside this plugin are looked for, while a window watches the settings. */
+  settingsCheckMs?: number;
   /** Tests swap in their own models. */
   catalog?: CatalogEntry[];
   /** The cloud engine's providers (default: cloudProviders(), none until one ships). */
@@ -88,6 +90,7 @@ interface Choices extends PluginChoice {
   engine?: "cloud" | "local";
 }
 
+const SETTINGS_CHECK_MS = 15_000;
 /** Limits for the cloud terms list (Soniox takes a few thousand words of context; this stays well inside it). */
 const MAX_TERMS = 200;
 const MAX_TERM = 100;
@@ -107,6 +110,12 @@ export class DictationService {
   readonly catalog: CatalogEntry[];
   /** Read from settings.json at start and kept current by every change, so the engine reads it without a disk hit. */
   private choices: Choices = { mainAction: "send", enterKey: "send", moreModels: false, usagePeriod: "day" };
+
+  private readonly settingsWatchers = new Set<(settings: DictationSettings) => void>();
+  /** What the watchers have, as JSON: only a difference is sent. */
+  private settingsSent = "";
+  private settingsTimer: ReturnType<typeof setInterval> | null = null;
+  private progressSent = 0;
 
   private readonly options: DictationServiceOptions;
   readonly link: PaseoLink;
@@ -141,7 +150,13 @@ export class DictationService {
     this.downloads = createDownloader({
       dir: modelDirs(this.home).plugin,
       entry: (id) => catalogEntry(id, this.catalog),
-      onProgress: (progress) => { if (progress.state === "done" || progress.state === "failed") this.log(`download ${progress.id}: ${progress.state}${progress.error ? ` (${progress.error})` : ""}`); },
+      onProgress: (progress) => {
+        if (progress.state === "done" || progress.state === "failed") this.log(`download ${progress.id}: ${progress.state}${progress.error ? ` (${progress.error})` : ""}`);
+        // While bytes arrive this comes four times a second; once is enough to watch.
+        else if (progress.state === "downloading" && Date.now() - this.progressSent < 1_000) return;
+        this.progressSent = Date.now();
+        this.settingsChanged();
+      },
     });
     const engine = this.engine;
     this.providers = options.providers ?? cloudProviders(process.env, this.log);
@@ -238,6 +253,7 @@ export class DictationService {
   /** Reads this month's spend again (the cap). */
   async refreshSpend(): Promise<void> {
     try { this.spentUsd = await this.monthSpend(); } catch (error) { this.log(`cloud spend: ${(error as Error).message}`); }
+    this.settingsChanged();
   }
 
   /** One line per closed cloud stream: the cost store keeps it (recordUsage), then the cap reads the new total. */
@@ -271,6 +287,7 @@ export class DictationService {
       this.lastCheck = check ? { provider: provider.id, ok: check.ok, message: check.message } : null;
     }
     await this.audit({ what: "cloud-key", provider: provider.id, key: key === null ? "cleared" : "set", by });
+    this.settingsChanged();
     return this.dictationSettings();
   }
 
@@ -497,6 +514,34 @@ export class DictationService {
   }
 
   /**
+   * Calls back with the settings each time they change, whoever changed them. What changes outside this plugin (Paseo's
+   * own dictation setting, a model Paseo downloaded) is looked for on this host's disk while anyone watches.
+   */
+  watchSettings(listener: (settings: DictationSettings) => void): () => void {
+    this.settingsWatchers.add(listener);
+    if (!this.settingsTimer) {
+      this.settingsSent = JSON.stringify(this.dictationSettings());
+      this.settingsTimer = setInterval(() => this.settingsChanged(), this.options.settingsCheckMs ?? SETTINGS_CHECK_MS);
+      this.settingsTimer.unref?.();
+    }
+    return () => {
+      this.settingsWatchers.delete(listener);
+      if (this.settingsWatchers.size === 0 && this.settingsTimer) { clearInterval(this.settingsTimer); this.settingsTimer = null; }
+    };
+  }
+
+  private settingsChanged(): void {
+    if (this.settingsWatchers.size === 0) return;
+    try {
+      const settings = this.dictationSettings();
+      const json = JSON.stringify(settings);
+      if (json === this.settingsSent) return;
+      this.settingsSent = json;
+      for (const listener of [...this.settingsWatchers]) listener(settings);
+    } catch (error) { this.log(`settings: ${(error as Error).message}`); }
+  }
+
+  /**
    * Changes this plugin's choices (null clears one, back to Paseo's setting). A model or language change switches the
    * engine now when it's loaded: parts it already has finish on the old model, which unloads before the new one loads.
    */
@@ -549,6 +594,7 @@ export class DictationService {
     await this.audit({ what: "settings", ...audited, ...(list !== undefined ? { languages: list } : {}), ...(terms !== undefined ? { cloudTerms: terms?.length ?? 0 } : {}), by });
     if (patch.cloudCapUsd !== undefined) await this.refreshSpend();
     if (before !== JSON.stringify([this.choices.model, this.choices.language, this.choices.languages])) void this.switchEngine();
+    this.settingsChanged();
     return this.dictationSettings();
   }
 
@@ -601,6 +647,7 @@ export class DictationService {
     this.planModel("delete", id);
     await this.downloads.remove(id);
     await this.audit({ what: "model-delete", id, by });
+    this.settingsChanged();
     return this.dictationSettings();
   }
 
@@ -643,6 +690,8 @@ export class DictationService {
 
   async stop(): Promise<void> {
     if (this.sweepTimer) clearInterval(this.sweepTimer);
+    if (this.settingsTimer) clearInterval(this.settingsTimer);
+    this.settingsWatchers.clear();
     await this.link.stop();
     await this.socket?.close();
     this.engine.unload?.();

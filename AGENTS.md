@@ -335,8 +335,10 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
     switch is turned off, when the plugin stops or is disabled, and when the engine can't start. After a crash with
     no cleanup, the next start listens at once (failing fast) and the first call re-checks and restores. A provider
     someone picked in Paseo since then is never overwritten. `tests/paseo-link.test.ts` covers each case.
-  - Paseo gives plugins its API only inside calls, so every RPC, hook and tool call offers it (`PaseoLink.offer`), and
-    the client calls `dictation.paseo_link.status` once at start.
+  - It's re-checked with the plugin's own Paseo API (`server.paseo`, Paseo 0.23; `PaseoLink.own`): at start, on calls, and
+    every 30 s while it's on. On 0.23 the API a call brings is closed once the call returns, so the re-check and the
+    restore on stop must never use that one. Before 0.23 there is only the calls' (`PaseoLink.offer`), and the client
+    calls `dictation.paseo_link.status` once at start.
   - The endpoint fails fast (503) when the engine can't run. Otherwise there's no timeout, as everywhere else. Audio is
     saved through the core before it's queued, and the same audio sent twice (the SDK retries) is transcribed once.
   - Endpoint recordings start with `delivery: "caller"`: Paseo gets their text from the HTTP answer, so they never join
@@ -377,6 +379,12 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   Enter does while recording; the accessible names stay "Stop and send" and "Stop and insert the text to edit". Settings lists the models you can use now
   first and folds the rest under one More models row (`splitModels` in `client/choices.ts`; open or closed is
   `moreModels` in settings.json, settable by `dictation_settings`).
+- **One feed per host per window, and no polling** (`client/feed.ts`, `client/feed-context.tsx`). The line and the
+  settings come over one `dictation.queue-watch`, however many mics, bars and settings rows are up: the server sends
+  both first, then each change (`DictationService.watchSettings`). Never add a timer or a `settings.get` to a
+  component: before this every open chat asked every 15 s. Changes from outside the plugin (Paseo's own dictation
+  setting, a model Paseo downloaded) are looked for on the server's disk every 15 s, only while a window watches.
+  Every component added in `index.client.tsx` goes through `withFeed`. Tests: `tests/feed.test.ts`, `tests/entry.test.ts`.
 - **One watch per recording per window.** The mic button and the bar both mount `SharedWatch`; they share a lease
   (`client/watch.ts`, `Shared.watches`) and only the holder subscribes. Never render `<Watch>` anywhere else
   (`tests/watch.test.ts`). A new holder resubscribes, and the server pushes the current state on subscribe.

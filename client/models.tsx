@@ -1,25 +1,17 @@
 // Picking the model and the language, in Settings (the Engine section) and on the live bar. Same data, same words.
 import { useRpc } from "@getpaseo/plugin/client";
 import { ExternalLink, Icon, SettingsRow, SettingsSelect } from "@getpaseo/plugin/client/ui";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Text, TextInput, View, type ViewStyle } from "react-native";
-import { cloudKeyRpc, modelDeleteRpc, modelDownloadRpc, settingsGetRpc, settingsSetRpc, type BarAction, type DictationSettings, type ModelInfo } from "../shared/contracts.ts";
+import { cloudKeyRpc, modelDeleteRpc, modelDownloadRpc, settingsSetRpc, type BarAction, type DictationSettings, type ModelInfo } from "../shared/contracts.ts";
 import { ENGINE_WORDS, autoEngine, barEngine, checkedEngine, type EngineFallback, languageHint, menuEngines, menuLabel, menuLanguages, menuWords, pickEngine, splitModels, downloadFraction, downloading, downloadWords, effectiveModel, languageOptions, languagesWords, megabytes, languageWord, languagesHint, menuLanguageRows, saveLanguages } from "./choices";
 import { Button, errorText, RowInset, text } from "./kit";
 import { PressScale } from "./motion";
 import { edge } from "./edge.ts";
+import { useSettingsFeed } from "./feed-context";
 import { raised, tabular, withAlpha, type Theme } from "./theme";
 
 type Patch = { model?: string | null; language?: string | null; languages?: string[] | null; mainAction?: BarAction; enterKey?: BarAction; moreModels?: boolean; cloudTerms?: string[] | null; cloudCapUsd?: number | null; engine?: "cloud" | "local" | null };
-
-/** One copy of the settings per window, shared by Settings and every live bar, refreshed while anything shows it. */
-const store = { data: undefined as DictationSettings | undefined, error: null as string | null, version: 0, listeners: new Set<() => void>() };
-function publish(data: DictationSettings | undefined, error: string | null = null) {
-  store.data = data ?? store.data;
-  store.error = error;
-  store.version++;
-  for (const listener of store.listeners) listener();
-}
 
 export interface SettingsApi {
   data: DictationSettings | undefined;
@@ -35,26 +27,17 @@ export interface SettingsApi {
   setCloudKey(provider: string, key: string | null): Promise<void>;
 }
 
+/** This host's settings, pushed on change over the window's one watch (client/feed.ts), and how to change them. */
 export function useDictationSettings(): SettingsApi {
-  const get = useRpc(settingsGetRpc);
   const set = useRpc(settingsSetRpc);
   const download = useRpc(modelDownloadRpc);
   const remove = useRpc(modelDeleteRpc);
   const cloudKey = useRpc(cloudKeyRpc);
-  useSyncExternalStore((listener) => { store.listeners.add(listener); return () => store.listeners.delete(listener); }, () => store.version);
-  const busy = downloading(store.data);
-  useEffect(() => {
-    let live = true;
-    const load = () => get({}).then((data) => { if (live) publish(data); }).catch((error) => { if (live) publish(undefined, errorText(error)); });
-    void load();
-    // Every second while a download runs (the progress), otherwise every 15 s.
-    const timer = setInterval(load, busy ? 1_000 : 15_000);
-    return () => { live = false; clearInterval(timer); };
-  }, [busy]);
-  const run = (call: () => Promise<DictationSettings>, inline = false) => call().then((data) => publish(data)).catch((error) => { if (!inline) publish(undefined, errorText(error)); throw error; });
+  const feed = useSettingsFeed();
+  const run = (call: () => Promise<DictationSettings>, inline = false) => call().then((data) => feed.publish(data)).catch((error) => { if (!inline) feed.publish(undefined, errorText(error)); throw error; });
   return {
-    data: store.data,
-    error: store.error,
+    data: feed.settings,
+    error: feed.error,
     change: (patch, options) => run(() => set(patch), options?.inline),
     download: (id) => run(() => download({ id })),
     remove: (id) => run(() => remove({ id })),

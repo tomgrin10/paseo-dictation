@@ -1,0 +1,2 @@
+- Dictation stays quiet while you aren't using it: open chats no longer ask for its settings every 15 seconds. Changes now arrive as they happen, in every window.
+- "Use for Paseo's dictation" works on Paseo 0.23 again: it's checked while it's on, and Paseo's own dictation comes back when the plugin stops.
