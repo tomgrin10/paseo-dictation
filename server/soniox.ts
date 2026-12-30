@@ -122,6 +122,8 @@ export function sonioxProvider(options: SonioxOptions = {}): CloudProvider & { c
     let reconnectToken: string | null = null;
     let reconnectUrl: string | null = null;
     let reconnects = 0;
+    /** False from a drop until Soniox says what it already has: until then counted messages only join the replay. */
+    let caughtUp = true;
     let lastSeq = 0;
     /** Messages after the start message, numbered from 1, for a reconnect's replay. */
     const sentLog: (string | Uint8Array)[] = [];
@@ -163,14 +165,17 @@ export function sonioxProvider(options: SonioxOptions = {}): CloudProvider & { c
     const raw = (message: string | Uint8Array) => {
       if (socket.readyState === SocketClass.OPEN) { socket.send(message); lastSentAt = Date.now(); }
     };
-    /** A counted message: kept for replay, sent now when the socket is open (otherwise the replay sends it). */
+    /**
+     * A counted message: kept for replay, and sent now only on a stream that's caught up. The socket is open before
+     * Soniox's "reconnected" answer; sent in that gap, a message arrives ahead of the lost ones and again in the replay (#55).
+     */
     const send = (message: string | Uint8Array) => {
       if (replayable) {
         sentLog.push(message);
         logBytes += message.length;
         if (logBytes > REPLAY_LIMIT) { replayable = false; reconnectToken = null; sentLog.length = 0; }
       }
-      raw(message);
+      if (caughtUp) raw(message);
     };
 
     const pump = () => {
@@ -195,8 +200,11 @@ export function sonioxProvider(options: SonioxOptions = {}): CloudProvider & { c
       if (response.type === "reconnect") { reconnectToken = response.reconnect_token ?? null; reconnectUrl = response.reconnect_url ?? null; return; }
       if (response.type === "reconnected") {
         reconnectToken = response.reconnect_token ?? reconnectToken;
-        // Resend everything the server hadn't processed yet, in order.
+        // The replay log overflowed during the wait: what was lost can't be sent again, so the saved parts take over.
+        if (!replayable) { fail("Soniox dropped the stream."); return; }
+        // Resend everything the server hadn't processed yet, in order; from here on messages go out as they come.
         for (const message of sentLog.slice(response.last_request ?? 0)) raw(message);
+        caughtUp = true;
         return;
       }
       if (typeof response.seq === "number") { if (response.seq <= lastSeq) return; lastSeq = response.seq; }
@@ -237,11 +245,13 @@ export function sonioxProvider(options: SonioxOptions = {}): CloudProvider & { c
     async function reconnect() {
       if (!reconnectToken || !reconnectUrl || reconnects >= MAX_RECONNECTS) { fail("Soniox dropped the stream."); return; }
       reconnects++;
+      caughtUp = false;
+      waitingPong = null; // that answer died with the old connection
       log("soniox: reconnecting");
       const target = reconnectUrl === url || /^wss:\/\/[a-z0-9.-]+\.soniox\.com\//.test(reconnectUrl) ? reconnectUrl : null;
       if (!target) { fail("Soniox sent a reconnect address that isn't Soniox's."); return; }
       socket = connect(target, key);
-      try { await wire(socket, JSON.stringify({ type: "reconnect", reconnect_token: reconnectToken, last_seq: lastSeq })); } catch { if (!closed && !failed) void reconnect(); }
+      try { await wire(socket, JSON.stringify({ type: "reconnect", reconnect_token: reconnectToken, last_seq: lastSeq })); } catch { /* its onclose tries again; a second try from here would run beside it */ }
     }
 
     const pinger = setInterval(() => {

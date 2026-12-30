@@ -85,7 +85,11 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   real time, so a note handed over at once, from the socket or Retry, leaves over its whole length) and every answer
   (`onText`) restarts it. Counted from the hand-over it dropped every note longer than about 15 s a few seconds in
   (12-18). Tests: "a recording handed over faster than real time..." and "a provider still answering..." in
-  `tests/cloud.test.ts`. **A drop keeps the cloud's words for
+  `tests/cloud.test.ts`. **A reconnect sends each message once** (`a-reconnect-sends-each-message-once`,
+  `server/soniox.ts`): Soniox numbers every message it gets, so from a drop until its `reconnected` answer new audio only
+  joins the replay log (`caughtUp`), though the socket is already open; sent in that gap it was heard twice (#55). Only a
+  connection's `onclose` starts the next try, never two at a time. Tests: "talking on while a reconnect waits..." and
+  the two after it in `tests/soniox.test.ts`. **A drop keeps the cloud's words for
   whole parts** (`fallBack`): the final tokens' `endMs` mark how many whole parts it finished; those parts keep its
   words, the rest go to the local model, stitched in order, and the note names the provider and where it dropped
   (`FALLBACK_NOTE` when it finished none). The bar and Settings build their words only from the data (`cloudFallback`: provider, reason, `localFromMs`) through `fallbackWords` in `client/choices.ts`, the same helper as the bar's Engine menu (one source of strings; `note` stays for agents and old clients). Slow is never failed. Retry goes through the cloud engine when it's on

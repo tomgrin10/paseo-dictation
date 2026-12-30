@@ -1,0 +1,2 @@
+- With Soniox, words said while a dropped connection was coming back no longer appear twice.
+- With Soniox, one failed try to reconnect no longer uses up the other tries, so a short network drop is more likely to end with Soniox's own text instead of the local model's.
