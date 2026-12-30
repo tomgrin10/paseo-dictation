@@ -5,8 +5,10 @@
   "description": "Dictation that never loses a recording. A mic in the message box records in short parts, saves each one and transcribes it while you talk, with Paseo's speech model, one you pick, or a cloud engine you add. If transcription fails, Retry and Download are right there.",
   "media": [
     "docs/media/dictation-recording.png",
+    "docs/media/dictation-talk.gif",
     "docs/media/dictation-failed.png",
-    "docs/media/dictation-settings.png"
+    "docs/media/dictation-settings.png",
+    "docs/media/dictation-models.png"
   ],
   "requirements": {
     "paseo": ">=0.21.0"

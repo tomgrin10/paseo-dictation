@@ -2,25 +2,23 @@
 
 # Dictation
 
+[![npm version](https://img.shields.io/npm/v/paseo-dictation?style=for-the-badge&color=cb3837)](https://www.npmjs.com/package/paseo-dictation)
+[![npm downloads](https://img.shields.io/npm/dm/paseo-dictation?style=for-the-badge&color=cb3837)](https://www.npmjs.com/package/paseo-dictation)
 [![Paseo](https://img.shields.io/badge/Paseo-%E2%89%A5%200.21.0-8A63D2?style=for-the-badge)](https://paseo.sh)
 [![License](https://img.shields.io/github/license/tomgrin10/paseo-dictation?style=for-the-badge&color=2563eb)](LICENSE)
 
-Dictate into Paseo with a local model, and never lose a recording.
+**Dictate into Paseo with a local model, and never lose a recording.**
 
-![Recording: the live text so far, the time, Cancel, the pencil and Send](docs/media/dictation-recording.png)
+Press the mic, talk, and the words show up as you go. Every few seconds of audio is saved before it's transcribed, so when a transcription fails, the recording is still there to try again.
 
-Press the mic in the message box (or Cmd+Alt+D, Ctrl+Alt+D on Linux and Windows) and talk. The words show up as you go.
-When you're done, like Paseo's own dictation:
+<p>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/tomgrin10/paseo-dictation/main/docs/media/dictation-recording-light.png">
+  <img alt="Recording: the live text so far, the time, Cancel, the pencil and Send" src="https://raw.githubusercontent.com/tomgrin10/paseo-dictation/main/docs/media/dictation-recording.png">
+</picture>
+</p>
 
-- **Send** (or Enter) sends the message as soon as the last words are transcribed, after anything you'd already typed.
-- **The pencil** (or Cmd+Alt+D again) puts the text in the message box instead, so you can edit it before you send.
-
-Prefer to edit first? In Settings → Plugins → Dictation, make the pencil the main button, and choose what Enter does
-while you dictate.
-
-Every few seconds of audio is saved on your host before it's transcribed, so a busy machine or a crash means "still
-transcribing", not "lost". If a send fails, the text goes in the message box instead. If the box has attachments,
-Send adds the text to the box with them and you press Enter: a plugin can't send attachments yet.
+<sub>The chats and recordings in the pictures are made up. In the moving picture, the wait for the first words runs at double speed.</sub>
 
 ## Install
 
@@ -32,7 +30,29 @@ You need Paseo 0.21 or later. The plugin starts with the local speech model you 
 under Dictation, so there's no second copy. Or pick another in Settings → Plugins → Dictation (see
 [Models and languages](#models-and-languages)).
 
-### Transcribe on your Mac
+## Dictate a message
+
+Press the mic in the message box (or Cmd+Alt+D, Ctrl+Alt+D on Linux and Windows) and talk. The words show up as you go.
+When you're done, like Paseo's own dictation:
+
+- **Send** (or Enter) sends the message as soon as the last words are transcribed, after anything you'd already typed.
+- **The pencil** (or Cmd+Alt+D again) puts the text in the message box instead, so you can edit it before you send.
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/tomgrin10/paseo-dictation/main/docs/media/dictation-talk-light.gif">
+  <img alt="Talking into the message box: the words show up while talking, then Send sends them" src="https://raw.githubusercontent.com/tomgrin10/paseo-dictation/main/docs/media/dictation-talk.gif">
+</picture>
+</p>
+
+Prefer to edit first? In Settings → Plugins → Dictation, make the pencil the main button, and choose what Enter does
+while you dictate.
+
+Every few seconds of audio is saved on your host before it's transcribed, so a busy machine or a crash means "still
+transcribing", not "lost". If a send fails, the text goes in the message box instead. If the box has attachments,
+Send adds the text to the box with them and you press Enter: a plugin can't send attachments yet.
+
+## Transcribe on your Mac
 
 When your agents run on another host (a dev box or a VM), install Dictation in your Mac's Paseo too: in the desktop
 app, pick your Mac's own host and run the same install there. Then dictation is transcribed on your Mac, with the
@@ -65,7 +85,12 @@ Download and Delete go to whichever one holds the recording.
 
 If something goes wrong, you see it in plain words, with what you can do:
 
-![A failed transcription: the recording is saved, with Retry and Download](docs/media/dictation-failed.png)
+<p>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/tomgrin10/paseo-dictation/main/docs/media/dictation-failed-light.png">
+  <img alt="A failed transcription: the recording is saved, with Retry and Download" src="https://raw.githubusercontent.com/tomgrin10/paseo-dictation/main/docs/media/dictation-failed.png">
+</picture>
+</p>
 
 - **Retry** transcribes the saved audio again. It goes through the same queue, so it works when the machine is busy.
 - **Download** gives you the recording as a `.wav`, whatever happened to the engine.
@@ -78,7 +103,12 @@ Settings → Plugins → Dictation lists your recordings with their text, and Re
 each. A recording is deleted 24 hours after its text went into a message box. Failed, interrupted and unused ones stay
 until you delete them.
 
-![Settings: the engine, and recent recordings with Retry, Download and Delete](docs/media/dictation-settings.png)
+<p>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/tomgrin10/paseo-dictation/main/docs/media/dictation-settings-light.png">
+  <img alt="Recent recordings in Settings: one that couldn't be transcribed with Retry and Download, and one with its text" src="https://raw.githubusercontent.com/tomgrin10/paseo-dictation/main/docs/media/dictation-settings.png">
+</picture>
+</p>
 
 The keys: Paseo's own dictation keeps Cmd+D (Ctrl+D), so this mic uses Cmd+Alt+D. To give it Cmd+D, unbind Paseo's
 "Start/stop dictation" and rebind "Start/stop local dictation" in Settings → Shortcuts. Enter sends while you record, Esc
@@ -89,6 +119,13 @@ cancels.
 Settings → Plugins → Dictation lists the models the plugin can run, with their size, the languages each one handles,
 and whether it's downloaded. The ones you can use now come first; the
 rest are under More models, which stays open or closed the way you left it.
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/tomgrin10/paseo-dictation/main/docs/media/dictation-models-light.png">
+  <img alt="The models in Settings, each with its languages and size" src="https://raw.githubusercontent.com/tomgrin10/paseo-dictation/main/docs/media/dictation-models.png">
+</picture>
+</p>
 
 - **Pick a model.** Your pick overrides Paseo's dictation setting for this plugin; until you pick one, it uses Paseo's.
   A model Paseo already downloaded is used where it is. Any other model downloads into the plugin's own folder. You see
