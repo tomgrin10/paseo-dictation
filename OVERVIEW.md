@@ -8,9 +8,9 @@ Press the mic, or Cmd+Alt+D (Ctrl+Alt+D), and talk. The words appear as you go; 
 - If transcription fails, Retry runs the saved audio through the queue again, and Download gives you the `.wav`.
 - Settings → Plugins → Dictation lists recent recordings with Retry, Copy text, Download and Delete. A recording is deleted 24 hours after its text was used; anything else stays until you delete it.
 
-## Local only
+## Local by default
 
-One shared engine runs Paseo's speech model (Paseo's Settings → Dictation) or one you pick in the plugin's Settings, on 4 threads. It loads on first use and unloads after 10 idle minutes. Audio never leaves your machines.
+One shared engine runs Paseo's speech model (Paseo's Settings → Dictation) or one you pick in the plugin's Settings, on 4 threads. It loads on first use and unloads after 10 idle minutes. Audio never leaves your machines unless you save a key for the optional cloud engine: then what you dictate goes to that provider, and the local model takes over when it fails.
 
 ## Agent tools
 

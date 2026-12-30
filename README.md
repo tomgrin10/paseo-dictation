@@ -144,7 +144,7 @@ rest are under More models, which stays open or closed the way you left it.
 - **One model in memory.** When you switch, whatever's already being transcribed finishes on the old model, the old one
   unloads, then the new one loads. Nothing you recorded is lost.
 
-Downloading a model fetches its files once. Your voice never leaves your machine.
+Downloading a model fetches its files once. With a local model your voice never leaves your machines.
 
 ## Where it works
 
