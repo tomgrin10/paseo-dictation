@@ -1,20 +1,21 @@
 import { useRpc, type PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { copyText, Icon, SettingsRow, SettingsSection, SettingsSelect } from "@getpaseo/plugin/client/ui";
+import { copyText, Icon, SettingsCard, SettingsRow, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { base64ToBytes } from "../shared/audio.ts";
 import { listRpc, removeRpc, retryRpc, statusRpc, transcribeOnGetRpc, transcribeOnSetRpc, wavRpc, type EngineStatusInfo, type RecordingSummary, type TranscribeOn } from "../shared/contracts.ts";
 import { canRecord } from "./capture";
 import { deviceName, findThisDevice, movedLeftovers, onCopiesChange, type DeviceEngine, type RegisteredCopy } from "./devices";
-import { Button, errorText, text } from "./kit";
+import { Button, errorText, SettingsGroup, text } from "./kit";
+import { SETTINGS_GROUP_GAP } from "./settings-group/index.ts";
 import { raised, tabular, type Theme } from "./theme";
 import { canSaveFiles, desktopHost, downloadFile, isWeb } from "./web";
-import { ModelSettings, useDictationSettings } from "./models";
+import { modelRows, useDictationSettings } from "./models";
 import { fallbackWords, transcribeOnRow } from "./choices";
 import type { DesktopHost } from "./devices";
 import { PaseoDictationRow } from "./paseo-dictation-row";
-import { CloudKeyRow } from "./cloud-key";
+import { useCloudRows } from "./cloud-key";
 import { UsageSection } from "./usage";
 
 const STATE: Record<RecordingSummary["state"], { label: string; icon: string; tone: "muted" | "warning" | "danger" | "fg" }> = {
@@ -109,8 +110,8 @@ function useDesktop(): DesktopHost | null | undefined {
   return desktop;
 }
 
-/** #7's "Transcribe on" for this host's message boxes: Auto, this computer, or the host by its label. */
-function TranscribeOnRow({ hostId, hostLabel, installed }: { hostId: string; hostLabel: string; installed: boolean }) {
+/** #7's "Transcribe on" for this host's message boxes: Auto, this computer, or the host by its label. Null when there's nothing to choose. */
+function useTranscribeOnRow({ hostId, hostLabel, installed }: { hostId: string; hostLabel: string; installed: boolean }): ReactNode {
   const desktop = useDesktop();
   const get = useRpc(transcribeOnGetRpc);
   const set = useRpc(transcribeOnSetRpc);
@@ -129,6 +130,9 @@ export function SettingsScreen({ theme, host, layout }: PluginSurfaceProps) {
   const status = useRpc(statusRpc);
   const hostApi: RowApi = { retry: useRpc(retryRpc), remove: useRpc(removeRpc), wav: useRpc(wavRpc) };
   const device = useThisDeviceCopy(host.id);
+  const settings = useDictationSettings();
+  const cloudRows = useCloudRows({ theme, compact: layout.compact, hostLabel: host.label, api: settings });
+  const transcribeOn = useTranscribeOnRow({ hostId: host.id, hostLabel: host.label, installed: Boolean(device) });
   const recordings = useQuery({ queryKey: ["dictation", "list"], queryFn: () => list({}), refetchInterval: 5_000 });
   const deviceRecordings = useQuery({ queryKey: ["dictation", "list", "this-device", device ? "on" : "off"], queryFn: () => device ? device.engine.list({}) : Promise.resolve({ recordings: [] }), refetchInterval: 5_000, enabled: Boolean(device) });
   const engine = useQuery({ queryKey: ["dictation", "status"], queryFn: () => status({}), refetchInterval: 5_000 });
@@ -149,21 +153,22 @@ export function SettingsScreen({ theme, host, layout }: PluginSurfaceProps) {
     if (!device || !leftovers.length) return;
     for (const id of leftovers) void device.engine.cancel({ id }).catch(() => undefined);
   }, [device, leftoverKey]);
-  return <View style={{ gap: 20 }}>
-    <SettingsSection title="Engine">
+  // The page leaves a group's distance at its end too: with one host, Paseo puts its "Details" heading right under it.
+  return <View style={{ gap: SETTINGS_GROUP_GAP, paddingBottom: SETTINGS_GROUP_GAP }}>
+    <SettingsGroup title="Engine" theme={theme} compact={layout.compact}><SettingsCard>
       <SettingsRow label={engine.data?.model ?? "Local speech model"} hint={engine.error ? errorText(engine.error) : engineLine(engine.data)} />
-      <CloudKeyRow theme={theme} compact={layout.compact} hostLabel={host.label} />
-      <ModelSettings theme={theme} compact={layout.compact} />
-      <TranscribeOnRow hostId={host.id} hostLabel={host.label} installed={Boolean(device)} />
+      {cloudRows}
+      {modelRows({ theme, api: settings, compact: layout.compact })}
+      {transcribeOn}
       <SettingsRow label="On this device" hint={canRecord() ? "The mic is in the message box. Press it, or Cmd+Alt+D (Ctrl+Alt+D), to dictate; Esc cancels. You can change the keys in Settings → Shortcuts." : "This app doesn't give plugins the microphone yet. Turn on \"Use for Paseo's dictation\" below and Paseo's own mic uses this engine."} />
       <PaseoDictationRow />
-    </SettingsSection>
+    </SettingsCard></SettingsGroup>
     <UsageSection theme={theme} compact={layout.compact} />
-    <SettingsSection title="Recent recordings">
+    <SettingsGroup title="Recent recordings" theme={theme} compact={layout.compact}>
       <Text style={t.meta}>Every recording is saved before it's transcribed. It's deleted 24 hours after its text is used; anything else stays until you delete it.</Text>
       {recordings.error ? <Text style={{ ...t.meta, color: theme.colors.statusDanger }}>{errorText(recordings.error)}</Text> : null}
       {recordings.isLoading ? <Text style={t.meta}>Loading…</Text> : items.length === 0 ? <Text style={t.meta}>No recordings yet.</Text> : null}
       <View style={{ gap: 8 }}>{items.map((item) => <Row key={`${item.where ?? ""}/${item.rec.id}`} rec={item.rec} api={item.api} where={item.where} hostLabel={host.label} theme={theme} compact={layout.compact} onChange={refresh} />)}</View>
-    </SettingsSection>
+    </SettingsGroup>
   </View>;
 }

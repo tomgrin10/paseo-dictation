@@ -1,11 +1,11 @@
 // Settings → Dictation, Cloud cost: what the cloud engine cost over time (AGENTS.md "Cloud usage"). Shown only while a
 // cloud key is saved (the host answers null otherwise). One series, so one hue and no legend; the section title names it.
 import { useRpc } from "@getpaseo/plugin/client";
-import { SettingsRow, SettingsSection } from "@getpaseo/plugin/client/ui";
+import { SettingsCard, SettingsRow } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { usageGetRpc, usageSetRpc, type UsageInfo } from "../shared/contracts";
-import { Button, errorText, RowInset, text } from "./kit";
+import { Button, errorText, RowInset, SettingsGroup, text } from "./kit";
 import { usageWords } from "./choices";
 import { useDictationSettings } from "./models";
 import { tabular, withAlpha, type Theme } from "./theme";
@@ -33,12 +33,12 @@ export function UsageSection({ theme, compact }: { theme: Theme; compact: boolea
   if (!usage) return null;
   const change = (patch: { period?: UsageInfo["period"]; usdPerHour?: number | null }) =>
     set(patch).then((data) => { setUsage(data.usage); setProblem(null); }, (error) => setProblem(errorText(error)));
-  return <SettingsSection title="Cloud cost">
-    <RowInset><UsageCard theme={theme} compact={compact} usage={usage} onPeriod={(period) => void change({ period })} /></RowInset>
-    {usage.cap ? <RowInset><CapMeter theme={theme} cap={usage.cap} /></RowInset> : null}
+  return <SettingsGroup title="Cloud cost" theme={theme} compact={compact}><SettingsCard>
+    <RowInset alone><UsageCard theme={theme} compact={compact} usage={usage} onPeriod={(period) => void change({ period })} /></RowInset>
+    {usage.cap ? <RowInset alone><CapMeter theme={theme} cap={usage.cap} /></RowInset> : null}
     <RateRow theme={theme} compact={compact} usage={usage} onRate={(usdPerHour) => change({ usdPerHour })} />
-    {problem ? <RowInset><Text style={{ ...text(theme.colors).meta, color: theme.colors.statusDanger }}>{problem}</Text></RowInset> : null}
-  </SettingsSection>;
+    {problem ? <RowInset alone><Text style={{ ...text(theme.colors).meta, color: theme.colors.statusDanger }}>{problem}</Text></RowInset> : null}
+  </SettingsCard></SettingsGroup>;
 }
 
 function UsageCard({ theme, compact, usage, onPeriod }: { theme: Theme; compact: boolean; usage: UsageInfo; onPeriod: (period: UsageInfo["period"]) => void }) {
@@ -48,14 +48,14 @@ function UsageCard({ theme, compact, usage, onPeriod }: { theme: Theme; compact:
   const [picked, setPicked] = useState<number | null>(null);
   const index = picked !== null && picked < usage.buckets.length ? picked : usage.buckets.length - 1;
   const max = Math.max(...usage.buckets.map((bucket) => bucket.usd), 0);
-  return <View style={{ gap: 12, paddingVertical: 4 }}>
+  return <View style={{ gap: 12 }}>
     <View style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "flex-start" : "flex-end", justifyContent: "space-between", gap: 10 }}>
       <View style={{ gap: 2 }}>
         <Text style={t.meta}>{`${usage.provider}, all time`}</Text>
         <Text accessibilityLabel={`Total: ${words.total}`} style={{ color: c.foreground, fontSize: 28, lineHeight: 34, fontWeight: "600", ...tabular }}>{words.total}</Text>
         <Text style={t.meta}>{words.totalDetail}</Text>
       </View>
-      <View accessibilityRole="radiogroup" style={{ flexDirection: "row", gap: 4, padding: 2, borderRadius: 8, backgroundColor: c.surface1 }}>
+      <View accessibilityRole="radiogroup" style={{ flexDirection: "row", gap: 4, padding: 2, borderRadius: 8, backgroundColor: c.surface2 }}>
         {PERIODS.map((period) => {
           const on = usage.period === period.value;
           return <Pressable key={period.value} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={`Cost per ${period.value}`} onPress={() => { setPicked(null); onPeriod(period.value); }}
@@ -115,7 +115,7 @@ function RateRow({ theme, compact, usage, onRate }: { theme: Theme; compact: boo
   const hint = rate
     ? `${usage.estimate ? "The cost is an estimate: billed time × " : "Rate: "}$${rate.usdPerHour.toFixed(2)} per hour${rate.source === "user" ? ", set here." : `, ${usage.provider}'s published price${rate.from ? ` (${rate.from})` : ""}.`}`
     : `${usage.provider} has no published price here. Set the price per hour to see dollars.`;
-  return <View style={{ gap: 8 }}>
+  return <View>
     <SettingsRow label="Price per hour" hint={hint}>
       {rate?.source === "user" ? <Button title="Use published" theme={theme} compact={compact} small loading={busy} onPress={() => save(null)} accessibilityLabel={`Use ${usage.provider}'s published price`} /> : null}
     </SettingsRow>
@@ -129,7 +129,7 @@ function RateRow({ theme, compact, usage, onRate }: { theme: Theme; compact: boo
         placeholder={rate ? rate.usdPerHour.toFixed(2) : "0.00"}
         placeholderTextColor={c.foregroundMuted}
         accessibilityLabel="Price per hour, in US dollars"
-        style={{ ...t.meta, width: 120, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 8, color: c.foreground, backgroundColor: c.surface1, borderWidth: 1, borderColor: c.surface2 }}
+        style={{ ...t.meta, width: 120, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 8, color: c.foreground, backgroundColor: c.surface0, borderWidth: 1, borderColor: c.border }}
       />
       <Text style={t.meta}>US$ per hour</Text>
       <Button title="Save" theme={theme} compact={compact} small disabled={!valid} loading={busy} onPress={() => save(value)} accessibilityLabel="Save the price per hour" />

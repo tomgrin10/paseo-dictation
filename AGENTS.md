@@ -312,10 +312,14 @@ Paseo 0.21.0 or newer. A trusted plugin with client and server entries.
   once (`watchDeviceLine` gives `null`), never a stale snapshot. Text that went in while the Mac vanished before hearing
   `inserted` is owed: when the id shows up on the host (moved), it's marked inserted there, never delivered twice.
   `tests/across.test.ts`: skewed clocks both ways, a Mac that vanishes mid-claim, two windows racing, unlisted items.
-- **Settings content lines up with the rows.** Paseo's `SettingsSection` gives its content no inset and `SettingsRow`
-  pads its own text 16 px each side, so anything else placed in a section (a chart, a meter, a field under a row) goes
-  through `RowInset` (`client/kit.tsx`, `ROW_INSET`). "the Cloud cost block lines up with the settings rows" in
-  `tests/usage.test.ts`; the usage renders measure it with `CHECK_INSET=1`.
+- **Settings rows sit in Paseo's card, under the kit's heading** (`settings-rows-sit-in-a-card`). With more than one
+  host, Paseo 0.23 draws each host's settings inside a card, where a loose `SettingsRow` and Paseo's `SettingsSection`
+  change their distances, and a plugin can't tell. So every group is `SettingsGroup` (`client/settings-group`, vendored
+  from the kit: never edit it here) with its rows in one `SettingsCard`. The card draws a line between its direct
+  children: give it rows, a list of rows or null, never a component that draws several rows or none (`modelRows`,
+  `useCloudRows`). Anything else in the card (a chart, a meter, a field under a row) goes through `RowInset`
+  (`client/kit.tsx`, 16 px like the rows). `tests/settings-cards.test.ts`, and "the Cloud cost block lines up with the
+  settings rows" in `tests/usage.test.ts`. Check changes with one and with two hosts.
 - **Settings file**: every plugin setting goes through `server/settings-file.ts` (`SettingsFile.read()`,
   `update(patch)`): it keeps keys it doesn't know, serializes writes, writes atomically (tmp, fsync, rename) and keeps
   an unreadable file aside instead of overwriting it.

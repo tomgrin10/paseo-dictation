@@ -1,21 +1,21 @@
 // Settings → Dictation, Engine: the cloud engine's key (opt-in, AGENTS.md "The cloud engine"). Shown only when the
 // plugin has a cloud provider. The key goes to the host once and never comes back: the row only knows "saved".
 import { SettingsRow, SettingsSelect } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Text, TextInput, View } from "react-native";
-import { Button, errorText, text } from "./kit";
-import { useDictationSettings } from "./models";
+import { Button, errorText, RowInset, text } from "./kit";
+import { useDictationSettings, type SettingsApi } from "./models";
 import { capReached, cloudKeyProvider, ENGINE_WORDS } from "./choices";
 import type { Theme } from "./theme";
 
-export function CloudKeyRow({ theme, compact, hostLabel }: { theme: Theme; compact: boolean; hostLabel: string }) {
-  const api = useDictationSettings();
+/** The key's rows, a list so each is its own line in Paseo's SettingsCard; empty without a cloud provider. */
+export function useCloudRows({ theme, compact, hostLabel, api }: { theme: Theme; compact: boolean; hostLabel: string; api: SettingsApi }): ReactNode[] {
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const cloud = api.data?.cloud;
   const provider = cloudKeyProvider(api.data);
-  if (!cloud || !provider) return null;
+  if (!cloud || !provider) return [];
   const c = theme.colors;
   const t = text(c);
   const act = (call: () => Promise<void>) => {
@@ -37,25 +37,30 @@ export function CloudKeyRow({ theme, compact, hostLabel }: { theme: Theme; compa
       : `${local} transcribes on ${hostLabel}. Auto goes back to ${provider.label}.`;
     // The Engine row below says what runs; this row is only about the key.
     const hint = `Your key is saved on ${hostLabel}.`;
-    return <View style={{ gap: 8 }}>
+    return [
+      <View key="cloud">
       <SettingsRow label={`Cloud engine: ${provider.label}`} hint={hint}>
         <Button title="Remove key" theme={theme} compact={compact} small loading={busy} onPress={() => act(() => api.setCloudKey(provider.id, null))} accessibilityLabel={`Remove the ${provider.label} key`} />
       </SettingsRow>
-      <SettingsSelect label="Engine" hint={engineHint} value={cloud.engine ?? "auto"}
+      {check || problem ? <RowInset>
+        {check ? <Text testID="dictation-cloud-check" style={{ ...t.meta, color: check.ok ? c.statusSuccess : c.statusDanger }}>{check.message}</Text> : null}
+        {problem ? <Text style={{ ...t.meta, color: c.statusDanger }}>{problem}</Text> : null}
+      </RowInset> : null}
+      </View>,
+      <SettingsSelect key="engine" label="Engine" hint={engineHint} value={cloud.engine ?? "auto"}
         options={[
           { label: `${ENGINE_WORDS.auto} (now ${capped ? local : provider.label})`, value: "auto" as const },
           { label: local, value: "local" as const },
           { label: provider.label, value: "cloud" as const },
         ]}
-        onValueChange={(value) => act(() => api.change({ engine: value === "auto" ? null : value }))} />
-      {check ? <Text testID="dictation-cloud-check" style={{ ...t.meta, marginHorizontal: 16, color: check.ok ? c.statusSuccess : c.statusDanger }}>{check.message}</Text> : null}
-      {problem ? <Text style={{ ...t.meta, color: c.statusDanger }}>{problem}</Text> : null}
-      <CloudTerms theme={theme} compact={compact} label={provider.label} />
-      <CloudCap theme={theme} compact={compact} label={provider.label} />
-    </View>;
+        onValueChange={(value) => act(() => api.change({ engine: value === "auto" ? null : value }))} />,
+      <CloudTerms key="terms" theme={theme} compact={compact} label={provider.label} />,
+      <CloudCap key="cap" theme={theme} compact={compact} label={provider.label} />,
+    ];
   }
-  return <View style={{ gap: 8 }}>
+  return [<View key="cloud">
     <SettingsRow label={`Cloud engine: ${provider.label}`} hint={`Optional. With a key, dictation goes to the cloud for live text, and the local model takes over when it doesn't answer. The key stays on ${hostLabel}.`} />
+    <RowInset>
     <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
       <TextInput
         testID="dictation-cloud-key"
@@ -68,12 +73,13 @@ export function CloudKeyRow({ theme, compact, hostLabel }: { theme: Theme; compa
         placeholder={`${provider.label} API key`}
         placeholderTextColor={c.foregroundMuted}
         accessibilityLabel={`${provider.label} API key`}
-        style={{ ...t.meta, flex: 1, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 8, color: c.foreground, backgroundColor: c.surface1, borderWidth: 1, borderColor: c.surface2 }}
+        style={{ ...t.meta, flex: 1, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 8, color: c.foreground, backgroundColor: c.surface0, borderWidth: 1, borderColor: c.border }}
       />
       <Button title="Save" theme={theme} compact={compact} small kind="primary" disabled={!draft.trim()} loading={busy} onPress={() => act(() => api.setCloudKey(provider.id, draft))} accessibilityLabel={`Save the ${provider.label} key`} />
     </View>
     {problem ? <Text style={{ ...t.meta, color: c.statusDanger }}>{problem}</Text> : null}
-  </View>;
+    </RowInset>
+  </View>];
 }
 
 /** Words the cloud engine should know (its context). Only this list is ever sent; empty sends nothing. */
@@ -92,8 +98,9 @@ function CloudTerms({ theme, compact, label }: { theme: Theme; compact: boolean;
     const terms = value.split(/[,\n]/).map((term) => term.trim()).filter(Boolean);
     api.change({ cloudTerms: terms.length ? terms : null }, { inline: true }).then(() => setDraft(null), (error: Error) => setProblem(errorText(error))).finally(() => setBusy(false));
   };
-  return <View style={{ gap: 8 }}>
+  return <View>
     <SettingsRow label="Words it should know" hint={`Names and terms ${label} gets as context, separated by commas. Only these words are sent with your audio.`} />
+    <RowInset>
     <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
       <TextInput
         testID="dictation-cloud-terms"
@@ -104,11 +111,12 @@ function CloudTerms({ theme, compact, label }: { theme: Theme; compact: boolean;
         placeholder="Paseo, Kubernetes, Dana"
         placeholderTextColor={c.foregroundMuted}
         accessibilityLabel="Words it should know"
-        style={{ ...t.meta, flex: 1, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 8, color: c.foreground, backgroundColor: c.surface1, borderWidth: 1, borderColor: c.surface2 }}
+        style={{ ...t.meta, flex: 1, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 8, color: c.foreground, backgroundColor: c.surface0, borderWidth: 1, borderColor: c.border }}
       />
       <Button title="Save" theme={theme} compact={compact} small disabled={draft === null} loading={busy} onPress={save} accessibilityLabel="Save the words" />
     </View>
     {problem ? <Text style={{ ...t.meta, color: c.statusDanger }}>{problem}</Text> : null}
+    </RowInset>
   </View>;
 }
 
@@ -135,8 +143,9 @@ function CloudCap({ theme, compact, label }: { theme: Theme; compact: boolean; l
       <Button title="Turn off" theme={theme} compact={compact} small loading={busy} onPress={() => set(null)} accessibilityLabel="Turn off the monthly cap" />
     </SettingsRow>;
   }
-  return <View style={{ gap: 8 }}>
+  return <View>
     <SettingsRow label="Monthly cap" hint={`Not set. Set an amount in US dollars and at it the local model transcribes instead of ${label}.`} />
+    <RowInset>
     <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
       <TextInput
         testID="dictation-cloud-cap"
@@ -146,10 +155,11 @@ function CloudCap({ theme, compact, label }: { theme: Theme; compact: boolean; l
         placeholder="e.g. 10"
         placeholderTextColor={c.foregroundMuted}
         accessibilityLabel="Monthly cap in US dollars"
-        style={{ ...t.meta, flex: 1, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 8, color: c.foreground, backgroundColor: c.surface1, borderWidth: 1, borderColor: c.surface2 }}
+        style={{ ...t.meta, flex: 1, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 8, color: c.foreground, backgroundColor: c.surface0, borderWidth: 1, borderColor: c.border }}
       />
       <Button title="Set cap" theme={theme} compact={compact} small disabled={!valid} loading={busy} onPress={() => set(amount)} accessibilityLabel="Set the monthly cap" />
     </View>
     {problem ? <Text style={{ ...t.meta, color: c.statusDanger }}>{problem}</Text> : null}
+    </RowInset>
   </View>;
 }

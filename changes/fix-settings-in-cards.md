@@ -1,0 +1,1 @@
+- Settings: rows sit in Paseo's cards, evenly spaced and lined up, with one host and with several on Paseo 0.23.

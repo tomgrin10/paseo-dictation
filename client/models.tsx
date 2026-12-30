@@ -47,24 +47,25 @@ export function useDictationSettings(): SettingsApi {
 
 const ACTIONS = [{ label: "Send", value: "send" as const }, { label: "Edit first (the pencil)", value: "edit" as const }];
 
-/** Settings → Dictation, Engine: the model list, the language, and what the buttons do. */
-export function ModelSettings({ theme, compact = false }: { theme: Theme; compact?: boolean }) {
-  const api = useDictationSettings();
-  const t = text(theme.colors);
+/**
+ * Settings → Dictation, Engine: the model list, the language, and what the buttons do. A list of rows, not one component:
+ * Paseo's SettingsCard draws its lines between its own children.
+ */
+export function modelRows({ theme, api, compact }: { theme: Theme; api: SettingsApi; compact: boolean }): ReactNode[] {
   const data = api.data;
-  if (!data) return <SettingsRow label="Model" hint={api.error ?? "Loading…"} />;
+  if (!data) return [<SettingsRow key="model" label="Model" hint={api.error ?? "Loading…"} />];
   const model = effectiveModel(data);
   const needs = model?.choices.find((choice) => choice.recommended)?.needs;
   const hint = languagesHint(data, model, data.models.find((item) => item.id === needs && item.files === "none")?.bytes);
-  return <>
-    <ModelList theme={theme} api={api} data={data} compact={compact} />
-    <LanguagesControl theme={theme} api={api} data={data} hint={hint} compact={compact} />
-    <PairRow theme={theme} api={api} data={data} compact={compact} />
-    <SettingsSelect label="Main button while you dictate" hint="The big button on the live bar. The other one stays next to it." value={data.mainAction} options={ACTIONS}
-      onValueChange={(value) => void api.change({ mainAction: value }).catch(() => undefined)} />
-    <SettingsSelect label="Enter while you dictate" value={data.enterKey} options={ACTIONS}
-      onValueChange={(value) => void api.change({ enterKey: value }).catch(() => undefined)} />
-  </>;
+  return [
+    <RowInset key="model" alone><ModelList theme={theme} api={api} data={data} compact={compact} /></RowInset>,
+    <LanguagesControl key="languages" theme={theme} api={api} data={data} hint={hint} compact={compact} />,
+    data.effective.needs ? <RowInset key="pair" alone><PairRow theme={theme} api={api} data={data} compact={compact} /></RowInset> : null,
+    <SettingsSelect key="main" label="Main button while you dictate" hint="The big button on the live bar. The other one stays next to it." value={data.mainAction} options={ACTIONS}
+      onValueChange={(value) => void api.change({ mainAction: value }).catch(() => undefined)} />,
+    <SettingsSelect key="enter" label="Enter while you dictate" value={data.enterKey} options={ACTIONS}
+      onValueChange={(value) => void api.change({ enterKey: value }).catch(() => undefined)} />,
+  ];
 }
 
 /**
@@ -86,10 +87,10 @@ function LanguagesControl({ theme, api, data, hint, compact }: { theme: Theme; a
     void saveLanguages(value, (patch) => api.change(patch, { inline: true })).then((words) => { setProblem(words); if (!words) setDraft(null); }).finally(() => setBusy(false));
   };
   const usePaseo = () => { setDraft(null); setProblem(null); void api.change({ languages: null }, { inline: true }).catch((error) => setProblem(errorText(error))); };
-  return <>
+  return <View>
     <SettingsRow label="Languages" hint={hint} />
     <RowInset>
-      <View style={{ flexDirection: "row", gap: 8, alignItems: "center", paddingBottom: 8 }}>
+      <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
         <TextInput
           testID="dictation-languages"
           value={value}
@@ -99,16 +100,16 @@ function LanguagesControl({ theme, api, data, hint, compact }: { theme: Theme; a
           placeholder={data.languages === null ? "Paseo's setting" : "Any language"}
           placeholderTextColor={c.foregroundMuted}
           accessibilityLabel="Languages"
-          style={{ ...t.meta, flex: 1, minWidth: 0, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 8, color: c.foreground, backgroundColor: c.surface1, ...edge(c.surface2) }}
+          style={{ ...t.meta, flex: 1, minWidth: 0, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 8, color: c.foreground, backgroundColor: c.surface0, ...edge(c.border) }}
         />
         <Button title="Save" theme={theme} compact={compact} small disabled={draft === null && data.languages !== null} loading={busy} onPress={save} accessibilityLabel="Save the languages" />
       </View>
-      {problem ? <Text testID="dictation-languages-problem" style={{ ...t.meta, color: c.statusDanger, paddingBottom: 8 }}>{problem}</Text> : null}
+      {problem ? <Text testID="dictation-languages-problem" style={{ ...t.meta, color: c.statusDanger }}>{problem}</Text> : null}
       {data.languages !== null
-        ? <Text style={{ ...t.meta, paddingBottom: 8 }}><Text accessibilityRole="button" onPress={usePaseo} style={{ color: c.foreground, textDecorationLine: "underline" }}>Use Paseo's language setting instead</Text></Text>
+        ? <Text style={t.meta}><Text accessibilityRole="button" onPress={usePaseo} style={{ color: c.foreground, textDecorationLine: "underline" }}>Use Paseo's language setting instead</Text></Text>
         : null}
     </RowInset>
-  </>;
+  </View>;
 }
 
 /** The language the person chose, by name (not the one a model fell back to). */

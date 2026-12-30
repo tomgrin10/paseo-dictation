@@ -1,21 +1,25 @@
 // Family kit (Transcript Search, Follow-up, Defer): one button vocabulary and type scale.
-import type React from "react";
-import { Text, View } from "react-native";
+import { createElement, useState, type ReactNode } from "react";
+import { Pressable, Text, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { PressScale, Spinner } from "./motion";
 import { raised, tabular, withAlpha, type Colors, type Theme } from "./theme";
 import { plainError } from "./errors";
+import { settingsGroup } from "./settings-group/index.ts";
 
 export type { Theme } from "./theme";
 
+/** The heading over each group in Settings (the family kit's). Its rows go in Paseo's SettingsCard, never loose under it. */
+export const SettingsGroup = settingsGroup({ createElement, useState, View, Text, Pressable, Icon });
+
 /**
- * Paseo's SettingsSection gives its content no inset, and SettingsRow pads its own text 16 px each side. Anything else
- * placed straight in a section (a chart, a meter, a field under a row) goes through RowInset, so it lines up with the
- * rows. The usage renders measure this (`CHECK_INSET=1`).
+ * In Paseo's SettingsCard a SettingsRow pads its own text 16 px each side. Anything else in the card (a chart, a meter,
+ * a field under a row) goes through RowInset, so it lines up with the rows. `alone`: a row by itself, not the rest of
+ * the row above it.
  */
 export const ROW_INSET = 16;
-export function RowInset({ children }: { children: React.ReactNode }) {
-  return <View style={{ paddingHorizontal: ROW_INSET }}>{children}</View>;
+export function RowInset({ alone = false, children }: { alone?: boolean; children: ReactNode }) {
+  return <View style={{ paddingHorizontal: ROW_INSET, paddingTop: alone ? 12 : 0, paddingBottom: 12, gap: 8 }}>{children}</View>;
 }
 
 /** Any error as one line of plain words (the RPC wrapper removed). */
