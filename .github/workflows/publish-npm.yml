@@ -74,13 +74,18 @@ jobs:
             *-*) echo "Prerelease: no curated notes needed." ;;
             *) test -s "release-notes/${RELEASE_TAG#v}.md" || { echo "::error::Add release-notes/${RELEASE_TAG#v}.md before tagging $RELEASE_TAG."; exit 1; } ;;
           esac
+      # paseo-plugin-kit's rule: a beta goes to latest while npm has no stable version of the package, so
+      # `npm:paseo-dictation` installs the newest one. From the first stable on, betas go to beta.
       - name: Choose the npm dist-tag
         id: dist
+        env:
+          KIT_SHA: 7045336a028cba458809204fe98283c8e222215b # v0.5.1-beta.8
         run: |
-          case "$RELEASE_TAG" in
-            *-*) pre="${RELEASE_TAG#*-}"; tag="${pre%%.*}" ;;
-            *) tag=latest ;;
-          esac
+          git init -q "$RUNNER_TEMP/paseo-kit"
+          git -C "$RUNNER_TEMP/paseo-kit" fetch -q --depth 1 https://github.com/tomgrin10/paseo-plugin-kit "$KIT_SHA"
+          git -C "$RUNNER_TEMP/paseo-kit" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/paseo-kit" rev-parse HEAD)" = "$KIT_SHA"
+          tag="$(node "$RUNNER_TEMP/paseo-kit/bin/paseo-kit.mjs" dist-tag)"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Publishing to the npm dist-tag: $tag"
       - name: Verify npm trusted publishing authorization
