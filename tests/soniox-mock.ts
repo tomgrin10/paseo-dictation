@@ -16,6 +16,10 @@ export interface MockOptions {
   dropAfterFrames?: number;
   /** Refuse reconnects. */
   noReconnect?: boolean;
+  /** Wait this long before answering a reconnect: a real round trip, while the person keeps talking. */
+  reconnectedMs?: number;
+  /** Cut this many connections after the first one before they're answered, as a network still down would. */
+  cutReconnects?: number;
   /** Audio frames whose first byte is >= 100 are tagged Hebrew. */
   hebrewFrom?: number;
   /** Never answer finalize or end. */
@@ -56,6 +60,8 @@ export interface Mock {
   /** Text control messages received (finalize, ping, reconnect, ""), in order. */
   controls: string[];
   audioFrames: number;
+  /** The first byte of every audio frame received, in order. */
+  heard: number[];
   connections: number;
   close(): Promise<void>;
 }
@@ -91,9 +97,10 @@ function reader(socket: Duplex, onFrame: (op: number, data: Buffer) => void) {
 
 export async function startMock(options: MockOptions): Promise<Mock> {
   const sessions = new Map<string, Session>();
-  const mock: Mock = { url: "", server: createServer(), starts: [], controls: [], audioFrames: 0, connections: 0, close: async () => undefined };
+  const mock: Mock = { url: "", server: createServer(), starts: [], controls: [], audioFrames: 0, heard: [], connections: 0, close: async () => undefined };
   const sockets = new Set<Duplex>();
   const onUpgrade = (req: IncomingMessage, socket: Duplex) => {
+    if (mock.connections >= 1 && mock.connections <= (options.cutReconnects ?? 0)) { mock.connections++; socket.destroy(); return; }
     sockets.add(socket);
     socket.on("close", () => sockets.delete(socket));
     socket.on("error", () => undefined);
@@ -102,12 +109,17 @@ export async function startMock(options: MockOptions): Promise<Mock> {
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nSec-WebSocket-Protocol: soniox-api-key\r\n\r\n`);
     mock.connections++;
     const connection = mock.connections;
+    /** While a slow reconnect answer is on its way, everything after it waits behind it, as on a real connection. */
+    let behind: (() => void)[] | null = null;
+    const inOrder = (write: () => void) => { if (behind) behind.push(write); else write(); };
+    const put = (text: string) => inOrder(() => socket.write(frame(1, Buffer.from(text))));
+    const bye = () => inOrder(() => socket.end(frame(8, Buffer.alloc(0))));
     const send = (value: unknown, session?: Session) => {
       const text = JSON.stringify(session ? { ...(value as object), seq: ++session.seq } : value);
       if (session) session.sent.push(text);
-      socket.write(frame(1, Buffer.from(text)));
+      put(text);
     };
-    const fail = (code: number, type: string, message: string) => { send({ tokens: [], error_code: code, error_type: type, error_message: message }); socket.end(frame(8, Buffer.alloc(0))); };
+    const fail = (code: number, type: string, message: string) => { send({ tokens: [], error_code: code, error_type: type, error_message: message }); bye(); };
     // A bad key doesn't fail the handshake: the socket opens, then an error frame arrives and it closes.
     const key = protocols[0] === "soniox-api-key" ? protocols[1] : undefined;
     let session: Session | null = null;
@@ -119,6 +131,7 @@ export async function startMock(options: MockOptions): Promise<Mock> {
         if (!session) return;
         session.requests++;
         mock.audioFrames++;
+        mock.heard.push(data[0] ?? 0);
         audioHere++;
         const ms = (data.length / 32) | 0;
         const word = (data[0] ?? 0) >= (options.hebrewFrom ?? 256) ? MOCK_HE[data[0]! % MOCK_HE.length]! : MOCK_WORDS[data[0]! % MOCK_WORDS.length]!;
@@ -141,9 +154,15 @@ export async function startMock(options: MockOptions): Promise<Mock> {
           if (!found || options.noReconnect) { fail(400, "reconnect_failed", "Reconnect refused (invented mock text)."); return; }
           session = found;
           session.token = randomBytes(6).toString("hex");
-          const lastSeq = Number(message.last_seq ?? 0);
-          send({ type: "reconnected", reconnect_token: session.token, last_request: session.requests });
-          for (const old of session.sent.slice(lastSeq)) socket.write(frame(1, Buffer.from(old)));
+          // What it has at this moment; anything the client sends before the answer reaches it is counted after this.
+          const replay = found.sent.slice(Number(message.last_seq ?? 0));
+          const answer = { type: "reconnected", reconnect_token: found.token, last_request: found.requests };
+          if (options.reconnectedMs) {
+            behind = [];
+            setTimeout(() => { const late = behind ?? []; behind = null; for (const write of late) write(); }, options.reconnectedMs);
+          }
+          send(answer);
+          for (const old of replay) put(old);
           return;
         }
         if (options.startReply) { fail(options.startReply.code, options.startReply.type, options.startReply.message); return; }
@@ -173,7 +192,7 @@ export async function startMock(options: MockOptions): Promise<Mock> {
       if (reply) { fail(reply.code, reply.type, reply.message); return; }
       const finals = session.pending.splice(0, session.pending.length);
       send({ tokens: finals.map((t) => ({ ...t, is_final: true, confidence: 0.9 })), final_audio_proc_ms: session.ms, total_audio_proc_ms: session.ms, finished: true }, session);
-      socket.end(frame(8, Buffer.alloc(0)));
+      bye();
     });
   };
   // A slow handshake (handshakeMs): the 101 answer waits, as a far or busy server would.

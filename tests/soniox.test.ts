@@ -120,6 +120,43 @@ describe("the Soniox adapter", () => {
     assert.deepEqual(errors, []);
   });
 
+  test("talking on while a reconnect waits for its answer: every word once, in order (#55)", async () => {
+    mock = await startMock({ key: KEY, dropAfterFrames: 2, reconnectedMs: 150 });
+    const { stream, texts, errors } = await open();
+    for (const word of [0, 1]) stream.write(frame(word));
+    await until(() => mock!.controls.includes("reconnect"), "reconnect");
+    for (const word of [2, 3]) stream.write(frame(word)); // said in the gap
+    await until(() => texts.some((text) => text.final.includes("velvet")), "the words said in the gap");
+    stream.write(frame(4));
+    assert.equal(await stream.end(), "amber kettle orbit velvet lantern");
+    assert.deepEqual(mock.heard, [0, 1, 2, 3, 4], "each frame reaches Soniox once");
+    assert.deepEqual(errors, []);
+  });
+
+  test("Done while a reconnect waits for its answer: one finalize and one end, after all the audio", async () => {
+    mock = await startMock({ key: KEY, dropAfterFrames: 2, reconnectedMs: 150 });
+    const { stream, errors } = await open();
+    for (const word of [0, 1]) stream.write(frame(word));
+    await until(() => mock!.controls.includes("reconnect"), "reconnect");
+    stream.write(frame(2));
+    assert.equal(await stream.end(), "amber kettle orbit");
+    assert.deepEqual(mock.controls, ["reconnect", "finalize", "end"]);
+    assert.deepEqual(errors, []);
+  });
+
+  test("a reconnect that fails is tried again once, not twice at a time", async () => {
+    mock = await startMock({ key: KEY, dropAfterFrames: 2, cutReconnects: 1, reconnectedMs: 50 });
+    const log: string[] = [];
+    const { stream, errors } = await open({ log });
+    for (const word of [0, 1]) stream.write(frame(word));
+    await until(() => mock!.controls.includes("reconnect"), "reconnect");
+    for (const word of [2, 3, 4]) { stream.write(frame(word)); await tick(20); }
+    assert.equal(await stream.end(), "amber kettle orbit velvet lantern");
+    assert.deepEqual(log, ["soniox: reconnecting", "soniox: reconnecting"], "one attempt that failed, one that worked");
+    assert.equal(mock.connections, 3);
+    assert.deepEqual(errors, []);
+  });
+
   test("a drop it can't reconnect from is an error for the core's fallback, with the text final so far", async () => {
     mock = await startMock({ key: KEY, dropAfterFrames: 2, noReconnect: true });
     const { stream, texts, errors } = await open();
